@@ -4,6 +4,7 @@ import { isCloudReady } from './socialsCloud';
 import { readVideoSeconds } from './hostVideos';
 import { isDemoMode } from './demoMode';
 import { demoAcceptReply, demoCloseAsk, demoCreateAsk, demoDeclineReply, demoFetchAsks, demoFetchReplies, demoPassAsk, demoReplyToAsk, demoSearchPlans } from '../data/demoAsks';
+import { isSupportedImageFile, isSupportedVideoFile } from '../utils/mediaUtils';
 
 export interface Ask {
   id: string; body: string; area: string;
@@ -38,10 +39,11 @@ async function shrinkImage(file: File): Promise<Blob> {
 
 /** Uploads a photo or short video for an ask. Throws a readable message. */
 export async function uploadAskMedia(file: File): Promise<{ url: string; type: 'image' | 'video' }> {
-  if (isDemoMode()) return { url: URL.createObjectURL(file), type: file.type.startsWith('video/') ? 'video' : 'image' }; // Demo Mode: stays on this device
+  const isVideo = isSupportedVideoFile(file);
+  const isImage = !isVideo && isSupportedImageFile(file);
+  if (isDemoMode()) return { url: URL.createObjectURL(file), type: isVideo ? 'video' : 'image' }; // Demo Mode: stays on this device
   const { data: u } = await supabase.auth.getUser();
   const uid = u.user?.id; if (!uid) throw new Error('Sign in first.');
-  const isVideo = file.type.startsWith('video/'); const isImage = file.type.startsWith('image/');
   if (!isVideo && !isImage) throw new Error('Choose a photo or a short video.');
   if (isVideo && file.size > MAX_MEDIA_MB * 1024 * 1024) throw new Error(`That video is too big. Keep it under ${MAX_MEDIA_MB} MB.`);
   let body: Blob = file; let ext = 'mp4'; let type = file.type;
@@ -49,7 +51,17 @@ export async function uploadAskMedia(file: File): Promise<{ url: string; type: '
     const secs = await readVideoSeconds(file);
     if (secs > MAX_VIDEO_SECONDS + 1) throw new Error(`Videos can be up to ${MAX_VIDEO_SECONDS} seconds.`);
     ext = file.type.includes('quicktime') ? 'mov' : file.type.includes('webm') ? 'webm' : 'mp4';
-  } else { body = await shrinkImage(file); ext = 'jpg'; type = 'image/jpeg'; }
+  } else {
+    try {
+      body = await shrinkImage(file);
+      ext = 'jpg';
+      type = 'image/jpeg';
+    } catch {
+      body = file;
+      ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+      type = file.type || (ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'heic' ? 'image/heic' : 'image/jpeg');
+    }
+  }
   if (body.size > MAX_MEDIA_MB * 1024 * 1024) throw new Error(`That file is too big. Keep it under ${MAX_MEDIA_MB} MB.`);
   const path = `${uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const { error } = await supabase.storage.from('ask-media').upload(path, body, { contentType: type, upsert: false });

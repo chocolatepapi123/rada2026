@@ -285,8 +285,12 @@ export const VaultTab: React.FC<VaultTabProps> = ({
                     onClick={async (e) => {
                       e.stopPropagation();
                       await shareContent({
-                        title: `Plan: ${t.title}`,
+                        kind: 'plan',
+                        title: t.title,
+                        subtitle: 'Saved plan on RADA PULSE',
                         text: `I have a plan: "${t.title}" on ${t.dateStr} at ${t.locationStr}. Join me on RADA PULSE!`,
+                        date: t.dateStr,
+                        location: t.locationStr,
                         url: window.location.href,
                         onError: (m: string) => showToast?.(m, { type: 'error' })
                       });

@@ -160,11 +160,10 @@ export function useOwnProfile({
   }, [username, currentUsername, userId]);
 
   const dirty =
-    name.trim() !== currentName.trim() ||
     normalizeUsername(username) !== currentUsername ||
     bio.trim() !== currentBio.trim();
 
-  // ---- save identity (writes username + display_name, then updates parent immediately)
+  // ---- save identity (writes display name + bio, then updates parent immediately)
   const [saving, setSaving] = useState(false);
   const save = async (): Promise<boolean> => {
     if (!userId) {
@@ -172,18 +171,22 @@ export function useOwnProfile({
       return false;
     }
     if (usernameState.state === 'taken' || usernameState.state === 'invalid') {
-      showToast(usernameState.message || 'Pick a different username.', { type: 'error' });
+      showToast(usernameState.message || 'Pick a different display name.', { type: 'error' });
       return false;
     }
     setSaving(true);
     const patch: Partial<UserProfile> = {};
     const bioChanged = bio.trim() !== currentBio.trim();
-    const identityChanged =
-      name.trim() !== currentName.trim() || normalizeUsername(username) !== currentUsername || bioChanged;
+    const normalizedDisplay = normalizeUsername(username);
+    const identityChanged = normalizedDisplay !== currentUsername || bioChanged;
     let bioFailed = false;
 
     if (identityChanged) {
-      const res = await saveUnifiedProfile(userId, { name, username, ...(bioChanged ? { bio } : {}) });
+      const res = await saveUnifiedProfile(userId, {
+        name: normalizedDisplay,
+        username: normalizedDisplay,
+        ...(bioChanged ? { bio } : {}),
+      });
       if (res.error || !res.username || res.name === undefined) {
         setSaving(false);
         showToast(res.error || 'Could not save profile.', { type: 'error' });
@@ -458,7 +461,7 @@ export const IdentityFields: React.FC<{ p: OwnProfile; showSave?: boolean; saveL
     <div className="p-4 space-y-3.5">
       <div>
         <label className={labelCls} htmlFor="pf-username">
-          Username
+          Display name
         </label>
         <div className="relative">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[13px] font-bold text-slate-400">@</span>
@@ -471,6 +474,7 @@ export const IdentityFields: React.FC<{ p: OwnProfile; showSave?: boolean; saveL
                 e.target.value.replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, USERNAME_MAX)
               )
             }
+            placeholder="your_display_name"
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
@@ -485,24 +489,6 @@ export const IdentityFields: React.FC<{ p: OwnProfile; showSave?: boolean; saveL
         </div>
         <p id="pf-username-hint" className={`mt-1 text-[11px] ${hint.cls}`}>
           {hint.text}
-        </p>
-      </div>
-
-      <div>
-        <label className={labelCls} htmlFor="pf-name">
-          Display name
-        </label>
-        <input
-          id="pf-name"
-          type="text"
-          value={p.name}
-          onChange={(e) => p.setName(e.target.value)}
-          maxLength={40}
-          placeholder="Add a display name (optional)"
-          className={inputCls}
-        />
-        <p className="mt-1 text-[11px] text-slate-400 flex items-center gap-1">
-          <Lock className="w-3 h-3" /> Private. Only you can see it.
         </p>
       </div>
 

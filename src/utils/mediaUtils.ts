@@ -221,26 +221,100 @@ export function deduplicateAndLimitPhotos(
   };
 }
 
+const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|avif|heic|heif|bmp|svg|jfif|tiff?)$/i;
+const VIDEO_EXT_RE = /\.(mp4|mov|m4v|webm|ogg|ogv|3gp|mkv)$/i;
+
 /**
- * Reads FileList or File[] into base64 Data URLs
+ * Checks if a picked File is a supported image, falling back to filename extension
+ * when mobile browsers or gallery pickers leave `file.type` empty or generic.
+ */
+export function isSupportedImageFile(file: File): boolean {
+  const type = (file.type || '').toLowerCase();
+  if (type.startsWith('image/')) return true;
+  if ((!type || type === 'application/octet-stream') && IMAGE_EXT_RE.test(file.name || '')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Checks if a picked File is a supported video, falling back to filename extension
+ * when mobile browsers leave `file.type` empty.
+ */
+export function isSupportedVideoFile(file: File): boolean {
+  const type = (file.type || '').toLowerCase();
+  if (type.startsWith('video/')) return true;
+  if ((!type || type === 'application/octet-stream') && VIDEO_EXT_RE.test(file.name || '')) {
+    return true;
+  }
+  return false;
+}
+
+export function readFileAsDataUrl(file: Blob): Promise<string> {
+  return new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      resolve(typeof reader.result === 'string' ? reader.result : '');
+    };
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Reads an image File into a web-friendly compressed JPEG data URL when canvas decoding
+ * succeeds (handling large camera photos / WebP / PNG / AVIF), and safely falls back
+ * to the raw data URL for formats the browser canvas cannot re-encode (e.g. HEIC / SVG / GIF).
+ */
+export async function readAndCompressImageFile(file: File, maxEdge: number = 1400, quality: number = 0.84): Promise<string> {
+  const rawUrl = await readFileAsDataUrl(file);
+  if (!rawUrl) return '';
+  if (typeof document === 'undefined') return rawUrl;
+
+  const type = (file.type || '').toLowerCase();
+  // Preserve animated GIFs and vector SVGs as-is
+  if (type === 'image/gif' || type === 'image/svg+xml' || /\.(gif|svg)$/i.test(file.name || '')) {
+    return rawUrl;
+  }
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('decode failed'));
+      el.src = rawUrl;
+    });
+    const w0 = img.naturalWidth || img.width;
+    const h0 = img.naturalHeight || img.height;
+    if (!w0 || !h0) return rawUrl;
+    const scale = Math.min(1, maxEdge / Math.max(w0, h0));
+    const w = Math.max(1, Math.round(w0 * scale));
+    const h = Math.max(1, Math.round(h0 * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return rawUrl;
+    ctx.drawImage(img, 0, 0, w, h);
+    const outType = type === 'image/png' && scale === 1 && rawUrl.length < 450_000 ? 'image/png' : 'image/jpeg';
+    const compressed = canvas.toDataURL(outType, quality);
+    return compressed && compressed.length < rawUrl.length ? compressed : rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+/**
+ * Reads FileList or File[] into optimized base64 Data URLs (resizing large images safely).
  */
 export async function readFilesAsDataUrls(files: FileList | File[]): Promise<string[]> {
   const fileArray = Array.from(files);
-  return Promise.all(
-    fileArray.map(file => {
-      return new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          if (typeof reader.result === 'string') {
-            resolve(reader.result);
-          } else {
-            resolve('');
-          }
-        };
-        reader.onerror = () => resolve('');
-        reader.readAsDataURL(file);
-      });
-    })
+  const results = await Promise.all(
+    fileArray.map((file) =>
+      isSupportedImageFile(file) ? readAndCompressImageFile(file) : readFileAsDataUrl(file)
+    )
   );
+  return results.filter(Boolean);
 }
+
 

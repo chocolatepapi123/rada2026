@@ -38,8 +38,10 @@ import {
   Globe,
   Ticket,
   Phone,
-  ExternalLink
+  ExternalLink,
+  Share2
 } from 'lucide-react';
+import { shareContent } from '../utils/shareUtils.ts';
 import { EventItem, OutingPlan, CinemaMovie, StatusPost, UserProfile, BusinessOffer, OfferCategory, SpotItem, SavedItem, BusinessAccount, isOfficialAdmin } from '../types.ts';
 import { BusinessBadge } from './BusinessBadge.tsx';
 import { WeatherChip } from './WeatherChip.tsx';
@@ -2101,14 +2103,40 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 className="w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
-              <button
-                type="button"
-                onClick={() => setSheetOffer(null)}
-                className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 transition cursor-pointer"
-                aria-label="Close offer details"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    shareContent({
+                      kind: 'offer',
+                      title: sheetOffer.title,
+                      subtitle: sheetOffer.description,
+                      text: `${sheetOffer.discount} at ${sheetOffer.businessName} — ${sheetOffer.title}`,
+                      imageUrl: sheetOffer.posterUrl,
+                      location: sheetOffer.venue || sheetOffer.location,
+                      date: sheetOffer.validUntil,
+                      price: sheetOffer.discount,
+                      hostName: sheetOffer.businessName,
+                      category: sheetOffer.category,
+                      url: window.location.href,
+                      onSuccess: showToast,
+                    });
+                  }}
+                  className="w-9 h-9 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 transition cursor-pointer"
+                  aria-label="Share offer"
+                  title="Share offer"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSheetOffer(null)}
+                  className="w-9 h-9 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 transition cursor-pointer"
+                  aria-label="Close offer details"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
               <div className="absolute top-3 left-3 flex items-center gap-1.5">
                 <span className="bg-[#E0533C] text-white text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wide">
                   {sheetOffer.discount}

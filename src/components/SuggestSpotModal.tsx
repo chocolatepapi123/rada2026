@@ -13,6 +13,7 @@ import { LocationCombobox } from './LocationCombobox.tsx';
 import type { ToastOptions } from './Toast.tsx';
 import { SPOT_CATEGORIES, resolveSpotCategory } from '../lib/spotCategories.ts';
 import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
+import { isSupportedImageFile } from '../utils/mediaUtils.ts';
 
 interface SuggestSpotModalProps {
   isOpen: boolean;
@@ -83,7 +84,7 @@ export const SuggestSpotModal: React.FC<SuggestSpotModalProps> = ({
 
     // Filter valid images under 10MB
     const validFiles = newFiles.filter(file => {
-      if (!file.type.startsWith('image/')) {
+      if (!isSupportedImageFile(file)) {
         showToast(`Skipped ${file.name}: Not an image.`, { type: 'error' });
         return false;
       }

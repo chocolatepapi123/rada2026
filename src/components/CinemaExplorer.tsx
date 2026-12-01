@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
-  Search, X, Film, MapPin, Clock, ExternalLink, CalendarDays, Check, ChevronDown, Play, Tag,
+  Search, X, Film, MapPin, Clock, ExternalLink, CalendarDays, Check, ChevronDown, Play, Tag, Share2,
 } from 'lucide-react';
+import { shareContent } from '../utils/shareUtils.ts';
 import { CinemaMovie, CinemaShowtime } from '../types.ts';
 import { distanceKm, LatLng } from '../lib/geo.ts';
 import { AREAS, areaOf, providerOf, titleKey, PROVIDERS } from '../lib/cinemaProviders.ts';
@@ -234,10 +235,33 @@ const MovieSheet: React.FC<SheetProps> = ({ group, onClose, onBook, focusShowtim
           <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 pt-1.5">
             {group.comingSoon ? 'Coming soon' : 'Showtimes'}
           </span>
-          <button type="button" onClick={onClose} aria-label="Close"
-            className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer">
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                shareContent({
+                  kind: 'movie',
+                  title: group.title,
+                  subtitle: group.synopsis,
+                  text: `Now showing on RADA PULSE: ${group.title}${group.venueLabels.length ? ` at ${group.venueLabels[0]}` : ''}`,
+                  imageUrl: group.img || group.fallbackImg,
+                  location: group.venueLabels.slice(0, 2).join(', '),
+                  date: dp ? dp.long : group.releaseDate ? fmtShortDate(group.releaseDate) : undefined,
+                  category: [group.genre, group.formats.join('/')].filter(Boolean).join(' · '),
+                  url: window.location.href,
+                });
+              }}
+              aria-label="Share movie"
+              title="Share movie"
+              className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-[#E0533C] cursor-pointer transition"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+            <button type="button" onClick={onClose} aria-label="Close"
+              className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="px-4 pb-6 space-y-5">

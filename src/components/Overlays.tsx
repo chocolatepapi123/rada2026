@@ -48,7 +48,8 @@ import {
   Building2,
   Gamepad2,
   Video,
-  Copy
+  Copy,
+  Pencil
 } from 'lucide-react';
 import { 
   SpotItem, 
@@ -63,6 +64,13 @@ import {
 } from '../types.ts';
 import { BusinessBadge } from './BusinessBadge.tsx';
 import { shareContent } from '../utils/shareUtils.ts';
+import {
+  getNotificationPermission,
+  isPushEnabledPref,
+  requestPwaNotificationPermission,
+  setPushEnabledPref,
+  showPwaNotification,
+} from '../lib/pwaNotifications.ts';
 import { getSpotMenuHeading } from '../utils/spotMenuUtils.ts';
 import { EventsExplorer } from './EventsExplorer.tsx';
 import { CinemaExplorer } from './CinemaExplorer.tsx';
@@ -153,6 +161,8 @@ interface OverlaysProps {
   onNavigateToCalendar?: (dateStr?: string, eventId?: number | string) => void;
   /** Opens the venue map for a live event (coordinates are looked up on demand) */
   onOpenEventMap?: (event: EventItem) => void;
+  currentUserId?: string | null;
+  onEditEvent?: (event: EventItem) => void;
   isAdmin?: boolean;
   onDeleteSpot?: (spot: SpotItem) => Promise<void> | void;
 }
@@ -212,6 +222,8 @@ export const Overlays: React.FC<OverlaysProps> = ({
   onOpenSaved,
   onOpenAccountSettings,
   savedCount,
+  currentUserId = null,
+  onEditEvent,
   isAdmin = false,
   onDeleteSpot
 }) => {
@@ -389,8 +401,18 @@ export const Overlays: React.FC<OverlaysProps> = ({
 
   // Settings State (SPEC 6: Redesign Settings like Instagram/TikTok)
   const [is2FAEnabled, setIs2FAEnabled] = useState(true);
-  const [pushNotifications, setPushNotifications] = useState(true);
+  const [pushNotifications, setPushNotifications] = useState<boolean>(
+    () => isPushEnabledPref() && getNotificationPermission() !== 'denied'
+  );
   const [datingDiscoverable, setDatingDiscoverable] = useState(true);
+
+  useEffect(() => {
+    const syncPush = () => {
+      setPushNotifications(isPushEnabledPref() && getNotificationPermission() !== 'denied');
+    };
+    window.addEventListener('rada:push-pref-changed', syncPush);
+    return () => window.removeEventListener('rada:push-pref-changed', syncPush);
+  }, []);
 
   return (
     <>
@@ -429,18 +451,23 @@ export const Overlays: React.FC<OverlaysProps> = ({
                   );
                 })()}
                 <button
-
                   type="button"
                   onClick={() => {
                     shareContent({
-                      title: `RADA PULSE Spot: ${selectedSpot.title}`,
-                      text: `Check out ${selectedSpot.title} (${selectedSpot.category}) in ${selectedSpot.address} on RADA PULSE Nairobi! ${Number(selectedSpot.rating) > 0 ? ` Rating: ${selectedSpot.rating}/5.` : ''}`,
+                      kind: 'spot',
+                      title: selectedSpot.title,
+                      subtitle: selectedSpot.description,
+                      text: `Check out ${selectedSpot.title} (${selectedSpot.category}) in ${selectedSpot.address} on RADA PULSE Nairobi!${Number(selectedSpot.rating) > 0 ? ` Rating: ${selectedSpot.rating}/5.` : ''}`,
+                      imageUrl: (selectedSpot.images && selectedSpot.images[0]) || selectedSpot.img,
+                      location: selectedSpot.address || selectedSpot.neighborhood,
+                      category: selectedSpot.category,
+                      price: selectedSpot.price,
                       url: window.location.href,
                       onSuccess: showToast,
                       onError: showToast
                     });
                   }}
-                  title="Share Spot Link"
+                  title="Share Spot"
                   className="w-9 h-9 rounded-full bg-[#F8F8F6] dark:bg-[#1C1A1E] flex items-center justify-center text-slate-700 dark:text-slate-200 hover:text-[#E0533C] transition cursor-pointer"
                 >
                   <Share2 className="w-4 h-4" />
@@ -1271,6 +1298,22 @@ export const Overlays: React.FC<OverlaysProps> = ({
                 <ArrowLeft className="w-5 h-5" />
               </button>
               <div className="flex items-center gap-1.5">
+                {!selectedEvent.source &&
+                  onEditEvent &&
+                  (selectedEvent.isUserCreated ||
+                    (currentUserId && selectedEvent.createdByUserId === currentUserId) ||
+                    isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => onEditEvent(selectedEvent)}
+                      title="Edit Event"
+                      aria-label="Edit Event"
+                      className="h-9 px-3 rounded-full bg-[#F8F8F6] hover:bg-slate-200 dark:bg-[#1C1A1E] dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-[#E0533C] transition flex items-center gap-1.5 text-xs font-extrabold cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+                  )}
                 {(() => {
                   const isEventSaved = savedItems.some(s => String(s.id) === String(selectedEvent.id) && s.kind === 'event');
                   return (
@@ -1294,14 +1337,22 @@ export const Overlays: React.FC<OverlaysProps> = ({
                   type="button"
                   onClick={() => {
                     shareContent({
-                      title: `RADA PULSE Event: ${selectedEvent.title}`,
+                      kind: 'event',
+                      title: selectedEvent.title,
+                      subtitle: selectedEvent.description,
                       text: `Check out ${selectedEvent.title} on ${selectedEvent.date} at ${selectedEvent.location} on RADA PULSE Nairobi!`,
+                      imageUrl: selectedEvent.img,
+                      date: `${selectedEvent.date}${selectedEvent.time ? ` · ${selectedEvent.time}` : ''}`,
+                      location: selectedEvent.location,
+                      category: selectedEvent.genre || selectedEvent.category,
+                      price: selectedEvent.priceMin === 0 ? 'Free' : selectedEvent.priceMin ? `From KES ${selectedEvent.priceMin.toLocaleString()}` : undefined,
+                      hostName: selectedEvent.host,
                       url: window.location.href,
                       onSuccess: showToast,
                       onError: showToast
                     });
                   }}
-                  title="Share Event Link"
+                  title="Share Event"
                   className="w-9 h-9 rounded-full bg-[#F8F8F6] dark:bg-[#1C1A1E] flex items-center justify-center text-slate-700 dark:text-slate-200 hover:text-[#E0533C] transition cursor-pointer"
                 >
                   <Share2 className="w-4 h-4" />
@@ -2058,11 +2109,33 @@ export const Overlays: React.FC<OverlaysProps> = ({
                       </div>
                     </div>
                     <button
-                      onClick={() => {
-                        setPushNotifications(!pushNotifications);
-                        showToast(pushNotifications ? 'Push notifications paused.' : 'Push notifications enabled!');
+                      type="button"
+                      onClick={async () => {
+                        if (pushNotifications) {
+                          setPushEnabledPref(false);
+                          setPushNotifications(false);
+                          showToast('Push notifications paused.');
+                          return;
+                        }
+                        setPushEnabledPref(true);
+                        const perm = await requestPwaNotificationPermission();
+                        if (perm.granted) {
+                          setPushNotifications(true);
+                          showToast('Push notifications enabled!');
+                          showPwaNotification({
+                            title: 'RADA PULSE alerts active',
+                            body: 'You will get chats, invites, and outing reminders even in the PWA.',
+                            tag: 'rada-test-alert',
+                            url: '/',
+                          }).catch(() => {});
+                        } else {
+                          setPushNotifications(false);
+                          setPushEnabledPref(false);
+                          showToast(perm.reason || 'Allow notifications in your browser or device settings.', { type: 'error' });
+                        }
                       }}
-                      className={`w-12 h-6 rounded-full transition-colors relative p-0.5 ${pushNotifications ? 'bg-[#2D6A4F]' : 'bg-slate-300'}`}
+                      className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer ${pushNotifications ? 'bg-[#2D6A4F]' : 'bg-slate-300'}`}
+                      aria-label="Toggle Push Notifications"
                     >
                       <div className={`w-5 h-5 rounded-full bg-white shadow-md transform transition-transform ${pushNotifications ? 'translate-x-6' : 'translate-x-0'}`} />
                     </button>

@@ -48,7 +48,6 @@ import type { ToastOptions } from './Toast.tsx';
 import { isDemoMode } from '../lib/demoMode.ts';
 import { DISCOVER_VISIBLE } from '../lib/featureFlags.ts';
 import AsksSection from './AsksSection.tsx';
-import GroupsSection from './GroupsSection.tsx';
 import { parseUnlockMessage } from '../lib/systemMessage';
 import {
   CloudRequest,
@@ -143,13 +142,13 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     });
   }, [conversations, chatPrefs.deletedChatsAfter, pinnedSet]);
 
-  // Demo Mode: plain group chats live in the Groups tab; Chats keeps DMs and outing chats
-  const demoGroupChats = React.useMemo(
-    () => (isDemoMode() ? visibleConversations.filter((c) => c.type === 'group' && !c.isTemporary) : []),
+  // Plain group chats live in the Groups tab; Chats keeps DMs and outing chats
+  const groupChats = React.useMemo(
+    () => visibleConversations.filter((c) => c.type === 'group' && !c.isTemporary),
     [visibleConversations]
   );
   const chatListItems = React.useMemo(
-    () => (isDemoMode() ? visibleConversations.filter((c) => !(c.type === 'group' && !c.isTemporary)) : visibleConversations),
+    () => visibleConversations.filter((c) => !(c.type === 'group' && !c.isTemporary)),
     [visibleConversations]
   );
   // load the full history whenever a chat is opened
@@ -1856,12 +1855,9 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       {subtab === 'asks' && (
         <AsksSection signedIn={Boolean(myUserId)} showToast={showToast} spots={spots} events={events} onChatOpened={(chatId) => { void onRefreshSocials(); setSubtab('chats'); if (isDemoMode() && chatId) setActiveChatId(chatId); }} />
       )}
-      {subtab === 'groups' && !isDemoMode() && (
-        <GroupsSection signedIn={Boolean(myUserId)} showToast={showToast} />
-      )}
-      {subtab === 'groups' && isDemoMode() && (() => {
+      {subtab === 'groups' && (() => {
         const isGroupSelectMode = selectedChatIds.length > 0;
-        const selectedGroupConvs = demoGroupChats.filter(c => selectedChatIds.includes(c.id));
+        const selectedGroupConvs = groupChats.filter(c => selectedChatIds.includes(c.id));
         const allGroupsPinned = selectedGroupConvs.length > 0 && selectedGroupConvs.every(c => pinnedSet.has(c.id));
         const allGroupsMuted = selectedGroupConvs.length > 0 && selectedGroupConvs.every(c => mutedSet.has(c.id));
         const anyGroupUnread = selectedGroupConvs.some(c => isChatUnread(c));
@@ -1886,12 +1882,12 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                   type="button"
                   onClick={() =>
                     setSelectedChatIds(
-                      selectedGroupConvs.length === demoGroupChats.length ? [] : demoGroupChats.map(c => c.id)
+                      selectedGroupConvs.length === groupChats.length ? [] : groupChats.map(c => c.id)
                     )
                   }
                   className="text-[11px] font-bold text-[#E0533C] px-2 py-1 rounded-full hover:bg-[#E0533C]/10 cursor-pointer shrink-0"
                 >
-                  {selectedGroupConvs.length === demoGroupChats.length ? 'None' : 'All'}
+                  {selectedGroupConvs.length === groupChats.length ? 'None' : 'All'}
                 </button>
               </div>
               <div className="flex items-center gap-1 shrink-0">
@@ -1964,7 +1960,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             </div>
           ) : (
             <div className="flex items-center justify-between">
-              <h3 className={HEADING}>My groups ({demoGroupChats.length})</h3>
+              <h3 className={HEADING}>My groups ({groupChats.length})</h3>
               <button
                 onClick={onOpenCreateGroupModal}
                 className="px-3 py-1.5 rounded-full bg-[#E0533C]/10 text-[#E0533C] font-extrabold text-xs flex items-center gap-1.5 active:scale-95 transition cursor-pointer"
@@ -1975,12 +1971,12 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             </div>
           )}
           <div className="space-y-2">
-            {demoGroupChats.length === 0 && (
+            {groupChats.length === 0 && (
               <div className={`${CARD} border-dashed rounded-3xl py-8 px-5 text-center space-y-2`}>
                 <p className="text-[13px] text-slate-500 dark:text-slate-400">No groups yet. Start one with the New group button.</p>
               </div>
             )}
-            {demoGroupChats.map((conv) => {
+            {groupChats.map((conv) => {
               const isSelected = selectedChatIds.includes(conv.id);
               const unread = isChatUnread(conv);
               const isPinned = pinnedSet.has(conv.id);

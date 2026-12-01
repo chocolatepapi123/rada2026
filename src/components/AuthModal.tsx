@@ -292,16 +292,15 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
             <form onSubmit={handleSubmit} className="space-y-3.5">
               {isSignUp && (
                 <div>
-                  <label className={labelCls}>Your name (only you see this)</label>
+                  <label className={labelCls}>Display name (optional)</label>
                   <div className="relative">
                     <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                     <input
                       type="text"
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Your name"
-                      autoComplete="name"
-                      required
+                      placeholder="How people see you"
+                      autoComplete="nickname"
                       className={inputCls}
                     />
                   </div>

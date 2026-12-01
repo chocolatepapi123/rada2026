@@ -1,6 +1,6 @@
 /* RADA PULSE service worker: makes repeat launches fast and gives an offline shell.
  * No build step needed. Bump VERSION to force every device to drop old caches. */
-const VERSION = 'rada-v12';
+const VERSION = 'rada-v13';
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const RUNTIME = `${VERSION}-runtime`;
@@ -83,9 +83,14 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.origin === self.location.origin) {
-    // /assets/* (hashed JS/CSS chunks) is deliberately NOT handled here: the browser's own HTTP cache already
-    // keeps hashed files, and routing tab chunks through the worker could stall the first open of a tab.
-    if (url.pathname.startsWith('/assets/')) return;
+    // /assets/* (hashed JS/CSS chunks) and Vite dev HMR paths are never intercepted here.
+    if (
+      url.pathname.startsWith('/assets/') ||
+      url.pathname.startsWith('/src/') ||
+      url.pathname.startsWith('/@vite') ||
+      url.pathname.startsWith('/@fs/') ||
+      url.pathname.startsWith('/node_modules/')
+    ) return;
     // Face-check model files never change under the same name: keep them after the first download.
     if (url.pathname.startsWith('/models/')) {
       event.respondWith(cacheFirst(request));
@@ -113,4 +118,60 @@ self.addEventListener('fetch', (event) => {
     (host.endsWith('.supabase.co') && url.pathname.startsWith('/storage/v1/object/public/')) ||
     request.destination === 'image';
   if (cacheable) event.respondWith(staleWhileRevalidate(request));
+});
+
+// PWA Push notifications
+self.addEventListener('push', (event) => {
+  let payload = { title: 'RADA PULSE', body: 'You have a new update on RADA PULSE.', url: '/', tag: 'rada-pulse-update' };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = {
+        title: parsed.title || payload.title,
+        body: parsed.body || parsed.message || payload.body,
+        url: parsed.url || '/',
+        tag: parsed.tag || payload.tag,
+        ...(parsed.data ? { data: parsed.data } : {}),
+      };
+    }
+  } catch {
+    try {
+      const txt = event.data ? event.data.text() : '';
+      if (txt) payload.body = txt;
+    } catch {}
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/icon-192.png?v=radapulse',
+      badge: '/icon-192.png?v=radapulse',
+      tag: payload.tag,
+      renotify: true,
+      data: { url: payload.url, ...(payload.data || {}) },
+    })
+  );
+});
+
+// Clicking a PWA notification focuses an existing app window or opens the target URL
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = (event.notification && event.notification.data) || {};
+  const targetUrl = data.url || '/';
+
+  event.waitUntil(
+    (async () => {
+      const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of list) {
+        if ('focus' in client) {
+          await client.focus();
+          client.postMessage({ type: 'rada:notification-click', ...data });
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })()
+  );
 });

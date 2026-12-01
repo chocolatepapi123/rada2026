@@ -9,10 +9,14 @@ export interface InterestGroup {
 }
 const clean = (m?: string) => String(m || 'Something went wrong. Please try again.').replace(/^.*?:\s*/, '').trim();
 
+import { SEEDED_INTEREST_GROUP_IDS, filterSeededInterestGroups } from './seededGroupsFilter';
+export { SEEDED_INTEREST_GROUP_IDS };
+
 export async function fetchGroups(): Promise<InterestGroup[]> {
   if (!isCloudReady()) return [];
   const { data, error } = await supabase.rpc('interest_groups_overview');
-  return error ? [] : ((data as InterestGroup[]) || []);
+  if (error || !Array.isArray(data)) return [];
+  return filterSeededInterestGroups(data as InterestGroup[]);
 }
 export async function setGroupMembership(groupId: string, join: boolean): Promise<string | null> {
   const { error } = await supabase.rpc('join_interest_group', { p_group: groupId, p_join: join });

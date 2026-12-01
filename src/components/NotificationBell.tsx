@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, X, Megaphone, BellOff } from 'lucide-react';
+import { Bell, X, Megaphone, BellOff, BellRing } from 'lucide-react';
 import {
   fetchNotifications,
   markNotificationsRead,
@@ -7,6 +7,14 @@ import {
   setBroadcastSubscription,
   type AppNotification,
 } from '../lib/broadcasts';
+import {
+  getNotificationPermission,
+  isPushEnabledPref,
+  isPushSupported,
+  requestPwaNotificationPermission,
+  showPwaNotification,
+  syncAppBadgeCount,
+} from '../lib/pwaNotifications';
 
 interface Props {
   userId?: string | null;
@@ -24,26 +32,62 @@ export const NotificationBell: React.FC<Props> = ({ userId }) => {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<AppNotification[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [perm, setPerm] = useState<NotificationPermission | 'unsupported'>(() => getNotificationPermission());
+  const [pushPref, setPushPref] = useState<boolean>(() => isPushEnabledPref());
+  const seenIdsRef = useRef<Set<string> | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     if (!userId) return;
-    setItems(await fetchNotifications());
+    const rows = await fetchNotifications();
+    setItems(rows);
+    const unreadRows = rows.filter((n) => !n.read_at);
+    void syncAppBadgeCount(unreadRows.length);
+
+    if (seenIdsRef.current === null) {
+      seenIdsRef.current = new Set(rows.map((r) => r.id));
+    } else {
+      for (const n of unreadRows) {
+        if (!seenIdsRef.current.has(n.id)) {
+          seenIdsRef.current.add(n.id);
+          void showPwaNotification({
+            id: `notif-${n.id}`,
+            title: n.title || 'RADA PULSE',
+            body: n.body || (n.data?.host_handle ? `Update from ${n.data.host_handle}` : 'New update on RADA PULSE'),
+            tag: `rada-notif-${n.id}`,
+            url: '/?tab=home',
+            data: { notificationId: n.id, type: n.type },
+          });
+        }
+      }
+      rows.forEach((r) => seenIdsRef.current?.add(r.id));
+    }
   }, [userId]);
 
   useEffect(() => {
     load();
     if (!userId) return;
-    const t = window.setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
-    const onFocus = () => load();
+    const t = window.setInterval(() => {
+      if (document.visibilityState === 'visible') load();
+    }, 60000);
+    const onFocus = () => {
+      setPerm(getNotificationPermission());
+      setPushPref(isPushEnabledPref());
+      load();
+    };
+    const onPrefChanged = () => {
+      setPerm(getNotificationPermission());
+      setPushPref(isPushEnabledPref());
+    };
     window.addEventListener('focus', onFocus);
+    window.addEventListener('rada:push-pref-changed', onPrefChanged);
     return () => {
       window.clearInterval(t);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('rada:push-pref-changed', onPrefChanged);
     };
   }, [load, userId]);
 
-  // Closing the list always counts as "seen", however it was closed (bell, X, or tapping outside).
   const itemsRef = useRef<AppNotification[]>([]);
   itemsRef.current = items;
   const openRef = useRef(false);
@@ -53,8 +97,8 @@ export const NotificationBell: React.FC<Props> = ({ userId }) => {
     setOpen(false);
     const ids = itemsRef.current.filter((n) => !n.read_at).map((n) => n.id);
     if (!ids.length) return;
-    // show them as read straight away; the server catches up
     setItems((cur) => cur.map((n) => (n.read_at ? n : { ...n, read_at: new Date().toISOString() })));
+    void syncAppBadgeCount(0);
     try { await markNotificationsRead(ids); } catch { /* shown again as unread on the next refresh */ }
   }, []);
 
@@ -74,8 +118,25 @@ export const NotificationBell: React.FC<Props> = ({ userId }) => {
     if (open) {
       await closeAndMarkRead();
     } else {
+      setPerm(getNotificationPermission());
+      setPushPref(isPushEnabledPref());
       setOpen(true);
       await load();
+    }
+  };
+
+  const enableAlerts = async () => {
+    const res = await requestPwaNotificationPermission();
+    setPerm(res.permission);
+    setPushPref(isPushEnabledPref());
+    if (res.granted) {
+      await showPwaNotification({
+        id: `welcome-${Date.now()}`,
+        title: 'RADA PULSE Alerts Active',
+        body: 'You will receive chat, outing, and event notifications even on your installed app.',
+        tag: 'rada-alerts-active',
+        url: '/',
+      });
     }
   };
 
@@ -94,7 +155,9 @@ export const NotificationBell: React.FC<Props> = ({ userId }) => {
   };
 
   const remove = async (id: string) => {
-    setItems((cur) => cur.filter((n) => n.id !== id));
+    const next = items.filter((n) => n.id !== id);
+    setItems(next);
+    void syncAppBadgeCount(next.filter((n) => !n.read_at).length);
     await deleteNotification(id);
   };
 
@@ -122,6 +185,31 @@ export const NotificationBell: React.FC<Props> = ({ userId }) => {
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {isPushSupported() && perm === 'default' && pushPref && (
+            <div className="px-4 py-2.5 bg-orange-50/70 dark:bg-orange-950/20 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-extrabold text-slate-900 dark:text-slate-100">Turn on device alerts</p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">Get notified for messages &amp; outings</p>
+              </div>
+              <button
+                type="button"
+                onClick={enableAlerts}
+                className="px-2.5 py-1.5 rounded-xl bg-[#E0533C] text-white text-[11px] font-black flex items-center gap-1 shrink-0 cursor-pointer hover:bg-orange-700 transition"
+              >
+                <BellRing className="w-3 h-3" /> Enable
+              </button>
+            </div>
+          )}
+
+          {isPushSupported() && perm === 'denied' && (
+            <div className="px-4 py-2 bg-slate-50 dark:bg-white/[0.04] border-b border-slate-100 dark:border-slate-800">
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                Device alerts are blocked. Allow notifications in your browser or app settings to receive PWA alerts.
+              </p>
+            </div>
+          )}
+
           {items.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">Nothing yet. Updates from hosts you follow and outing updates show up here.</div>
           ) : (

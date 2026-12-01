@@ -3,6 +3,7 @@ import { QrCode, Plus, X, Trash2, Film, Ticket, Upload, Loader2, Calendar as Cal
 import { supabase } from '../lib/supabase';
 import type { ToastOptions } from './Toast.tsx';
 import { RadaDatePicker } from './RadaPickers.tsx';
+import { isSupportedImageFile } from '../utils/mediaUtils';
 
 type QrKind = 'event' | 'cinema';
 
@@ -104,7 +105,7 @@ export const VaultQrUploads: React.FC<Props> = ({ showToast }) => {
 
   const onPick = (f?: File | null) => {
     if (!f) return;
-    if (!f.type.startsWith('image/')) { notify('Please choose an image of the QR code or ticket.', 'error'); return; }
+    if (!isSupportedImageFile(f)) { notify('Please choose an image of the QR code or ticket.', 'error'); return; }
     if (f.size > MAX_BYTES) { notify('That image is over 5 MB. Try a smaller screenshot.', 'error'); return; }
     setFile(f);
   };
@@ -118,7 +119,7 @@ export const VaultQrUploads: React.FC<Props> = ({ showToast }) => {
     const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
     const path = `${userId}/${crypto.randomUUID()}.${ext}`;
 
-    const up = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type, upsert: false });
+    const up = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type || 'image/jpeg', upsert: false });
     if (up.error) { setSaving(false); notify('Upload failed. Please try again.', 'error'); return; }
 
     const { error } = await supabase.from('vault_qr_codes').insert({

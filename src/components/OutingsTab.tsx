@@ -29,7 +29,6 @@ import {
 } from 'lucide-react';
 import { OutingPlan, OutingAttendee, SpotItem, UserProfile } from '../types.ts';
 import { shareContent } from '../utils/shareUtils.ts';
-import OutingShareCard from './OutingShareCard';
 import { NearYouControl } from './NearYouControl';
 import { optimizedUrl } from '../lib/imageOptimizer';
 import { WaitlistButton, TemplatePicker } from './OutingExtras';
@@ -303,6 +302,7 @@ interface OutingsTabProps {
   onUpdateAttendeeStatus?: (outingId: string, attendeeId: string, status: 'approved' | 'declined') => Promise<void>;
   onOpenOutingChat?: (outing: OutingPlan) => void;
   onOpenSpotDetails?: (spot: SpotItem) => void;
+  onViewUserProfile?: (profile: UserProfile) => void;
   showToast: (msg: string, options?: any) => void;
 }
 
@@ -327,6 +327,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
   onUpdateAttendeeStatus,
   onOpenOutingChat,
   onOpenSpotDetails,
+  onViewUserProfile,
   showToast
 }) => {
   // The parent only passes merchant/user spots. Merge in the full catalog so the Host picker shows every spot.
@@ -405,19 +406,47 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
   const buildOutingLink = (plan: OutingPlan) =>
     `${siteOrigin()}/?tab=outings&outing=${encodeURIComponent(String(plan.id))}&ref=share`;
 
-  const [shareCardFor, setShareCardFor] = useState<OutingPlan | null>(null);
+  const openHostProfile = (plan: OutingPlan, e?: React.SyntheticEvent) => {
+    e?.stopPropagation();
+    if (!onViewUserProfile) return;
+    const label = hostLabel(plan);
+    onViewUserProfile({
+      id: plan.hostId,
+      name: label,
+      handle: plan.hostHandle || (label.startsWith('@') ? label : `@${label.toLowerCase().replace(/[^a-z0-9]/g, '')}`),
+      avatar: plan.hostAvatar || '',
+      bio: '',
+      loc: '',
+      is_verified: plan.isHostVerified,
+    });
+  };
+
+  const openAttendeeProfile = (att: OutingAttendee, e?: React.SyntheticEvent) => {
+    e?.stopPropagation();
+    if (!onViewUserProfile) return;
+    onViewUserProfile({
+      id: att.userId,
+      name: att.userName,
+      handle: att.userHandle || att.userName,
+      avatar: att.userAvatar || '',
+      bio: '',
+      loc: '',
+    });
+  };
 
   const handleShareOutingLink = (plan: OutingPlan) => {
-    // Pro and Elite get a share card; Free keeps the plain link share
-    if (myPlan === 'pro' || myPlan === 'elite') {
-      setShareCardFor(plan);
-      return;
-    }
     track('share', 'outing', plan.id);
     const link = buildOutingLink(plan);
     shareContent({
-      title: `RADA PULSE Outing: ${plan.spotTitle}`,
-      text: `${hostLabel(plan)} is hosting a plan at ${plan.spotTitle} (${plan.date}). Join on RADA PULSE:`,
+      kind: 'outing',
+      title: plan.spotTitle,
+      subtitle: plan.description,
+      text: `${hostLabel(plan)} is hosting a plan at ${plan.spotTitle} (${plan.date}${plan.time ? ` · ${plan.time}` : ''}). Join on RADA PULSE:`,
+      imageUrl: plan.spotImage,
+      date: `${plan.date}${plan.time ? ` · ${plan.time}` : ''}`,
+      location: plan.spotAddress || plan.spotTitle,
+      category: plan.spotCategory,
+      hostName: `Hosted by ${hostLabel(plan)}`,
       url: link,
       onSuccess: showToast,
       onError: async () => {
@@ -530,7 +559,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
     showToast('Cover image uploaded');
   };
 
-  const [planDate, setPlanDate] = useState('');
+  const [planDate, setPlanDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [planTime, setPlanTime] = useState('18:00');
   const [maxAttendees, setMaxAttendees] = useState(6);
 
@@ -819,6 +848,11 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
       }
     }
 
+    if (!planDate) {
+      showToast('Please choose a date for your outing.');
+      return;
+    }
+
     if (!description.trim()) {
       showToast('Please write a short vibe note or plan description.');
       return;
@@ -1058,14 +1092,19 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
               >
                 {/* Host Profile Header */}
                 <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={(e) => openHostProfile(plan, e)}
+                    className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer hover:opacity-85 transition focus:outline-none"
+                    aria-label={`View ${hostLabel(plan)}'s profile`}
+                  >
                     <div
                       className="w-10 h-10 rounded-full bg-cover bg-center shrink-0 border-2 border-slate-200 dark:border-slate-700 shadow-2xs"
                       style={{ backgroundImage: `url('${optimizedUrl(plan.hostAvatar || '', 96)}')` }}
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1">
-                        <span className="font-extrabold text-xs text-slate-900 dark:text-slate-100 truncate">
+                        <span className="font-extrabold text-xs text-slate-900 dark:text-slate-100 truncate hover:underline">
                           {hostLabel(plan)}
                         </span>
                         <VerifiedBadge status={plan.isHostVerified ? 'verified' : 'none'} size="sm" />
@@ -1077,7 +1116,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                         {plan.hostHandle || '@host'} • Nairobi
                       </p>
                     </div>
-                  </div>
+                  </button>
 
                   <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -1652,16 +1691,21 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
 
                 {/* Host */}
                 <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={(e) => openHostProfile(plan, e)}
+                    className="flex items-center gap-3 min-w-0 text-left cursor-pointer hover:opacity-85 transition focus:outline-none"
+                    aria-label={`View ${hostLabel(plan)}'s profile`}
+                  >
                     <div className="w-11 h-11 rounded-full bg-cover bg-center border-2 border-white dark:border-[#1C1A1E] shadow-sm shrink-0" style={{ backgroundImage: `url('${optimizedUrl(plan.hostAvatar || '', 96)}')` }} />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-extrabold text-[14px] truncate">{hostLabel(plan)}</span>
+                        <span className="font-extrabold text-[14px] truncate hover:underline">{hostLabel(plan)}</span>
                         <VerifiedBadge status={plan.isHostVerified ? 'verified' : 'none'} size="sm" />
                       </div>
-                      <span className="text-[12px] text-slate-500 dark:text-slate-400 truncate block">Host {plan.hostHandle ? `· ${plan.hostHandle}` : ''}</span>
+                      <span className="text-[12px] text-slate-500 dark:text-slate-400 truncate block">Host {plan.hostHandle ? `· ${plan.hostHandle}` : ''} · Tap to view profile</span>
                     </div>
-                  </div>
+                  </button>
                   <button type="button" onClick={(e) => handleToggleSave(plan, e)} aria-pressed={saved}
                     className={`shrink-0 h-9 px-3.5 rounded-full text-[12px] font-extrabold inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer ${saved ? 'bg-[#E0533C]/10 text-[#E0533C]' : 'bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-slate-200'}`}>
                     <Bookmark className={`w-3.5 h-3.5 ${saved ? 'fill-[#E0533C]' : ''}`} />
@@ -1681,16 +1725,25 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                 <div>
                   <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">Going ({joined.length + 1})</p>
                   <div className="flex flex-wrap gap-2">
-                    <span className="inline-flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-[#E0533C]/10 text-[12px] font-bold">
+                    <button
+                      type="button"
+                      onClick={(e) => openHostProfile(plan, e)}
+                      className="inline-flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-[#E0533C]/10 text-[12px] font-bold cursor-pointer hover:bg-[#E0533C]/20 transition"
+                    >
                       <img loading="lazy" decoding="async" src={plan.hostAvatar} alt="" className="w-6 h-6 rounded-full object-cover" />
                       <span className="truncate max-w-[110px]">{hostLabel(plan)}</span>
                       <span className="text-[9px] font-black text-[#E0533C] uppercase">Host</span>
-                    </span>
+                    </button>
                     {joined.map((att) => (
-                      <span key={att.id} className="inline-flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-slate-100 dark:bg-white/[0.07] text-[12px] font-bold">
+                      <button
+                        type="button"
+                        key={att.id}
+                        onClick={(e) => openAttendeeProfile(att, e)}
+                        className="inline-flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-slate-100 dark:bg-white/[0.07] text-[12px] font-bold cursor-pointer hover:bg-slate-200 dark:hover:bg-white/[0.14] transition"
+                      >
                         <img loading="lazy" decoding="async" src={att.userAvatar} alt="" className="w-6 h-6 rounded-full object-cover" />
                         <span className="truncate max-w-[110px]">{att.userName}</span>
-                      </span>
+                      </button>
                     ))}
                   </div>
                   {joined.length === 0 && <p className="text-[12px] text-slate-400 mt-2">Be the first to join.</p>}
@@ -2031,16 +2084,6 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
             </div>
           </div>
         </div>
-      )}
-      {shareCardFor && (myPlan === 'pro' || myPlan === 'elite') && (
-        <OutingShareCard
-          plan={shareCardFor}
-          tier={myPlan}
-          link={buildOutingLink(shareCardFor)}
-          onClose={() => setShareCardFor(null)}
-          onShared={() => track('share', 'outing', shareCardFor.id)}
-          showToast={showToast}
-        />
       )}
 
     </section>

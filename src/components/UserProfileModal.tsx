@@ -194,7 +194,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <NavRow
                     icon={<UserCog className="w-4 h-4" />}
                     title="Edit profile"
-                    subtitle="Username, display name and bio"
+                    subtitle="Display name and bio"
                     onClick={() => {
                       onClose();
                       onOpenAccountSettings();

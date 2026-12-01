@@ -28,6 +28,9 @@ import { SaveToCollectionModal, type SaveTargetInfo } from './components/SaveToC
 import { SavedPlacesModal } from './components/SavedPlacesModal.tsx';
 import { SuggestSpotModal } from './components/SuggestSpotModal.tsx';
 import { CreateEventModal } from './components/CreateEventModal.tsx';
+import { ShareCardModal } from './components/ShareCardModal.tsx';
+import { showPwaNotification, syncAppBadgeCount } from './lib/pwaNotifications.ts';
+import { useUnreadChatCount } from './lib/unreadChats.ts';
 import {
   cleanStatuses,
   addStatusReplacingOwn,
@@ -331,6 +334,7 @@ export default function App() {
   const [isSuggestSpotModalOpen, setIsSuggestSpotModalOpen] = useState(false);
   const [isCreateEventOpen, setIsCreateEventOpen] = useState(false);
   const [createEventInitialTitle, setCreateEventInitialTitle] = useState('');
+  const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
   const [suspensionReason, setSuspensionReason] = useState<string | null>(null);
   const syncRef = useRef<(() => void) | null>(null);
 
@@ -1610,6 +1614,89 @@ export default function App() {
     currentUserProfile?.handle || ''
   );
   const conversations = socials.conversations;
+  const unreadChatCount = useUnreadChatCount();
+
+  // Keep PWA app icon badge synced with unread chats
+  useEffect(() => {
+    syncAppBadgeCount(unreadChatCount).catch(() => {});
+  }, [unreadChatCount]);
+
+  // Trigger a PWA notification when a brand-new incoming message arrives while hidden or away from socials
+  const seenChatMsgsRef = useRef<Map<string, string>>(new Map());
+  const chatWatcherInitRef = useRef(false);
+  useEffect(() => {
+    if (!socials.loaded) return;
+    if (!chatWatcherInitRef.current) {
+      conversations.forEach((c) => {
+        const last = c.messages?.[c.messages.length - 1];
+        if (last) seenChatMsgsRef.current.set(c.id, String(last.id));
+      });
+      chatWatcherInitRef.current = true;
+      return;
+    }
+    for (const c of conversations) {
+      const last = c.messages?.[c.messages.length - 1];
+      if (!last) continue;
+      const prevId = seenChatMsgsRef.current.get(c.id);
+      seenChatMsgsRef.current.set(c.id, String(last.id));
+      if (prevId && prevId !== String(last.id) && last.sender === 'them') {
+        const away = document.visibilityState === 'hidden' || activeTabRef.current !== 'socials';
+        if (away) {
+          showPwaNotification({
+            id: `chat-${c.id}-${last.id}`,
+            title: c.name || 'New message on RADA PULSE',
+            body: last.text || 'Sent you a message',
+            tag: `rada-chat-${c.id}`,
+            url: '/?tab=socials',
+            data: { tab: 'socials', chatId: c.id },
+          }).catch(() => {});
+        }
+      }
+    }
+  }, [conversations, socials.loaded]);
+
+  // Handle Service Worker / PWA notification click navigation inside the app
+  useEffect(() => {
+    const handleNotifAction = (payload: any) => {
+      if (!payload) return;
+      const rawTab = typeof payload.tab === 'string' ? payload.tab : '';
+      const urlStr = typeof payload.url === 'string' ? payload.url : '';
+      let targetTab = rawTab;
+      let targetChat = typeof payload.chatId === 'string' ? payload.chatId : '';
+      if (!targetTab && urlStr) {
+        try {
+          const parsed = new URL(urlStr, window.location.origin);
+          targetTab = parsed.searchParams.get('tab') || '';
+          if (!targetChat) targetChat = parsed.searchParams.get('chat') || '';
+        } catch {}
+      }
+      if (targetChat) {
+        setTargetChatId(targetChat);
+        navigateToTab('socials');
+        return;
+      }
+      if (targetTab) {
+        navigateToTab(targetTab);
+      }
+    };
+
+    const onCustom = (e: Event) => handleNotifAction((e as CustomEvent).detail);
+    const onSwMessage = (e: MessageEvent) => {
+      if (e.data?.type === 'rada:notification-click') {
+        handleNotifAction(e.data.payload);
+      }
+    };
+    window.addEventListener('rada:notification-click', onCustom);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+    return () => {
+      window.removeEventListener('rada:notification-click', onCustom);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+    };
+  }, [navigateToTab]);
 
   // Demo Mode: seed mock hostings once signed in (re-seeds only if your profile changes; anything you create is kept)
   const demoUid = demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined);
@@ -1732,7 +1819,10 @@ export default function App() {
       if (selectedEventModal) handleCloseEventModal();
       if (activeOverlay) setActiveOverlay(null);
       if (isSuggestSpotModalOpen) setIsSuggestSpotModalOpen(false);
-      if (isCreateEventOpen) setIsCreateEventOpen(false);
+      if (isCreateEventOpen) {
+        setIsCreateEventOpen(false);
+        setEditingEvent(null);
+      }
       if (saveTarget) setSaveTarget(null);
     },
     restoreTabScroll,
@@ -2481,6 +2571,7 @@ export default function App() {
   };
 
   const handleCreateEvent = (newEv: EventItem) => {
+    const isEditing = Boolean(editingEvent && String(editingEvent.id) === String(newEv.id));
     if (newEv.img && newEv.img.startsWith('data:')) {
       const coverMap = readJSON<Record<string, string>>('rada_user_event_covers_v1', {});
       coverMap[String(newEv.id)] = newEv.img;
@@ -2490,9 +2581,33 @@ export default function App() {
     if (currentUserId && !isGuestMode) {
       cloudWrite(() => cloud.upsertListing('event', newEv, currentBusiness?.id, currentUserId));
     }
+    setEditingEvent(null);
     setIsCreateEventOpen(false);
     setSelectedEventModal(newEv);
-    showToast(`"${newEv.title}" is live on RADA PULSE!`, { type: 'success' });
+    showToast(isEditing ? `"${newEv.title}" updated!` : `"${newEv.title}" is live on RADA PULSE!`, { type: 'success' });
+  };
+
+  const handleDeleteEvent = async (eventId: string | number) => {
+    const idStr = String(eventId);
+    const target = events.find(e => String(e.id) === idStr);
+    setEvents(prev => prev.filter(e => String(e.id) !== idStr));
+    setSavedItems(prev => prev.filter(item => !(item.kind === 'event' && String(item.id) === idStr)));
+    if (selectedEventModal && String(selectedEventModal.id) === idStr) {
+      setSelectedEventModal(null);
+    }
+    setEditingEvent(null);
+    setIsCreateEventOpen(false);
+    try {
+      const coverMap = readJSON<Record<string, string>>('rada_user_event_covers_v1', {});
+      if (coverMap[idStr]) {
+        delete coverMap[idStr];
+        writeJSON('rada_user_event_covers_v1', coverMap);
+      }
+    } catch {}
+    if (currentUserId && !isGuestMode) {
+      cloudWrite(() => cloud.deleteListing('event', eventId));
+    }
+    showToast(target?.title ? `"${target.title}" deleted.` : 'Event deleted.', { type: 'success' });
   };
 
   // Event "I'm Going" Toggle: clickable once to go; if clicked again, remove count
@@ -2763,7 +2878,7 @@ export default function App() {
             showToast={showToast}
             isHome={activeTab === 'home'}
             onOpenSuggestSpot={() => setIsSuggestSpotModalOpen(true)}
-            onOpenCreateEvent={() => { setCreateEventInitialTitle(''); setIsCreateEventOpen(true); }}
+            onOpenCreateEvent={() => { setEditingEvent(null); setCreateEventInitialTitle(''); setIsCreateEventOpen(true); }}
             onRefresh={handleHeaderRefresh}
           />
 
@@ -2864,6 +2979,7 @@ export default function App() {
                 onUpdateAttendeeStatus={handleUpdateAttendeeStatus}
                 onOpenOutingChat={handleOpenOutingChat}
                 onOpenSpotDetails={(spot) => setSelectedSpotModal(spot)}
+                onViewUserProfile={(profile) => setViewingProfile(profile)}
                 showToast={showToast}
               />
             )}
@@ -3057,9 +3173,16 @@ export default function App() {
               savedItems={savedItems}
               onToggleSave={handleToggleSave}
               onNavigateToCalendar={handleNavigateToCalendar}
+              currentUserId={demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined)}
+              onEditEvent={(ev) => {
+                setSelectedEventModal(null);
+                setEditingEvent(ev);
+                setIsCreateEventOpen(true);
+              }}
               isAdmin={isAdmin}
               onDeleteSpot={handleDeleteSpot}
             />
+            <ShareCardModal showToast={showToast} />
           </ErrorBoundary>
 
           {viewingProfile && (
@@ -3256,14 +3379,16 @@ export default function App() {
           )}
 
           {isCreateEventOpen && (
-            <ErrorBoundary overlay fallbackTitle="Add Event unavailable" onReset={() => setIsCreateEventOpen(false)}>
+            <ErrorBoundary overlay fallbackTitle={editingEvent ? 'Edit Event unavailable' : 'Add Event unavailable'} onReset={() => { setIsCreateEventOpen(false); setEditingEvent(null); }}>
               <CreateEventModal
                 open={isCreateEventOpen}
-                onClose={() => setIsCreateEventOpen(false)}
+                onClose={() => { setIsCreateEventOpen(false); setEditingEvent(null); }}
                 onCreateEvent={handleCreateEvent}
+                editingEvent={editingEvent}
+                onDeleteEvent={handleDeleteEvent}
                 initialTitle={createEventInitialTitle}
                 hostName={currentUserProfile?.handle || currentUserProfile?.name}
-                currentUserId={session?.user?.id || currentUserProfile?.id}
+                currentUserId={demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined)}
                 showToast={showToast}
               />
             </ErrorBoundary>

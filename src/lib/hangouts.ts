@@ -2,6 +2,8 @@
 // Drafts are private to the owner; published hangouts are visible to everyone signed in.
 // Other people can only do hangout-specific things: join next time, plan it, save the spot, say hi.
 import { supabase, isSupabaseConfigured } from './supabase';
+import { isDemoMode } from './demoMode';
+import { isSupportedImageFile, isSupportedVideoFile } from '../utils/mediaUtils';
 
 export type HangoutMediaKind = 'photo' | 'video';
 export type HangoutStatus = 'draft' | 'published';
@@ -74,7 +76,8 @@ export async function loadMyHangoutLimits(): Promise<MyHangoutLimits | null> {
 
 const BUCKET = 'hangout-media';
 const LOCAL_HANGOUTS_KEY = 'rada_hangouts_local_v1';
-const ready = () => Boolean(isSupabaseConfigured && supabase);
+const isLocalId = (id?: string) => !id || id.startsWith('demo-') || id.startsWith('showcase-') || id.startsWith('local-');
+const ready = (uidOrId?: string) => Boolean(isSupabaseConfigured && supabase && !isDemoMode() && !isLocalId(uidOrId));
 
 function readLocalHangouts(): Hangout[] {
   try {
@@ -233,12 +236,16 @@ export async function listHangouts(
 ): Promise<Hangout[]> {
   if (!userId) return [];
   const mode = opts.drafts || 'exclude';
-  if (!ready()) {
+  const readLocalList = () => {
     const local = readLocalHangouts().filter((h) => h.userId === userId);
     const all = local.length > 0 ? local : seedDemoHangoutsFor(userId);
     return all
       .filter((h) => (mode === 'only' ? h.status === 'draft' : mode === 'exclude' ? h.status === 'published' : true))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  };
+
+  if (!ready(userId)) {
+    return readLocalList();
   }
   let q = supabase
     .from('hangouts')
@@ -249,30 +256,44 @@ export async function listHangouts(
   if (mode === 'only') q = q.eq('status', 'draft');
   else if (mode === 'exclude') q = q.eq('status', 'published');
   const { data, error } = await q;
-  if (error) { console.warn('listHangouts failed:', error.message); return []; }
-  return (data || []).map(rowToHangout);
+  if (error) {
+    console.warn('listHangouts cloud failed, falling back to local:', error.message);
+    return readLocalList();
+  }
+  const remote = (data || []).map(rowToHangout);
+  const localOnly = readLocalHangouts().filter(
+    (h) =>
+      h.userId === userId &&
+      h.id.startsWith('local-ho-') &&
+      (mode === 'only' ? h.status === 'draft' : mode === 'exclude' ? h.status === 'published' : true)
+  );
+  return [...localOnly, ...remote].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+function createLocalHangoutRecord(userId: string, input: HangoutDraftInput & { status?: HangoutStatus }): Hangout {
+  const item: Hangout = {
+    id: `local-ho-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    userId,
+    status: input.status || 'draft',
+    caption: (input.caption || '').trim().slice(0, HANGOUT_LIMITS.maxCaption),
+    spotId: input.spotId ?? null,
+    spotTitle: input.spotTitle ?? null,
+    area: input.area ?? null,
+    happenedOn: input.happenedOn ?? null,
+    createdAt: new Date().toISOString(),
+    publishedAt: input.status === 'published' ? new Date().toISOString() : null,
+    media: [],
+  };
+  writeLocalHangouts([item, ...readLocalHangouts()]);
+  return item;
 }
 
 export async function createHangout(
   userId: string,
   input: HangoutDraftInput & { status?: HangoutStatus }
 ): Promise<{ hangout: Hangout | null; error: string | null }> {
-  if (!ready()) {
-    const item: Hangout = {
-      id: `local-ho-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      userId,
-      status: input.status || 'draft',
-      caption: (input.caption || '').trim().slice(0, HANGOUT_LIMITS.maxCaption),
-      spotId: input.spotId ?? null,
-      spotTitle: input.spotTitle ?? null,
-      area: input.area ?? null,
-      happenedOn: input.happenedOn ?? null,
-      createdAt: new Date().toISOString(),
-      publishedAt: input.status === 'published' ? new Date().toISOString() : null,
-      media: [],
-    };
-    writeLocalHangouts([item, ...readLocalHangouts()]);
-    return { hangout: item, error: null };
+  if (!ready(userId)) {
+    return { hangout: createLocalHangoutRecord(userId, input), error: null };
   }
   const { data, error } = await supabase
     .from('hangouts')
@@ -287,12 +308,19 @@ export async function createHangout(
     })
     .select('*, hangout_media(*)')
     .single();
-  if (error) return { hangout: null, error: error.message };
+  if (error) {
+    // Only reject explicit user quota errors; otherwise fall back to local diary storage so the user never loses their entry
+    if (error.message?.toLowerCase().includes('hangout_limit') || error.message?.includes('12 live hangouts')) {
+      return { hangout: null, error: error.message };
+    }
+    console.warn('createHangout cloud failed, saving locally:', error.message);
+    return { hangout: createLocalHangoutRecord(userId, input), error: null };
+  }
   return { hangout: rowToHangout(data), error: null };
 }
 
 export async function updateHangout(id: string, input: HangoutDraftInput): Promise<string | null> {
-  if (!ready()) {
+  if (!ready(id)) {
     const all = readLocalHangouts();
     const idx = all.findIndex((h) => h.id === id);
     if (idx === -1) return 'Hangout not found.';
@@ -320,7 +348,7 @@ export async function updateHangout(id: string, input: HangoutDraftInput): Promi
 
 /** Publish a draft. A hangout needs at least one photo or video. */
 export async function publishHangout(id: string): Promise<string | null> {
-  if (!ready()) {
+  if (!ready(id)) {
     const all = readLocalHangouts();
     const idx = all.findIndex((h) => h.id === id);
     if (idx === -1) return 'Hangout not found.';
@@ -337,7 +365,7 @@ export async function publishHangout(id: string): Promise<string | null> {
 
 /** Take a published hangout back to drafts (hides it from the profile without deleting it). */
 export async function unpublishHangout(id: string): Promise<string | null> {
-  if (!ready()) {
+  if (!ready(id)) {
     const all = readLocalHangouts();
     const idx = all.findIndex((h) => h.id === id);
     if (idx === -1) return null;
@@ -350,7 +378,7 @@ export async function unpublishHangout(id: string): Promise<string | null> {
 }
 
 export async function deleteHangout(h: Hangout): Promise<string | null> {
-  if (!ready()) {
+  if (!ready(h.id)) {
     writeLocalHangouts(readLocalHangouts().filter((x) => x.id !== h.id));
     return null;
   }
@@ -403,8 +431,8 @@ function videoSeconds(file: File): Promise<number> {
 
 /** Check a picked file against the limits. Returns a friendly message, or null when it is fine. */
 export async function checkHangoutFile(file: File): Promise<string | null> {
-  const isVideo = file.type.startsWith('video/');
-  const isPhoto = file.type.startsWith('image/');
+  const isVideo = isSupportedVideoFile(file);
+  const isPhoto = isSupportedImageFile(file);
   if (!isVideo && !isPhoto) return 'Only photos and videos can be added.';
   const mb = file.size / 1048576;
   if (isPhoto && mb > HANGOUT_LIMITS.maxPhotoMb) return `That photo is too big (max ${HANGOUT_LIMITS.maxPhotoMb} MB).`;
@@ -426,10 +454,10 @@ export async function addHangoutMedia(
   const problem = await checkHangoutFile(file);
   if (problem) return { media: null, error: problem };
 
-  const isVideo = file.type.startsWith('video/');
+  const isVideo = isSupportedVideoFile(file);
   const body: Blob = isVideo ? file : await shrinkPhoto(file);
 
-  if (!ready()) {
+  if (!ready(hangoutId) || !ready(userId)) {
     const url = await blobToDataUrl(body);
     const media: HangoutMedia = {
       id: `local-hm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -448,9 +476,21 @@ export async function addHangoutMedia(
     return { media, error: null };
   }
 
-  const type = isVideo ? (file.type || 'video/mp4') : (body.type || 'image/jpeg');
-  const ext = isVideo ? (type.includes('quicktime') ? 'mov' : type.includes('webm') ? 'webm' : 'mp4')
-                      : (type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg');
+  const rawType = (file.type || '').toLowerCase();
+  const bodyType = (body.type || '').toLowerCase();
+  const type = isVideo
+    ? (rawType || 'video/mp4')
+    : (bodyType || (rawType.startsWith('image/') ? rawType : 'image/jpeg'));
+  const ext = isVideo
+    ? (type.includes('quicktime') ? 'mov' : type.includes('webm') ? 'webm' : 'mp4')
+    : (type.includes('png') ? 'png'
+      : type.includes('webp') ? 'webp'
+      : type.includes('gif') ? 'gif'
+      : type.includes('avif') ? 'avif'
+      : type.includes('heic') ? 'heic'
+      : type.includes('heif') ? 'heif'
+      : type.includes('svg') ? 'svg'
+      : 'jpg');
   const path = `${userId}/${hangoutId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
   const up = await supabase.storage.from(BUCKET).upload(path, body, { contentType: type, cacheControl: '31536000', upsert: false });
@@ -471,7 +511,7 @@ export async function addHangoutMedia(
 }
 
 export async function removeHangoutMedia(m: HangoutMedia): Promise<string | null> {
-  if (!ready()) {
+  if (!ready(m.id) || m.path.startsWith('local/')) {
     const all = readLocalHangouts().map((h) => ({
       ...h,
       media: h.media.filter((x) => x.id !== m.id),

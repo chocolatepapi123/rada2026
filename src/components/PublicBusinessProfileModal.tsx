@@ -65,8 +65,13 @@ export const PublicBusinessProfileModal: React.FC<PublicBusinessProfileModalProp
 
   const handleShareProfile = () => {
     shareContent({
-      title: `${business.name} on RADA PULSE`,
-      text: `Check out ${business.name} in ${business.neighborhood}, Nairobi! ${business.bio}`,
+      kind: 'business',
+      title: business.name,
+      subtitle: business.bio,
+      text: `Check out ${business.name} in ${business.neighborhood}, Nairobi on RADA PULSE.`,
+      imageUrl: business.coverImage || business.logo,
+      location: `${business.neighborhood}, Nairobi`,
+      category: business.category,
       url: window.location.href,
       onError: (m: string) => showToast?.(m, { type: 'error' })
     });

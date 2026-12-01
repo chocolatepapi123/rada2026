@@ -1,14 +1,15 @@
 import { siteOrigin } from '../lib/siteUrl';
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ChevronLeft,
   Bookmark,
+  ChevronLeft,
   Share2,
   Loader2,
   X,
   AlertCircle,
   Folder,
 } from 'lucide-react';
+import { shareContent } from '../utils/shareUtils';
 import { UserProfile, OutingPlan, BusinessAccount, SavedItem, CollectionFolder, SpotItem, EventItem, BusinessOffer } from '../types';
 import { NotificationBell } from './NotificationBell';
 import {
@@ -166,11 +167,16 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const initial = String(name).replace(/^@/, '').charAt(0).toUpperCase() || 'R';
 
   const share = async () => {
-    const url = siteOrigin();
-    try {
-      if ((navigator as any).share) await (navigator as any).share({ title: 'RADA PULSE', text: `${handle || name} on RADA PULSE`, url });
-      else { await navigator.clipboard.writeText(url); showToast('Link copied.'); }
-    } catch {}
+    await shareContent({
+      kind: 'profile',
+      title: handle || name,
+      subtitle: p.bio || 'Explorer on RADA PULSE Nairobi',
+      text: `${handle || name} on RADA PULSE`,
+      imageUrl: p.avatar,
+      url: siteOrigin(),
+      onSuccess: showToast,
+      onError: showToast,
+    });
   };
 
   const goSettings = () => {
@@ -217,16 +223,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         </button>
         <h2 className="flex-1 text-center text-[17px] font-black tracking-tight">Profile</h2>
         {isLoggedIn && <NotificationBell userId={user.id} />}
-        {onOpenSaved && (
-          <button
-            type="button"
-            onClick={onOpenSaved}
-            className="w-10 h-10 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
-            aria-label="Saved items"
-          >
-            <Bookmark className="w-5 h-5" />
-          </button>
-        )}
       </div>
 
       <div className="relative flex-1 overflow-y-auto pb-6">
@@ -462,9 +458,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             {/* ===== Settings (this profile + RADA) ===== */}
             {tab === 'settings' && (
               <div className="pt-2">
-                <AvatarHero p={own} subtitle={<p className="mt-1 text-[11px] text-slate-400">Only your @username is shown to others</p>} />
+                <AvatarHero p={own} subtitle={<p className="mt-1 text-[11px] text-slate-400">Your @displayname is shown across RADA PULSE</p>} />
 
-                <Section title="Identity & bio" description="Your public @username, private display name and bio. Updated everywhere when you save.">
+                <Section title="Display name & bio" description="Your public @displayname and bio. Updated everywhere when you save.">
                   <IdentityFields p={own} />
                 </Section>
 

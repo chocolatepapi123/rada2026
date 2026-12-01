@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, X, Play, MapPin, Calendar, Trash2, EyeOff, Pencil, Loader2, ChevronLeft, ImagePlus, FileText, Camera, Images } from 'lucide-react';
 import { RadaDatePicker } from './RadaPickers';
+import { isSupportedVideoFile } from '../utils/mediaUtils';
 import {
   Hangout,
   HangoutMedia,
@@ -104,20 +105,26 @@ export const HangoutsTab: React.FC<Props> = ({ userId, accent, showToast, spots 
       </div>
 
       <button type="button" onClick={() => setView({ kind: 'edit', hangout: null })}
-        className="mt-3 w-full py-3 rounded-2xl text-white text-[14px] font-black flex items-center justify-center gap-2 cursor-pointer" style={{ background: accent }}>
+        className="mt-3 w-full min-h-[44px] py-3 rounded-2xl bg-gradient-to-br from-[#E0533C] to-[#EE8A47] text-white text-[14px] font-black shadow-lg shadow-[#E0533C]/20 active:scale-[0.99] transition flex items-center justify-center gap-2 cursor-pointer">
         <Plus className="w-5 h-5" /> Add diary entry
       </button>
 
       {loading ? (
         <p className="text-[13px] text-slate-400 py-8 text-center">Loading…</p>
       ) : list.length === 0 ? (
-        <p className="text-[13px] text-slate-400 py-10 text-center">
-          {showDrafts ? 'No drafts. Anything you save as a draft stays private to you.' : 'No diary entries yet. Add photos or videos from places you have been.'}
-        </p>
+        <div className="mt-4 rounded-3xl border border-dashed border-slate-200 dark:border-slate-800 bg-[#F8F8F6] dark:bg-[#1C1A1E] px-5 py-9 text-center space-y-2">
+          <ImagePlus className="w-8 h-8 mx-auto text-[#E0533C]" />
+          <p className="text-[13px] font-bold text-slate-700 dark:text-slate-200">
+            {showDrafts ? 'No drafts yet' : 'Your travel & hangout diary'}
+          </p>
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 max-w-xs mx-auto leading-relaxed">
+            {showDrafts ? 'Anything you save as a draft stays private to you.' : 'Add photos or short videos from places you visited across Nairobi.'}
+          </p>
+        </div>
       ) : (
-        <div className="mt-3 grid grid-cols-3 gap-1 rounded-xl overflow-hidden">
+        <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-2xl overflow-hidden">
           {list.map((h) => (
-            <button key={h.id} type="button" className="cursor-pointer" onClick={() => setView(showDrafts ? { kind: 'edit', hangout: h } : { kind: 'detail', hangout: h })}>
+            <button key={h.id} type="button" className="cursor-pointer rounded-xl overflow-hidden focus:outline-none focus:ring-2 focus:ring-[#E0533C]" onClick={() => setView(showDrafts ? { kind: 'edit', hangout: h } : { kind: 'detail', hangout: h })}>
               <Thumb h={h} draft={showDrafts} />
             </button>
           ))}
@@ -205,7 +212,7 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
       if (existing.length + pendingRef.current.length >= HANGOUT_LIMITS.maxMedia) { showToast(`Up to ${HANGOUT_LIMITS.maxMedia} photos or videos.`, { type: 'error' }); break; }
       const problem = await checkHangoutFile(f);
       if (problem) { showToast(problem, { type: 'error' }); continue; }
-      const item: Pending = { key: `${Date.now()}-${Math.random()}`, file: f, preview: URL.createObjectURL(f), isVideo: f.type.startsWith('video/') };
+      const item: Pending = { key: `${Date.now()}-${Math.random()}`, file: f, preview: URL.createObjectURL(f), isVideo: isSupportedVideoFile(f) };
       setPending((p) => [...p, item]);
     }
     if (libRef.current) libRef.current.value = '';
@@ -265,17 +272,17 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
   const chip = (active: boolean) => `px-3.5 py-2 rounded-full text-[12px] font-bold cursor-pointer ${active ? 'text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'}`;
 
   const ui = (
-    <div className="fixed inset-0 z-[65] bg-white dark:bg-[#121113] text-slate-900 dark:text-slate-100 flex flex-col animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[90] bg-[#F8F8F6] dark:bg-[#121113] text-slate-900 dark:text-slate-100 flex flex-col animate-in fade-in duration-200">
       {/* Header */}
-      <div className="shrink-0 px-2 py-2 flex items-center" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.5rem)' }}>
+      <div className="shrink-0 px-3 py-2 flex items-center bg-white/95 dark:bg-[#1C1A1E]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.5rem)' }}>
         <button type="button" disabled={!!busy} aria-label={step === 2 && !hangout ? 'Back' : 'Close'}
           onClick={() => (step === 2 && !hangout ? setStep(1) : onDone())}
-          className="w-10 h-10 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer">
+          className="w-11 h-11 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer">
           {step === 2 && !hangout ? <ChevronLeft className="w-6 h-6" /> : <X className="w-6 h-6" />}
         </button>
-        <p className="flex-1 text-center text-[16px] font-black">{hangout ? 'Edit diary entry' : step === 1 ? 'New diary entry' : 'Details'}</p>
+        <p className="flex-1 text-center text-[16px] font-black tracking-tight">{hangout ? 'Edit diary entry' : step === 1 ? 'New diary entry' : 'Diary details'}</p>
         {step === 1 ? (
-          <button type="button" disabled={total === 0} onClick={() => setStep(2)} className="px-4 h-10 text-[14px] font-black disabled:opacity-30 cursor-pointer" style={{ color: accent }}>Next</button>
+          <button type="button" disabled={total === 0} onClick={() => setStep(2)} className="px-4 h-11 text-[14px] font-black text-[#E0533C] disabled:opacity-30 cursor-pointer">Next</button>
         ) : (
           <span className="w-14" />
         )}
@@ -284,21 +291,23 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
       {step === 1 ? (
         <div className="flex-1 overflow-y-auto pb-6">
           {total === 0 ? (
-            <div className="px-5 pt-6">
-              <div className="rounded-3xl p-6 text-center" style={{ background: `${accent}12` }}>
-                <ImagePlus className="w-10 h-10 mx-auto" style={{ color: accent }} />
+            <div className="px-5 pt-6 max-w-md mx-auto">
+              <div className="rounded-3xl p-6 text-center bg-white dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-slate-800 shadow-xs">
+                <div className="w-14 h-14 rounded-2xl bg-[#E0533C]/10 text-[#E0533C] mx-auto flex items-center justify-center">
+                  <ImagePlus className="w-7 h-7" />
+                </div>
                 <p className="mt-3 text-[17px] font-black">Add a diary entry</p>
                 <p className="mt-1 text-[13px] text-slate-500 dark:text-slate-400">Photos or short videos from places you visited. Keep your personal RADA PULSE trail and link spots you loved.</p>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3">
-                <button type="button" onClick={() => libRef.current?.click()} className="py-4 rounded-2xl text-white text-[14px] font-black flex flex-col items-center gap-1.5 cursor-pointer" style={{ background: accent }}>
+                <button type="button" onClick={() => libRef.current?.click()} className="min-h-[88px] py-4 rounded-2xl bg-gradient-to-br from-[#E0533C] to-[#EE8A47] text-white text-[14px] font-black shadow-lg shadow-[#E0533C]/20 flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition">
                   <Images className="w-6 h-6" /> Library
                 </button>
-                <button type="button" onClick={() => camRef.current?.click()} className="py-4 rounded-2xl bg-slate-100 dark:bg-slate-800 text-[14px] font-black flex flex-col items-center gap-1.5 cursor-pointer">
-                  <Camera className="w-6 h-6" style={{ color: accent }} /> Camera
+                <button type="button" onClick={() => camRef.current?.click()} className="min-h-[88px] py-4 rounded-2xl bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 text-[14px] font-black flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition">
+                  <Camera className="w-6 h-6 text-[#E0533C]" /> Camera
                 </button>
               </div>
-              <p className="mt-3 text-center text-[11px] text-slate-400">Up to {HANGOUT_LIMITS.maxMedia} files. Videos up to {videoSecs} seconds.</p>
+              <p className="mt-3 text-center text-[11px] text-slate-400">Up to {HANGOUT_LIMITS.maxMedia} files (JPG, PNG, WebP, HEIC, GIF, MP4/MOV). Videos up to {videoSecs}s.</p>
             </div>
           ) : (
             <>
@@ -393,11 +402,11 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
           </div>
 
           {/* Bottom bar */}
-          <div className="shrink-0 px-4 pt-3 bg-white dark:bg-[#121113] border-t border-slate-100 dark:border-slate-800" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}>
+          <div className="shrink-0 px-4 pt-3 bg-white dark:bg-[#1C1A1E] border-t border-slate-200/80 dark:border-slate-800" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}>
             {busy && <p className="mb-2 text-center text-[12px] text-slate-500 flex items-center justify-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />{busy}</p>}
             <div className="grid grid-cols-5 gap-2">
-              <button type="button" disabled={!!busy} onClick={() => save(false)} className="col-span-2 py-3.5 rounded-2xl bg-slate-100 dark:bg-slate-800 text-[13px] font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"><FileText className="w-4 h-4" />Save draft</button>
-              <button type="button" disabled={!!busy} onClick={() => save(true)} className="col-span-3 py-3.5 rounded-2xl text-white text-[14px] font-black cursor-pointer disabled:opacity-50" style={{ background: accent }}>Publish to diary</button>
+              <button type="button" disabled={!!busy} onClick={() => save(false)} className="col-span-2 min-h-[44px] py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-[13px] font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"><FileText className="w-4 h-4" />Save draft</button>
+              <button type="button" disabled={!!busy} onClick={() => save(true)} className="col-span-3 min-h-[44px] py-3 rounded-2xl bg-gradient-to-br from-[#E0533C] to-[#EE8A47] text-white text-[14px] font-black shadow-lg shadow-[#E0533C]/20 cursor-pointer disabled:opacity-50">Publish to diary</button>
             </div>
           </div>
         </>

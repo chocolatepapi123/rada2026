@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Upload,
   Camera,
+  Pencil,
   Trash2,
   Plus,
   Users,
@@ -21,13 +22,20 @@ import {
 import type { Artist, EventItem, TicketTier } from '../types.ts';
 import type { ToastOptions } from './Toast.tsx';
 import { DynamicLocationSelector } from '../features-parked/merchant-hub/DynamicLocationSelector.tsx';
-import { readFilesAsDataUrls, deduplicateAndLimitPhotos } from '../utils/mediaUtils.ts';
+import {
+  readFilesAsDataUrls,
+  deduplicateAndLimitPhotos,
+  isSupportedImageFile,
+  readAndCompressImageFile,
+} from '../utils/mediaUtils.ts';
 import { RadaDatePicker, RadaSelect, RadaTimePicker } from './RadaPickers.tsx';
 
 interface CreateEventModalProps {
   open: boolean;
   onClose: () => void;
   onCreateEvent: (event: EventItem) => void;
+  editingEvent?: EventItem | null;
+  onDeleteEvent?: (eventId: string | number) => void;
   initialTitle?: string;
   initialOnline?: boolean;
   hostName?: string;
@@ -127,10 +135,36 @@ function parseTierPriceValue(priceStr: string): number {
   return Number.isFinite(num) && num >= 0 ? num : 0;
 }
 
+function extractYmdFromEvent(ev?: EventItem | null): string {
+  if (!ev) return tomorrowYmd();
+  if (ev.startAt && /^\d{4}-\d{2}-\d{2}/.test(ev.startAt)) {
+    return ev.startAt.slice(0, 10);
+  }
+  if (ev.date) {
+    const parsed = new Date(ev.date);
+    if (!isNaN(parsed.getTime())) {
+      const y = parsed.getFullYear();
+      const m = String(parsed.getMonth() + 1).padStart(2, '0');
+      const d = String(parsed.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+  }
+  return tomorrowYmd();
+}
+
+function extractTime24FromEvent(ev?: EventItem | null): string {
+  if (ev?.startAt && /^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/.test(ev.startAt)) {
+    return ev.startAt.slice(11, 16);
+  }
+  return '20:00';
+}
+
 export const CreateEventModal: React.FC<CreateEventModalProps> = ({
   open,
   onClose,
   onCreateEvent,
+  editingEvent = null,
+  onDeleteEvent,
   initialTitle = '',
   initialOnline = false,
   hostName = '',
@@ -182,6 +216,55 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    if (editingEvent) {
+      const online = Boolean(editingEvent.isOnline || editingEvent.category === 'online');
+      setIsOnline(online);
+      setEventTitle(editingEvent.title || '');
+      setEventCategory(editingEvent.category || (online ? 'online' : 'concerts'));
+      setEventGenre(editingEvent.genre || (online ? 'Online Session & Live Stream' : 'Afrobeats & Amapiano'));
+      setHost(editingEvent.host || hostName || '');
+      setEventDescription(editingEvent.description || '');
+      setDateYmd(extractYmdFromEvent(editingEvent));
+      setStartTime24(extractTime24FromEvent(editingEvent));
+      setEventTimeRange(editingEvent.time || '08:00 PM - 04:00 AM');
+      const rawLoc = editingEvent.location || 'Westlands';
+      const locParts = rawLoc.split(' • ').map((s) => s.trim()).filter(Boolean);
+      setEventLocation(online ? 'Westlands' : locParts[0] || rawLoc);
+      setEventExactLocationTag(online ? '' : locParts.slice(1).join(' • '));
+      setDressCode(editingEvent.dressCode || '');
+      setPlatform(editingEvent.platform || 'Zoom');
+      setMeetingUrl(editingEvent.meetingUrl || '');
+      setEventImg(editingEvent.img || '');
+      setEventGalleryImgs(
+        Array.isArray(editingEvent.images)
+          ? editingEvent.images.filter(Boolean)
+          : editingEvent.img
+          ? [editingEvent.img]
+          : []
+      );
+      setEventUrl(editingEvent.url || '');
+      const existingTiers = Array.isArray(editingEvent.tiers) ? editingEvent.tiers : [];
+      const looksFree =
+        editingEvent.priceMin === 0 ||
+        (existingTiers.length > 0 && existingTiers.every((t) => /^free$/i.test((t.price || '').trim())));
+      setIsFreeEvent(looksFree);
+      setEventTiers(
+        existingTiers.length > 0
+          ? existingTiers
+          : [
+              { name: 'Early Bird Pass', price: 'KES 1,500', perks: 'Fast-track entry' },
+              { name: 'Regular Gate', price: 'KES 2,000', perks: 'All-night access' },
+            ]
+      );
+      setNewTierName('');
+      setNewTierPrice('KES ');
+      setNewTierPerks('');
+      setEventArtists(Array.isArray(editingEvent.artists) ? editingEvent.artists : []);
+      setNewArtistName('');
+      setNewArtistRole('Guest DJ / Performer');
+      return;
+    }
+
     setIsOnline(initialOnline);
     setEventTitle(initialTitle || '');
     setEventCategory(initialOnline ? 'online' : 'concerts');
@@ -211,36 +294,26 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
     setEventArtists([]);
     setNewArtistName('');
     setNewArtistRole('Guest DJ / Performer');
-  }, [open, initialTitle, initialOnline, hostName]);
+  }, [open, editingEvent, initialTitle, initialOnline, hostName]);
 
   if (!open) return null;
 
-  const handleEventPosterFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const isEditing = Boolean(editingEvent);
+
+  const handleEventPosterFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === 'string') {
-        const img = new Image();
-        img.onload = () => {
-          const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.round(img.width * scale);
-          canvas.height = Math.round(img.height * scale);
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            setEventImg(canvas.toDataURL('image/jpeg', 0.82));
-          } else {
-            setEventImg(String(reader.result));
-          }
-        };
-        img.onerror = () => setEventImg(String(reader.result));
-        img.src = reader.result;
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    if (!isSupportedImageFile(file)) {
+      showToast?.('Please select an image file (JPG, PNG, WebP, HEIC, GIF, SVG, AVIF).', { type: 'error' });
+      return;
+    }
+    const dataUrl = await readAndCompressImageFile(file, 1200, 0.84);
+    if (dataUrl) {
+      setEventImg(dataUrl);
+    } else {
+      showToast?.('Could not read that image file.', { type: 'error' });
+    }
   };
 
   const handleEventGalleryFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -355,7 +428,8 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
     const startAtIso = `${dateYmd}T${startTime24 || '18:00'}:00+03:00`;
 
     const newEvt: EventItem = {
-      id: `user-ev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      ...(editingEvent || {}),
+      id: editingEvent ? editingEvent.id : `user-ev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       title: cleanTitle,
       category: isOnline ? 'online' : eventCategory,
       genre: eventGenre.trim() || (isOnline ? `Online · ${platform}` : catMeta?.label || 'Event'),
@@ -369,13 +443,13 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
       lng,
       img: primaryPoster,
       images: galleryImages,
-      goingCount: 1,
+      goingCount: editingEvent ? editingEvent.goingCount : 1,
       url: isOnline ? normalizedTicketUrl || normalizedMeetingUrl : normalizedTicketUrl,
       meetingUrl: isOnline ? normalizedMeetingUrl : undefined,
       platform: isOnline ? platform : undefined,
       isOnline,
-      isUserCreated: true,
-      createdByUserId: currentUserId,
+      isUserCreated: editingEvent ? editingEvent.isUserCreated ?? true : true,
+      createdByUserId: editingEvent?.createdByUserId || currentUserId,
       host: host.trim() || hostName || 'Community Host',
       dressCode: isOnline ? undefined : dressCode.trim() || undefined,
       description:
@@ -384,9 +458,9 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           ? `Hosted live on ${platform}. Join from anywhere and connect with the RADA PULSE community.`
           : `Hosted at ${finalLocation}. Join in and vibe with the RADA PULSE community.`),
       artists: eventArtists,
-      currency: 'KES',
+      currency: editingEvent?.currency || 'KES',
       priceMin,
-      tags: isOnline ? ['online', 'community', platform.toLowerCase()] : ['community'],
+      tags: isOnline ? ['online', 'community', platform.toLowerCase()] : editingEvent?.tags?.length ? editingEvent.tags : ['community'],
       tiers: normalizedTiers,
     };
 
@@ -399,7 +473,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
       className="fixed inset-0 z-[75] bg-[#FBFBF9] dark:bg-[#121113] text-slate-900 dark:text-slate-100 overflow-y-auto flex flex-col animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"
-      aria-label="Add Event"
+      aria-label={isEditing ? 'Edit Event' : 'Add Event'}
     >
       {/* Top Sticky Header */}
       <div className="sticky top-0 z-20 bg-white/95 dark:bg-[#1C1A1E]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-8 py-3.5 flex items-center justify-between shadow-xs">
@@ -416,7 +490,11 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 truncate">
-                {isOnline ? 'Publish Online Event Listing' : 'Publish Event Listing'}
+                {isEditing
+                  ? 'Edit Event Listing'
+                  : isOnline
+                  ? 'Publish Online Event Listing'
+                  : 'Publish Event Listing'}
               </h2>
             </div>
             <p className="text-[11px] text-slate-400 truncate">
@@ -436,10 +514,10 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           <button
             type="button"
             onClick={(e) => handleSaveEvent(e as any)}
-            className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-xs font-black rounded-xl shadow-md shadow-purple-500/20 active:scale-95 transition cursor-pointer flex items-center gap-1.5"
+            className="px-4 py-2 bg-gradient-to-br from-[#E0533C] to-[#EE8A47] hover:opacity-95 text-white text-xs font-black rounded-xl shadow-md shadow-[#E0533C]/25 active:scale-95 transition cursor-pointer flex items-center gap-1.5"
           >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Publish Event</span>
+            {isEditing ? <Pencil className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+            <span>{isEditing ? 'Save Changes' : 'Publish Event'}</span>
           </button>
         </div>
       </div>
@@ -448,14 +526,14 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
       <div className="max-w-3xl mx-auto w-full p-4 sm:p-8 space-y-6 pb-28">
         <form onSubmit={handleSaveEvent} className="space-y-6">
           {/* Card 1: Event Core Identity */}
-          <div className="bg-white dark:bg-[#1C1A1E] shadow-sm rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="bg-white dark:bg-[#1C1A1E] shadow-sm border border-slate-100 dark:border-slate-800/80 rounded-3xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <CalendarDays className="w-3.5 h-3.5 text-purple-600" />
+                <CalendarDays className="w-3.5 h-3.5 text-[#E0533C]" />
                 <span>Event Identity &amp; Category</span>
               </h3>
-              <span className="text-[10px] text-purple-600 font-bold bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded-full">
-                Live Event Listing
+              <span className="text-[10px] text-[#E0533C] font-bold bg-[#E0533C]/10 px-2.5 py-0.5 rounded-full">
+                {isEditing ? 'Editing Event' : 'Live Event Listing'}
               </span>
             </div>
 
@@ -469,7 +547,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                 }}
                 className={`py-2.5 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
                   !isOnline
-                    ? 'bg-white dark:bg-[#1C1A1E] text-purple-600 shadow-xs'
+                    ? 'bg-white dark:bg-[#1C1A1E] text-[#E0533C] shadow-xs'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
@@ -484,7 +562,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                 }}
                 className={`py-2.5 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
                   isOnline
-                    ? 'bg-purple-600 text-white shadow-xs'
+                    ? 'bg-[#E0533C] text-white shadow-xs'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
@@ -506,7 +584,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                     ? 'e.g. Sunday Afrohouse Livestream • Founders & Creators AMA'
                     : 'e.g. Sunset Amapiano Jam Vol. 4 • Special Edition'
                 }
-                className="w-full text-xs sm:text-sm bg-slate-100 dark:bg-[#121113] rounded-2xl p-3.5 focus:outline-none focus:ring-2 focus:ring-purple-600/30"
+                className="w-full text-xs sm:text-sm bg-slate-100 dark:bg-[#121113] rounded-2xl p-3.5 focus:outline-none focus:ring-2 focus:ring-[#E0533C]/30"
                 required
               />
             </div>
@@ -518,7 +596,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                 </label>
                 <RadaSelect
                   ariaLabel="Event Category"
-                  accent="purple"
+                  accent="terracotta"
                   value={eventCategory}
                   onChange={(val) => {
                     const nextCat = val as EventItem['category'];
@@ -573,13 +651,13 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           </div>
 
           {/* Card 2: Schedule: Date & Time */}
-          <div className="bg-white dark:bg-[#1C1A1E] shadow-sm rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="bg-white dark:bg-[#1C1A1E] shadow-sm border border-slate-100 dark:border-slate-800/80 rounded-3xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-purple-600" />
+                <Clock className="w-3.5 h-3.5 text-[#E0533C]" />
                 <span>Date &amp; Schedule</span>
               </h3>
-              <span className="text-[11px] font-bold text-purple-600">
+              <span className="text-[11px] font-bold text-[#E0533C]">
                 {formatReadableDate(dateYmd)}
               </span>
             </div>
@@ -591,7 +669,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                 </label>
                 <RadaDatePicker
                   ariaLabel="Event Date"
-                  accent="purple"
+                  accent="terracotta"
                   value={dateYmd}
                   onChange={setDateYmd}
                   buttonClassName="bg-slate-100 dark:bg-[#121113] border-transparent py-3"
@@ -604,7 +682,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                 </label>
                 <RadaTimePicker
                   ariaLabel="Start Time"
-                  accent="purple"
+                  accent="terracotta"
                   value={startTime24}
                   onChange={(v) => {
                     setStartTime24(v);
@@ -631,18 +709,18 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
 
           {/* Card 3: Venue Location & Transit Directions OR Online Platform + URL */}
           {isOnline ? (
-            <div className="bg-white dark:bg-[#1C1A1E] shadow-sm rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="bg-white dark:bg-[#1C1A1E] shadow-sm border border-slate-100 dark:border-slate-800/80 rounded-3xl p-5 sm:p-6 space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                 <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <Globe className="w-3.5 h-3.5 text-purple-600" />
+                  <Globe className="w-3.5 h-3.5 text-[#E0533C]" />
                   <span>Online Stream &amp; Access Link</span>
                 </h3>
-                <span className="text-[10px] text-purple-600 font-bold">Virtual • Worldwide</span>
+                <span className="text-[10px] text-[#E0533C] font-bold">Virtual • Worldwide</span>
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-2 flex items-center gap-1.5">
-                  <Video className="w-3.5 h-3.5 text-purple-600" />
+                  <Video className="w-3.5 h-3.5 text-[#E0533C]" />
                   <span>Streaming / Meeting Platform</span>
                 </label>
                 <div className="flex flex-wrap gap-1.5">
@@ -653,7 +731,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                       onClick={() => setPlatform(p)}
                       className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition cursor-pointer ${
                         platform === p
-                          ? 'bg-purple-600 text-white shadow-xs'
+                          ? 'bg-[#E0533C] text-white shadow-xs'
                           : 'bg-slate-100 dark:bg-[#121113] text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
                       }`}
                     >
@@ -665,7 +743,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
-                  <LinkIcon className="w-3.5 h-3.5 text-purple-600" />
+                  <LinkIcon className="w-3.5 h-3.5 text-[#E0533C]" />
                   <span>Join / Livestream URL *</span>
                 </label>
                 <input
@@ -673,7 +751,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                   value={meetingUrl}
                   onChange={(e) => setMeetingUrl(e.target.value)}
                   placeholder="e.g. https://meet.google.com/... or https://zoom.us/j/..."
-                  className="w-full text-xs sm:text-sm bg-slate-100 dark:bg-[#121113] rounded-2xl p-3.5 focus:outline-none focus:ring-2 focus:ring-purple-600/30"
+                  className="w-full text-xs sm:text-sm bg-slate-100 dark:bg-[#121113] rounded-2xl p-3.5 focus:outline-none focus:ring-2 focus:ring-[#E0533C]/30"
                   required
                 />
                 <p className="text-[10px] text-slate-400 mt-1">
@@ -682,13 +760,13 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               </div>
             </div>
           ) : (
-            <div className="bg-white dark:bg-[#1C1A1E] shadow-sm rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="bg-white dark:bg-[#1C1A1E] shadow-sm border border-slate-100 dark:border-slate-800/80 rounded-3xl p-5 sm:p-6 space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                 <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-purple-600" />
+                  <MapPin className="w-3.5 h-3.5 text-[#E0533C]" />
                   <span>Venue Location &amp; Transit Directions</span>
                 </h3>
-                <span className="text-[10px] text-purple-600 font-bold">Nairobi • Kiambu • Mombasa Rd</span>
+                <span className="text-[10px] text-[#E0533C] font-bold">Nairobi • Kiambu • Mombasa Rd</span>
               </div>
 
               <DynamicLocationSelector
@@ -732,11 +810,11 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           )}
 
           {/* Card 4: NATIVE FILE UPLOADS: EVENT POSTER & MULTI-IMAGE GALLERY */}
-          <div className="bg-white dark:bg-[#1C1A1E] shadow-sm rounded-3xl p-5 sm:p-6 space-y-5">
+          <div className="bg-white dark:bg-[#1C1A1E] shadow-sm border border-slate-100 dark:border-slate-800/80 rounded-3xl p-5 sm:p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div>
                 <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <ImageIcon className="w-3.5 h-3.5 text-purple-600" />
+                  <ImageIcon className="w-3.5 h-3.5 text-[#E0533C]" />
                   <span>Event Poster &amp; Visual Gallery</span>
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
@@ -751,7 +829,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                 <label className="block text-xs font-extrabold text-slate-800 dark:text-slate-200">
                   Primary Event Poster Artwork *
                 </label>
-                <span className="text-[10px] text-purple-600 font-bold bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded-full">
+                <span className="text-[10px] text-[#E0533C] font-bold bg-[#E0533C]/10 px-2.5 py-0.5 rounded-full">
                   Main Banner Artwork
                 </span>
               </div>
@@ -768,7 +846,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/30" />
 
-                    <div className="absolute top-3 left-3 bg-purple-600 text-white text-[10px] font-black px-2.5 py-1 rounded-full shadow-md uppercase tracking-wider flex items-center gap-1">
+                    <div className="absolute top-3 left-3 bg-[#E0533C] text-white text-[10px] font-black px-2.5 py-1 rounded-full shadow-md uppercase tracking-wider flex items-center gap-1">
                       <Check className="w-3 h-3 stroke-[3]" />
                       <span>Active Cover Poster</span>
                     </div>
@@ -778,13 +856,13 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                         htmlFor="event-poster-file-input-replace"
                         className="px-3.5 py-2 bg-white/90 hover:bg-white text-slate-900 rounded-xl text-xs font-black shadow-lg cursor-pointer transition flex items-center gap-1.5"
                       >
-                        <Camera className="w-3.5 h-3.5 text-purple-600" />
+                        <Camera className="w-3.5 h-3.5 text-[#E0533C]" />
                         <span>Change Poster</span>
                       </label>
                       <input
                         id="event-poster-file-input-replace"
                         type="file"
-                        accept="image/*"
+                        accept="image/*,.heic,.heif,.avif,.webp,.svg,.jfif"
                         onChange={handleEventPosterFileUpload}
                         className="hidden"
                       />
@@ -802,9 +880,9 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               ) : (
                 <label
                   htmlFor="event-poster-file-input-empty"
-                  className="w-full py-10 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-purple-600 bg-[#FBFBF9] dark:bg-[#121113] flex flex-col items-center justify-center gap-2 cursor-pointer transition text-center group"
+                  className="w-full py-10 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-[#E0533C] bg-[#FBFBF9] dark:bg-[#121113] flex flex-col items-center justify-center gap-2 cursor-pointer transition text-center group"
                 >
-                  <div className="w-12 h-12 rounded-2xl bg-purple-50 dark:bg-purple-950/40 text-purple-600 flex items-center justify-center group-hover:scale-110 transition">
+                  <div className="w-12 h-12 rounded-2xl bg-[#E0533C]/10 text-[#E0533C] flex items-center justify-center group-hover:scale-110 transition">
                     <Upload className="w-6 h-6" />
                   </div>
                   <div>
@@ -815,14 +893,14 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                       Tap to select official flyer or poster from your phone or computer
                     </p>
                   </div>
-                  <span className="px-4 py-2 bg-purple-600 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 mt-1">
+                  <span className="px-4 py-2 bg-[#E0533C] text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 mt-1">
                     <Upload className="w-3.5 h-3.5" />
                     <span>Select Poster File</span>
                   </span>
                   <input
                     id="event-poster-file-input-empty"
                     type="file"
-                    accept="image/*"
+                    accept="image/*,.heic,.heif,.avif,.webp,.svg,.jfif"
                     onChange={handleEventPosterFileUpload}
                     className="hidden"
                   />
@@ -841,7 +919,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                         key={preset.label}
                         type="button"
                         onClick={() => setEventImg(preset.url)}
-                        className="relative w-24 h-16 rounded-xl overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700 hover:border-purple-600 cursor-pointer transition group"
+                        className="relative w-24 h-16 rounded-xl overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700 hover:border-[#E0533C] cursor-pointer transition group"
                         title={preset.label}
                       >
                         <img
@@ -876,7 +954,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                 {eventGalleryImgs.length < 5 && (
                   <label
                     htmlFor="event-gallery-file-input"
-                    className="px-3.5 py-1.5 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:hover:bg-purple-900/60 text-purple-700 dark:text-purple-300 rounded-xl text-xs font-extrabold cursor-pointer transition flex items-center gap-1.5 shrink-0"
+                    className="px-3.5 py-1.5 bg-[#E0533C]/10 hover:bg-[#E0533C]/20 text-[#E0533C] rounded-xl text-xs font-extrabold cursor-pointer transition flex items-center gap-1.5 shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Upload Photos</span>
@@ -885,7 +963,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                 <input
                   id="event-gallery-file-input"
                   type="file"
-                  accept="image/*"
+                  accept="image/*,.heic,.heif,.avif,.webp,.svg,.jfif"
                   multiple
                   onChange={handleEventGalleryFileUpload}
                   className="hidden"
@@ -937,7 +1015,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                         </button>
                       </div>
                       {eventImg === imgUrl && (
-                        <div className="absolute top-2 left-2 bg-purple-600 text-white text-[9px] font-black px-2 py-0.5 rounded-full shadow-md uppercase">
+                        <div className="absolute top-2 left-2 bg-[#E0533C] text-white text-[9px] font-black px-2 py-0.5 rounded-full shadow-md uppercase">
                           Poster
                         </div>
                       )}
@@ -948,9 +1026,9 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                   {eventGalleryImgs.length < 5 && (
                     <label
                       htmlFor="event-gallery-file-input-grid"
-                      className="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-purple-600 bg-[#FBFBF9] dark:bg-[#121113] flex flex-col items-center justify-center gap-1.5 p-3 aspect-square cursor-pointer transition text-center group"
+                      className="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-[#E0533C] bg-[#FBFBF9] dark:bg-[#121113] flex flex-col items-center justify-center gap-1.5 p-3 aspect-square cursor-pointer transition text-center group"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-600 flex items-center justify-center group-hover:scale-110 transition">
+                      <div className="w-9 h-9 rounded-xl bg-[#E0533C]/10 text-[#E0533C] flex items-center justify-center group-hover:scale-110 transition">
                         <Plus className="w-5 h-5" />
                       </div>
                       <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300">
@@ -959,7 +1037,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                       <input
                         id="event-gallery-file-input-grid"
                         type="file"
-                        accept="image/*"
+                        accept="image/*,.heic,.heif,.avif,.webp,.svg,.jfif"
                         multiple
                         onChange={handleEventGalleryFileUpload}
                         className="hidden"
@@ -970,7 +1048,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               ) : (
                 <label
                   htmlFor="event-gallery-file-input-empty"
-                  className="w-full py-8 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-purple-600 bg-[#FBFBF9] dark:bg-[#121113] flex flex-col items-center justify-center gap-2 cursor-pointer transition text-center"
+                  className="w-full py-8 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-[#E0533C] bg-[#FBFBF9] dark:bg-[#121113] flex flex-col items-center justify-center gap-2 cursor-pointer transition text-center"
                 >
                   <ImageIcon className="w-8 h-8 text-slate-400" />
                   <div>
@@ -987,7 +1065,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                   <input
                     id="event-gallery-file-input-empty"
                     type="file"
-                    accept="image/*"
+                    accept="image/*,.heic,.heif,.avif,.webp,.svg,.jfif"
                     multiple
                     onChange={handleEventGalleryFileUpload}
                     className="hidden"
@@ -998,10 +1076,10 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           </div>
 
           {/* Card 5: Ticketing Portal & Multi-Tier Passes */}
-          <div className="bg-white dark:bg-[#1C1A1E] shadow-sm rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="bg-white dark:bg-[#1C1A1E] shadow-sm border border-slate-100 dark:border-slate-800/80 rounded-3xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Ticket className="w-3.5 h-3.5 text-purple-600" />
+                <Ticket className="w-3.5 h-3.5 text-[#E0533C]" />
                 <span>Official Primary Ticketing &amp; Passes</span>
               </h3>
               <button
@@ -1049,7 +1127,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                         <span className="font-extrabold text-slate-900 dark:text-slate-100">
                           {tier.name}
                         </span>
-                        <span className="text-[11px] text-purple-600 font-black ml-2">
+                        <span className="text-[11px] text-[#E0533C] font-black ml-2">
                           {tier.price}
                         </span>
                         {tier.perks && (
@@ -1120,7 +1198,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                       setNewTierPrice('KES ');
                       setNewTierPerks('');
                     }}
-                    className="w-full py-2 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer"
+                    className="w-full py-2 bg-[#E0533C]/10 hover:bg-[#E0533C]/20 text-[#E0533C] rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Tier</span>
@@ -1131,10 +1209,10 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           </div>
 
           {/* Card 6: Headliner / Performing Artists & DJ Lineup */}
-          <div className="bg-white dark:bg-[#1C1A1E] shadow-sm rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="bg-white dark:bg-[#1C1A1E] shadow-sm border border-slate-100 dark:border-slate-800/80 rounded-3xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-purple-600" />
+                <Users className="w-3.5 h-3.5 text-[#E0533C]" />
                 <span>Performing Artists &amp; DJ Lineup ({eventArtists.length})</span>
               </h3>
             </div>
@@ -1210,19 +1288,35 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
 
           {/* Bottom Submit Bar */}
           <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
+            {isEditing && editingEvent && onDeleteEvent && (
+              <button
+                type="button"
+                onClick={() => onDeleteEvent(editingEvent.id)}
+                className="w-full sm:w-auto px-5 py-4 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/50 text-red-600 dark:text-red-400 font-extrabold text-xs sm:text-sm rounded-2xl transition cursor-pointer flex items-center justify-center gap-1.5 order-3 sm:order-1"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Delete Event</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
-              className="w-full sm:w-auto px-6 py-4 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-extrabold text-xs sm:text-sm rounded-2xl transition cursor-pointer text-center order-2 sm:order-1"
+              className="w-full sm:w-auto px-6 py-4 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-extrabold text-xs sm:text-sm rounded-2xl transition cursor-pointer text-center order-2 sm:order-2"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="w-full flex-1 bg-purple-600 hover:bg-purple-700 text-white font-black text-sm py-4 rounded-2xl shadow-xl shadow-purple-500/20 active:scale-[0.99] transition cursor-pointer flex items-center justify-center gap-2 order-1 sm:order-2"
+              className="w-full flex-1 bg-gradient-to-br from-[#E0533C] to-[#EE8A47] hover:opacity-95 text-white font-black text-sm py-4 rounded-2xl shadow-xl shadow-[#E0533C]/25 active:scale-[0.99] transition cursor-pointer flex items-center justify-center gap-2 order-1 sm:order-3"
             >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{isOnline ? 'Publish Online Event to RADA PULSE' : 'Publish Event to RADA PULSE'}</span>
+              {isEditing ? <Pencil className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+              <span>
+                {isEditing
+                  ? 'Save Event Changes'
+                  : isOnline
+                  ? 'Publish Online Event to RADA PULSE'
+                  : 'Publish Event to RADA PULSE'}
+              </span>
             </button>
           </div>
         </form>

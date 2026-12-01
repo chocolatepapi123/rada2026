@@ -1278,53 +1278,84 @@ async function drawableFromFile(file: File): Promise<{ src: CanvasImageSource; w
   }
 }
 
-/** Center-crops to a square and downsizes to 512px, so avatars stay small and consistent. */
-async function avatarBlobFromFile(file: File): Promise<Blob> {
-  const img = await drawableFromFile(file);
-  const side = Math.min(img.width, img.height);
-  const size = Math.min(512, side);
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('no canvas');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, size, size);
-  ctx.drawImage(img.src, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
-  const blob: Blob | null = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.85));
-  if (!blob) throw new Error('could not process image');
-  return blob;
+const CLOUD_IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|avif|heic|heif|bmp|svg|jfif|tiff?)$/i;
+
+function isCloudImageFile(file: File): boolean {
+  const t = (file.type || '').toLowerCase();
+  if (t.startsWith('image/')) return true;
+  if ((!t || t === 'application/octet-stream') && CLOUD_IMAGE_EXT_RE.test(file.name || '')) return true;
+  return false;
 }
 
-export const AVATAR_MAX_BYTES = 8 * 1024 * 1024;
+function inferImageUploadMeta(file: File, fallbackExt: string = 'jpg'): { contentType: string; ext: string } {
+  const t = (file.type || '').toLowerCase();
+  if (t === 'image/png' || /\.png$/i.test(file.name)) return { contentType: 'image/png', ext: 'png' };
+  if (t === 'image/webp' || /\.webp$/i.test(file.name)) return { contentType: 'image/webp', ext: 'webp' };
+  if (t === 'image/gif' || /\.gif$/i.test(file.name)) return { contentType: 'image/gif', ext: 'gif' };
+  if (t === 'image/avif' || /\.avif$/i.test(file.name)) return { contentType: 'image/avif', ext: 'avif' };
+  if (t === 'image/heic' || /\.heic$/i.test(file.name)) return { contentType: 'image/heic', ext: 'heic' };
+  if (t === 'image/heif' || /\.heif$/i.test(file.name)) return { contentType: 'image/heif', ext: 'heif' };
+  if (t === 'image/svg+xml' || /\.svg$/i.test(file.name)) return { contentType: 'image/svg+xml', ext: 'svg' };
+  if (t === 'image/bmp' || /\.bmp$/i.test(file.name)) return { contentType: 'image/bmp', ext: 'bmp' };
+  if (t && t.startsWith('image/')) return { contentType: t, ext: fallbackExt };
+  return { contentType: 'image/jpeg', ext: fallbackExt };
+}
+
+/** Center-crops to a square and downsizes to 512px when possible; falls back to raw image file if browser cannot decode format (e.g. HEIC). */
+async function avatarBlobFromFile(file: File): Promise<{ blob: Blob; contentType: string; ext: string }> {
+  const rawType = (file.type || '').toLowerCase();
+  // Keep GIF / SVG untouched so animation or vectors are preserved
+  if (rawType === 'image/gif' || rawType === 'image/svg+xml' || /\.(gif|svg)$/i.test(file.name || '')) {
+    const meta = inferImageUploadMeta(file);
+    return { blob: file, ...meta };
+  }
+  try {
+    const img = await drawableFromFile(file);
+    const side = Math.min(img.width, img.height);
+    const size = Math.min(512, side);
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(img.src, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+      const blob: Blob | null = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.85));
+      if (blob) return { blob, contentType: 'image/jpeg', ext: 'jpg' };
+    }
+  } catch {
+    // Browser could not decode this format onto canvas (e.g. HEIC/HEIF/AVIF edge cases): upload raw file directly
+  }
+  const meta = inferImageUploadMeta(file);
+  return { blob: file, ...meta };
+}
+
+export const AVATAR_MAX_BYTES = 12 * 1024 * 1024;
 
 /**
  * Uploads a picked image to the `avatars` bucket and saves the public URL as
  * profiles.avatar_url. Returns the new URL so the UI can update immediately.
- *
- * Bucket setup: create a PUBLIC bucket named "avatars" with policies letting authenticated
- * users insert/update/delete objects whose path starts with their own uid folder:
- *   (storage.foldername(name))[1] = auth.uid()::text
  */
 export async function uploadAvatar(uid: string, file: File): Promise<{ url?: string; error: string | null }> {
-  if (file.type && !file.type.startsWith('image/')) return { error: 'Please choose an image file.' };
-  if (file.size > AVATAR_MAX_BYTES) return { error: 'Image is too large (max 8 MB).' };
+  if (!isCloudImageFile(file)) return { error: 'Please choose a photo or image file.' };
+  if (file.size > AVATAR_MAX_BYTES) return { error: 'Image is too large (max 12 MB).' };
 
-  let blob: Blob;
+  let processed: { blob: Blob; contentType: string; ext: string };
   try {
-    blob = await avatarBlobFromFile(file);
+    processed = await avatarBlobFromFile(file);
   } catch (e) {
     return { error: errMsg(e) };
   }
 
   // Offline / not configured: keep it local so the preview still works
-  if (!isSupabaseConfigured || !uid) {
-    return { url: await fileToDataUrl(new File([blob], 'avatar.jpg', { type: 'image/jpeg' })), error: null };
+  if (!isSupabaseConfigured || !uid || uid.startsWith('demo-')) {
+    return { url: await fileToDataUrl(new File([processed.blob], `avatar.${processed.ext}`, { type: processed.contentType })), error: null };
   }
 
-  const path = `${uid}/avatar-${Date.now()}.jpg`;
-  const { error: upErr } = await supabase.storage.from(AVATAR_BUCKET).upload(path, blob, {
-    contentType: 'image/jpeg',
+  const path = `${uid}/avatar-${Date.now()}.${processed.ext}`;
+  const { error: upErr } = await supabase.storage.from(AVATAR_BUCKET).upload(path, processed.blob, {
+    contentType: processed.contentType,
     cacheControl: '31536000',
     upsert: true,
   });
@@ -1349,26 +1380,37 @@ export async function uploadAvatar(uid: string, file: File): Promise<{ url?: str
   return { url, error: null };
 }
 
-const COVER_MAX_BYTES = 12 * 1024 * 1024;
+const COVER_MAX_BYTES = 16 * 1024 * 1024;
 const COVER_MAX_EDGE = 1600;
 
-/** Resize (keep aspect ratio, no crop) to a web-friendly JPEG. */
-async function coverBlobFromFile(file: File): Promise<Blob> {
-  const img = await drawableFromFile(file);
-  const scale = Math.min(1, COVER_MAX_EDGE / Math.max(img.width, img.height));
-  const w = Math.max(1, Math.round(img.width * scale));
-  const h = Math.max(1, Math.round(img.height * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('no canvas');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(img.src, 0, 0, w, h);
-  const blob: Blob | null = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.85));
-  if (!blob) throw new Error('could not process image');
-  return blob;
+/** Resize (keep aspect ratio, no crop) to a web-friendly JPEG when decodable; falls back to raw file otherwise. */
+async function coverBlobFromFile(file: File): Promise<{ blob: Blob; contentType: string; ext: string }> {
+  const rawType = (file.type || '').toLowerCase();
+  if (rawType === 'image/gif' || rawType === 'image/svg+xml' || /\.(gif|svg)$/i.test(file.name || '')) {
+    const meta = inferImageUploadMeta(file);
+    return { blob: file, ...meta };
+  }
+  try {
+    const img = await drawableFromFile(file);
+    const scale = Math.min(1, COVER_MAX_EDGE / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img.src, 0, 0, w, h);
+      const blob: Blob | null = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.85));
+      if (blob) return { blob, contentType: 'image/jpeg', ext: 'jpg' };
+    }
+  } catch {
+    // Fallback to raw image upload when browser canvas cannot decode format
+  }
+  const meta = inferImageUploadMeta(file);
+  return { blob: file, ...meta };
 }
 
 /**
@@ -1377,24 +1419,24 @@ async function coverBlobFromFile(file: File): Promise<Blob> {
  * is needed (the avatar policy already allows writes to your own `<uid>/` folder).
  */
 export async function uploadCoverImage(uid: string, file: File): Promise<{ url?: string; error: string | null }> {
-  if (file.type && !file.type.startsWith('image/')) return { error: 'Please choose an image file.' };
-  if (file.size > COVER_MAX_BYTES) return { error: 'Image is too large (max 12 MB).' };
+  if (!isCloudImageFile(file)) return { error: 'Please choose a photo or image file.' };
+  if (file.size > COVER_MAX_BYTES) return { error: 'Image is too large (max 16 MB).' };
 
-  let blob: Blob;
+  let processed: { blob: Blob; contentType: string; ext: string };
   try {
-    blob = await coverBlobFromFile(file);
+    processed = await coverBlobFromFile(file);
   } catch (e) {
     return { error: errMsg(e) };
   }
 
   // Offline / not configured: keep it local so the preview still works
-  if (!isSupabaseConfigured || !uid) {
-    return { url: await fileToDataUrl(new File([blob], 'cover.jpg', { type: 'image/jpeg' })), error: null };
+  if (!isSupabaseConfigured || !uid || uid.startsWith('demo-')) {
+    return { url: await fileToDataUrl(new File([processed.blob], `cover.${processed.ext}`, { type: processed.contentType })), error: null };
   }
 
-  const path = `${uid}/covers/outing-${Date.now()}.jpg`;
-  const { error: upErr } = await supabase.storage.from(AVATAR_BUCKET).upload(path, blob, {
-    contentType: 'image/jpeg',
+  const path = `${uid}/covers/outing-${Date.now()}.${processed.ext}`;
+  const { error: upErr } = await supabase.storage.from(AVATAR_BUCKET).upload(path, processed.blob, {
+    contentType: processed.contentType,
     cacheControl: '31536000',
     upsert: false,
   });

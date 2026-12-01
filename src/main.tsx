@@ -48,8 +48,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   </React.StrictMode>
 );
 
-// Offline shell + faster repeat launches (production only, so dev/HMR is never cached)
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+// Offline shell, push & PWA notifications (sw.js bypasses Vite dev URLs automatically)
+if ('serviceWorker' in navigator && window.isSecureContext) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('[RADA] Service worker failed:', err));
   });
