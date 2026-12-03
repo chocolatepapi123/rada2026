@@ -185,7 +185,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               id: st.id,
               name: st.author,
               handle: h,
-              email: `${h.replace('@', '')}@rada.app`,
+              email: `${h.replace('@', '')}@radaa.app`,
               avatar: st.avatar,
               role: 'user',
               isMerchant: false,

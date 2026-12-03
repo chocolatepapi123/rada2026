@@ -1,4 +1,4 @@
-# RADA: Spots, Events & Outings in Nairobi
+# RADAA: Spots, Events & Outings in Nairobi
 
 A React + Vite web app (installable as a PWA) backed by Supabase.
 
@@ -16,7 +16,7 @@ npm run preview  # try the production build locally
 ```
 
 ## Put the website online
-RADA is a static site. No server is needed.
+RADAA is a static site. No server is needed.
 - **Vercel:** import the repo. `vercel.json` already sets the build, the page rewrite and security headers.
 - **Netlify / Cloudflare Pages:** build command `npm run build`, output folder `dist`. `public/_redirects` and `public/_headers` are included.
 - In the host's environment settings add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` and `VITE_PUBLIC_URL` (your final web address).

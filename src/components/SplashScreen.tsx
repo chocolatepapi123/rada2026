@@ -5,10 +5,11 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { getTimeOfDayGreeting } from '../utils/greetingUtils';
+import { BRAND_LOGO_ORANGE, BRAND_NAME, BRAND_ORANGE } from '../lib/brand';
 
 // Must stay equal to the phone-bar / theme-color colour (index.html, App.tsx, android.yml),
 // so the screen edges blend into the status and navigation bars.
-const SPLASH_ORANGE = '#E05328';
+const SPLASH_ORANGE = BRAND_ORANGE;
 
 interface SplashScreenProps {
   onDismiss?: () => void;
@@ -38,13 +39,13 @@ export const SplashFace: React.FC<{ progressMs?: number }> = ({ progressMs = 160
         @media (prefers-reduced-motion: reduce) { .rada-anim { animation: none !important } }
       `}</style>
 
-      {/* the mark, drawn straight on the screen: no box. Same size and spot as the Android launch screen (250dp, centred). */}
+      {/* Official orange-background RADAA rounded-square logo, centred at 250dp matching the Android launch screen. */}
       <div className="absolute left-1/2 top-1/2 pointer-events-none" style={{ transform: 'translate(-50%, -50%)' }}>
         <img
-          src="/assets/aistudio/RADAPULSE_Logo_Transparent_9a9a4145.png"
-          alt="RADA PULSE"
+          src={BRAND_LOGO_ORANGE}
+          alt={BRAND_NAME}
           draggable={false}
-          className="rada-anim block h-auto"
+          className="rada-anim block h-auto rounded-[12%]"
           style={{ width: 250, maxWidth: '70vw', animation: 'radaMarkIn 700ms ease-out both' }}
         />
       </div>
@@ -103,7 +104,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   return (
     <div
       role="status"
-      aria-label="RADA PULSE is loading"
+      aria-label={`${BRAND_NAME} is loading`}
       className={`fixed inset-0 z-[9999] transition-opacity duration-500 ease-out ${
         isFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}

@@ -91,10 +91,10 @@ export const TrialBanner: React.FC<TrialBannerProps> = ({ record, onManage, comp
   } else if (status === 'expired') {
     tone = 'ended';
     title = `Your ${planName} trial has ended`;
-    body = "You're now on the Free plan. Ask the RADA team to switch Pro back on.";
+    body = "You're now on the Free plan. Ask the RADAA team to switch Pro back on.";
   } else if (status === 'terminated') {
     tone = 'terminated';
-    title = 'Your plan was ended by RADA';
+    title = 'Your plan was ended by RADAA';
     body = record.terminated_reason ? `Reason: ${record.terminated_reason}` : "You're now on the Free plan.";
   }
   if (!tone) return null;
@@ -172,7 +172,7 @@ interface SubscriptionPlansProps {
   loading?: boolean;
   error?: string | null;
   onRefresh?: () => void;
-  /** Shown in the upgrade email so the RADA team can find the account quickly. */
+  /** Shown in the upgrade email so the RADAA team can find the account quickly. */
   accountLabel?: string;
   signedIn?: boolean;
   onOpenAuth?: () => void;
@@ -216,7 +216,7 @@ export const SubscriptionPlans: React.FC<SubscriptionPlansProps> = ({
 
   const requestHref = (plan: PlanId) => {
     const subject = `Upgrade request: ${PLAN_META[plan].name} (${kindLabel})`;
-    const body = `Hi RADA team,\n\nI'd like to move to the ${PLAN_META[plan].name} plan on my ${kindLabel.toLowerCase()} account${
+    const body = `Hi RADAA team,\n\nI'd like to move to the ${PLAN_META[plan].name} plan on my ${kindLabel.toLowerCase()} account${
       accountLabel ? ` (${accountLabel})` : ''
     }.\n\nThanks!`;
     return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
@@ -398,7 +398,7 @@ export const SubscriptionPlans: React.FC<SubscriptionPlansProps> = ({
           );
         })}
         <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed px-1">
-          Pay with M-Pesa, send us the code, and your plan switches on once we confirm it. Plans without a price are set up by the RADA team: send a request and we&apos;ll switch your account over.
+          Pay with M-Pesa, send us the code, and your plan switches on once we confirm it. Plans without a price are set up by the RADAA team: send a request and we&apos;ll switch your account over.
         </p>
       </div>
 

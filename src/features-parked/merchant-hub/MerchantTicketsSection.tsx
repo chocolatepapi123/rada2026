@@ -44,7 +44,7 @@ export const MerchantTicketsSection: React.FC<Props> = ({ events, onPublishEvent
       {/* Intro */}
       <div className="relative overflow-hidden rounded-3xl p-5 text-white bg-gradient-to-br from-[#E0533C] to-[#EE8A47] shadow-lg shadow-[#E0533C]/25">
         <Ticket className="absolute -right-3 -top-3 w-24 h-24 opacity-15 rotate-12" />
-        <h3 className="text-[18px] font-black tracking-tight">Free tickets on RADA</h3>
+        <h3 className="text-[18px] font-black tracking-tight">Free tickets on RADAA</h3>
         <p className="text-[13px] text-white/90 mt-1 max-w-[17rem]">Create free tickets for your events. Guests get a QR ticket instantly and you scan it at the door.</p>
         <button onClick={onPublishEvent} className="mt-4 min-h-[44px] rounded-2xl px-4 bg-white text-[#E0533C] text-[13px] font-extrabold flex items-center gap-2 active:scale-[0.98] transition cursor-pointer">
           <CalendarPlus className="w-4 h-4" /> Publish an event

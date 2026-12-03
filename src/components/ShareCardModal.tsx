@@ -8,6 +8,7 @@ import {
   type ShareParams,
 } from '../utils/shareUtils.ts';
 import type { ToastOptions } from './Toast.tsx';
+import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand';
 
 const KIND_LABELS: Record<ShareCardKind, string> = {
   spot: 'Spot',
@@ -18,7 +19,7 @@ const KIND_LABELS: Record<ShareCardKind, string> = {
   plan: 'Saved Plan',
   profile: 'Profile',
   business: 'Venue',
-  general: 'RADA PULSE',
+  general: BRAND_NAME,
 };
 
 const FONT = "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -90,7 +91,7 @@ async function renderCompactShareCardPng(card: ShareParams & { url: string }): P
   let contentY = 44;
 
   // Brand header
-  const logo = await loadImage('/assets/aistudio/RADAPULSE_Logo_Transparent_9a9a4145.png');
+  const logo = await loadImage(BRAND_LOGO_TRANSPARENT);
   if (logo) {
     // Draw clean white badge behind black transparent logo
     roundRect(ctx, 40, contentY, 210, 54, 18);
@@ -99,11 +100,11 @@ async function renderCompactShareCardPng(card: ShareParams & { url: string }): P
     const ratio = logo.width / Math.max(1, logo.height);
     const lh = 34;
     const lw = Math.min(182, lh * ratio);
-    ctx.drawImage(logo, 54, contentY + 10, lw, lh);
+    ctx.drawImage(logo, 54 + (182 - lw) / 2, contentY + 10, lw, lh);
   } else {
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `900 28px ${FONT}`;
-    ctx.fillText('RADA PULSE', 40, contentY + 36);
+    ctx.fillText(BRAND_NAME, 40, contentY + 36);
   }
 
   const kindLabel = KIND_LABELS[card.kind || 'general'].toUpperCase();
@@ -255,10 +256,10 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ showToast }) => 
       }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `radapulse-${card.kind || 'share'}.png`;
+      a.download = `radaa-${card.kind || 'share'}.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      showToast('RADA PULSE card saved!', { type: 'success' });
+      showToast(`${BRAND_NAME} card saved!`, { type: 'success' });
     } finally {
       setSavingImage(false);
     }
@@ -284,11 +285,11 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ showToast }) => 
           {/* Card Brand Header */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="bg-[#F8F8F6] dark:bg-white rounded-xl px-2 py-1 border border-slate-200/80 dark:border-transparent shrink-0">
+              <div className="dark:bg-white rounded-xl px-1.5 py-0.5 shrink-0">
                 <img
-                  src="/assets/aistudio/RADAPULSE_Logo_Transparent_9a9a4145.png"
-                  alt="RADA PULSE"
-                  className="h-4 w-auto object-contain"
+                  src={BRAND_LOGO_TRANSPARENT}
+                  alt={BRAND_NAME}
+                  className="h-5 w-auto object-contain"
                 />
               </div>
               <span className="text-[10px] font-black uppercase tracking-wider text-[#E0533C] truncate">

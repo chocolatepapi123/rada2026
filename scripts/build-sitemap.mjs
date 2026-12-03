@@ -12,7 +12,7 @@ for (const f of ['.env.local', '.env']) {
   const m = fs.readFileSync(p, 'utf8').match(/^VITE_PUBLIC_URL\s*=\s*(.+)$/m);
   if (m) { fromFile = m[1].trim().replace(/^["']|["']$/g, ''); break; }
 }
-const base = String(process.env.VITE_PUBLIC_URL || fromFile || 'https://rada2026-omega.vercel.app').replace(/\/+$/, '');
+const base = String(process.env.VITE_PUBLIC_URL || fromFile || 'https://radaa.app').replace(/\/+$/, '');
 const legal = JSON.parse(fs.readFileSync(path.join(root, 'src/data/legal.json'), 'utf8'));
 const today = new Date().toISOString().slice(0, 10);
 

@@ -1,6 +1,7 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { reportError } from '../lib/monitoring';
+import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand';
 
 interface Props {
   children: ReactNode;
@@ -27,7 +28,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.warn('[RADA ErrorBoundary caught error]:', error, errorInfo);
+    console.warn('[RADAA ErrorBoundary caught error]:', error, errorInfo);
     reportError('react', error, errorInfo?.componentStack?.split('\n').slice(0, 6).join('\n'));
 
     // If it's a dynamic chunk or wake-up glitch, try automatic self-recovery once
@@ -69,18 +70,18 @@ export class ErrorBoundary extends Component<Props, State> {
           }
         >
           <div className="w-full max-w-sm bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-xl space-y-4 animate-in fade-in zoom-in-95 duration-200">
-            <div className="px-4 py-2 rounded-2xl bg-[#E05328] inline-flex items-center justify-center mx-auto shadow-md">
+            <div className="px-4 py-2 rounded-2xl dark:bg-white/95 inline-flex items-center justify-center mx-auto">
               <img
-                src="/assets/aistudio/RADAPULSE_Logo_Transparent_9a9a4145.png"
-                alt="RADA PULSE"
-                className="h-9 w-auto object-contain block"
+                src={BRAND_LOGO_TRANSPARENT}
+                alt={BRAND_NAME}
+                className="h-10 w-auto object-contain block"
                 draggable={false}
               />
             </div>
 
             <div className="space-y-1.5">
               <h2 className="text-base font-black text-slate-900 dark:text-slate-100">
-                {this.props.fallbackTitle || 'Resuming RADA PULSE'}
+                {this.props.fallbackTitle || `Resuming ${BRAND_NAME}`}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                 {this.props.overlay

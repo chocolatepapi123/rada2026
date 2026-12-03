@@ -1,6 +1,6 @@
-/* RADA PULSE service worker: makes repeat launches fast and gives an offline shell.
+/* RADAA service worker: makes repeat launches fast and gives an offline shell.
  * No build step needed. Bump VERSION to force every device to drop old caches. */
-const VERSION = 'rada-v13';
+const VERSION = 'radaa-v14';
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const RUNTIME = `${VERSION}-runtime`;
@@ -122,7 +122,7 @@ self.addEventListener('fetch', (event) => {
 
 // PWA Push notifications
 self.addEventListener('push', (event) => {
-  let payload = { title: 'RADA PULSE', body: 'You have a new update on RADA PULSE.', url: '/', tag: 'rada-pulse-update' };
+  let payload = { title: 'RADAA', body: 'You have a new update on RADAA.', url: '/', tag: 'radaa-update' };
   try {
     if (event.data) {
       const parsed = event.data.json();
@@ -144,8 +144,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/icon-192.png?v=radapulse',
-      badge: '/icon-192.png?v=radapulse',
+      icon: '/icon-192.png?v=radaa',
+      badge: '/icon-192.png?v=radaa',
       tag: payload.tag,
       renotify: true,
       data: { url: payload.url, ...(payload.data || {}) },

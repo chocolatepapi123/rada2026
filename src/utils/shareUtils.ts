@@ -104,11 +104,11 @@ export async function nativeShareAction(params: ShareParams & { url: string }): 
 }
 
 /**
- * Opens the customized RADA PULSE share card modal when mounted,
+ * Opens the customized RADAA share card modal when mounted,
  * or falls back cleanly to native share / clipboard copy.
  */
 export async function shareContent(params: ShareParams): Promise<boolean> {
-  const resolvedUrl = params.url || (typeof window !== 'undefined' ? window.location.href : 'https://radapulse.app');
+  const resolvedUrl = params.url || (typeof window !== 'undefined' ? window.location.href : 'https://radaa.app');
   if (shareCardHandler) {
     shareCardHandler({ ...params, url: resolvedUrl });
     return true;

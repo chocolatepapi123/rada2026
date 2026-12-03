@@ -1035,7 +1035,7 @@ export const SpotInsightsAnalytics: React.FC<SpotInsightsAnalyticsProps> = ({
               No customer reviews logged yet
             </p>
             <p className="text-[10px] text-slate-400 mt-0.5">
-              Encourage visitors to rate your spot on RADA to build public credibility!
+              Encourage visitors to rate your spot on RADAA to build public credibility!
             </p>
           </div>
         ) : (
@@ -2338,7 +2338,7 @@ isSpotFormOpen && (
                     {editingSpotId ? 'Edit Spot & Menu' : adminMode ? 'Publish Community Spot' : 'Publish New Spot Listing'}
                   </h2>
                   <p className="text-[11px] text-slate-500 font-medium">
-                    {adminMode ? 'Publishing as RADA Admin • Community listing' : `Managing ${currentBiz.name} official spot profile`}
+                    {adminMode ? 'Publishing as RADAA Admin • Community listing' : `Managing ${currentBiz.name} official spot profile`}
                   </p>
                 </div>
               </div>
@@ -2802,7 +2802,7 @@ isSpotFormOpen && (
                   className="w-full flex-1 bg-[#E0533C] dark:bg-[#A94F3E] hover:bg-[#c9432d] dark:hover:bg-[#8F4334] text-white font-black text-sm py-4 rounded-2xl shadow-xl shadow-orange-500/20 active:scale-[0.99] transition cursor-pointer flex items-center justify-center gap-2 order-1 sm:order-2"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>{editingSpotId ? 'Save & Update Spot Listing' : 'Publish Spot to RADA'}</span>
+                  <span>{editingSpotId ? 'Save & Update Spot Listing' : 'Publish Spot to RADAA'}</span>
                 </button>
               </div>
 
@@ -3503,17 +3503,17 @@ isSpotFormOpen && (
   const statusContent = {
     pending: {
       title: 'Verification pending',
-      message: 'Your business profile has been submitted and is waiting for RADA admin review.',
+      message: 'Your business profile has been submitted and is waiting for RADAA admin review.',
     },
     approved: {
       title: 'Business verified',
-      message: 'Your business has been approved by RADA.',
+      message: 'Your business has been approved by RADAA.',
     },
     rejected: {
       title: 'Verification rejected',
       message: currentBiz.verificationNote
         ? `Reason: ${currentBiz.verificationNote}`
-        : 'Your business was not approved. Please review your details and contact RADA support.',
+        : 'Your business was not approved. Please review your details and contact RADAA support.',
     },
   };
 
@@ -3649,7 +3649,7 @@ isSpotFormOpen && (
                     <Flame className="w-4 h-4 text-[#E0533C] dark:text-[#D17A68]" />
                     <span>Active Offers on Home Feed ({myOffers.length})</span>
                   </h3>
-                  <p className="text-[10px] text-slate-500">Promotions showcased to all users on RADA Home</p>
+                  <p className="text-[10px] text-slate-500">Promotions showcased to all users on RADAA Home</p>
                 </div>
                 <button 
                   onClick={openCreateOfferModal}
@@ -3830,7 +3830,7 @@ isSpotFormOpen && (
                             </button>
                             <button
                               onClick={() => {
-                                if (window.confirm(`Delete "${spot.title}" permanently? This removes it from RADA for everyone.`)) {
+                                if (window.confirm(`Delete "${spot.title}" permanently? This removes it from RADAA for everyone.`)) {
                                   onDeleteListing('spot', spot.id);
                                 }
                               }}
@@ -4010,7 +4010,7 @@ isSpotFormOpen && (
               </div>
               <h3 className="text-base font-black tracking-tight">Claim Existing Spot</h3>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                Found your venue or hangout already on RADA? To protect businesses and prevent unauthorized takeovers, spots do not automatically transfer. You upload proof of ownership (e.g. County Single Business Permit, utility bill, or exterior signage) which the admin team verifies before transferring full management rights to <strong className="text-slate-900 dark:text-slate-100">{currentBiz.name}</strong>.
+                Found your venue or hangout already on RADAA? To protect businesses and prevent unauthorized takeovers, spots do not automatically transfer. You upload proof of ownership (e.g. County Single Business Permit, utility bill, or exterior signage) which the admin team verifies before transferring full management rights to <strong className="text-slate-900 dark:text-slate-100">{currentBiz.name}</strong>.
               </p>
 
               {/* Search input with live status indicator */}
@@ -4338,7 +4338,7 @@ isSpotFormOpen && (
                   <BusinessBadge businessId={currentBiz.id} category="event_organizer" size="xs" />
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Organizer: <strong className="text-slate-700 dark:text-slate-300">{currentBiz.name}</strong> • Live RADA Events Feed
+                  Organizer: <strong className="text-slate-700 dark:text-slate-300">{currentBiz.name}</strong> • Live RADAA Events Feed
                 </p>
               </div>
             </div>
@@ -4922,7 +4922,7 @@ isSpotFormOpen && (
                   className="w-full flex-1 bg-purple-600 hover:bg-purple-700 text-white font-black text-sm py-4 rounded-2xl shadow-xl shadow-purple-500/20 active:scale-[0.99] transition cursor-pointer flex items-center justify-center gap-2 order-1 sm:order-2"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>{editingEventId ? 'Save & Update Event Listing' : 'Publish Concert to RADA'}</span>
+                  <span>{editingEventId ? 'Save & Update Event Listing' : 'Publish Concert to RADAA'}</span>
                 </button>
               </div>
 

@@ -68,7 +68,7 @@ export const PublicBusinessProfileModal: React.FC<PublicBusinessProfileModalProp
       kind: 'business',
       title: business.name,
       subtitle: business.bio,
-      text: `Check out ${business.name} in ${business.neighborhood}, Nairobi on RADA PULSE.`,
+      text: `Check out ${business.name} in ${business.neighborhood}, Nairobi on RADAA.`,
       imageUrl: business.coverImage || business.logo,
       location: `${business.neighborhood}, Nairobi`,
       category: business.category,
@@ -137,7 +137,7 @@ export const PublicBusinessProfileModal: React.FC<PublicBusinessProfileModalProp
               </div>
               {!isBusinessApproved(business) && business.verificationStatus !== 'rejected' && (
                 <p className="mt-1.5 inline-flex items-center text-[11px] font-black px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                  New · awaiting RADA PULSE verification
+                  New · awaiting RADAA verification
                 </p>
               )}
               <PublicTierBadges

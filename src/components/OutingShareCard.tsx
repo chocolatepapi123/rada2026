@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, Download, Image as ImageIcon, Share2, X } from 'lucide-react';
 import type { OutingPlan } from '../types.ts';
+import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand';
 
 /**
  * Share card for outings.
@@ -74,7 +75,7 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, max
 /** Public host label: the @username, never the real name. */
 const hostTag = (p: { hostHandle?: string; hostName?: string }) => {
   const h = String(p.hostHandle || '').trim().replace(/^@+/, '');
-  return h ? `@${h}` : 'RADA PULSE member';
+  return h ? `@${h}` : `${BRAND_NAME} member`;
 };
 
 async function drawCard(canvas: HTMLCanvasElement, plan: OutingPlan, edits: ShareCardEdits) {
@@ -110,16 +111,26 @@ async function drawCard(canvas: HTMLCanvasElement, plan: OutingPlan, edits: Shar
     ctx.restore();
   }
 
-  // brand pill
-  ctx.font = `800 34px ${FONT}`;
-  const brand = 'RADAPULSE';
-  const bw = ctx.measureText(brand).width + 56;
-  rr(ctx, 56, 56, bw, 66, 33);
-  ctx.fillStyle = t.panel;
-  ctx.fill();
-  ctx.fillStyle = t.id === 'clean' ? '#E0533C' : '#FFFFFF';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(brand, 84, 90);
+  // brand pill using official RADAA logo
+  const brandLogo = await loadImage(BRAND_LOGO_TRANSPARENT);
+  if (brandLogo) {
+    rr(ctx, 56, 56, 224, 68, 22);
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.fill();
+    const ratio = brandLogo.width / Math.max(1, brandLogo.height);
+    const lh = 44;
+    const lw = Math.min(184, lh * ratio);
+    ctx.drawImage(brandLogo, 56 + (224 - lw) / 2, 56 + (68 - lh) / 2, lw, lh);
+  } else {
+    ctx.font = `800 34px ${FONT}`;
+    const bw = ctx.measureText(BRAND_NAME).width + 56;
+    rr(ctx, 56, 56, bw, 66, 33);
+    ctx.fillStyle = t.panel;
+    ctx.fill();
+    ctx.fillStyle = t.id === 'clean' ? '#E0533C' : '#FFFFFF';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(BRAND_NAME, 84, 90);
+  }
 
   // headline / title
   const title = (edits.headline || '').trim() || plan.spotTitle;
@@ -195,7 +206,7 @@ async function drawCard(canvas: HTMLCanvasElement, plan: OutingPlan, edits: Shar
   ctx.fillStyle = t.id === 'clean' ? '#FFFFFF' : t.from === '#FFFFFF' ? '#111' : '#111827';
   ctx.font = `800 38px ${FONT}`;
   ctx.textAlign = 'center';
-  ctx.fillText('Join this outing on RADA PULSE', W / 2, H - 150 + 61);
+  ctx.fillText(`Join this outing on ${BRAND_NAME}`, W / 2, H - 150 + 61);
   ctx.textAlign = 'left';
 }
 
@@ -239,18 +250,18 @@ export const OutingShareCard: React.FC<Props> = ({ plan, tier, link, onClose, on
     []
   );
 
-  const text = `${hostTag(plan)} is hosting a plan at ${plan.spotTitle} (${plan.date}). Join on RADA PULSE:`;
+  const text = `${hostTag(plan)} is hosting a plan at ${plan.spotTitle} (${plan.date}). Join on ${BRAND_NAME}:`;
 
   const share = async () => {
     setBusy(true);
     try {
       const blob = await toBlob();
       if (blob) {
-        const file = new File([blob], 'rada-outing.png', { type: 'image/png' });
+        const file = new File([blob], 'radaa-outing.png', { type: 'image/png' });
         const nav: any = navigator;
         if (nav.canShare?.({ files: [file] }) && nav.share) {
           try {
-            await nav.share({ files: [file], title: `RADA PULSE Outing: ${plan.spotTitle}`, text: `${text} ${link}` });
+            await nav.share({ files: [file], title: `${BRAND_NAME} Outing: ${plan.spotTitle}`, text: `${text} ${link}` });
             onShared?.();
             return;
           } catch (e: any) {
@@ -260,7 +271,7 @@ export const OutingShareCard: React.FC<Props> = ({ plan, tier, link, onClose, on
         // Browser can't share files: save the image so it can be posted, and copy the link
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = 'rada-outing.png';
+        a.download = 'radaa-outing.png';
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         try { await navigator.clipboard.writeText(link); } catch { /* ignore */ }

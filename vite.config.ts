@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 export default defineConfig(({ mode }) => {
   // The public address of the site, used for share previews (og:image, canonical). Set VITE_PUBLIC_URL when you get a custom domain.
   const env = loadEnv(mode, process.cwd(), 'VITE_');
-  const publicUrl = String(process.env.VITE_PUBLIC_URL || env.VITE_PUBLIC_URL || 'https://rada2026-omega.vercel.app').replace(/\/+$/, '');
+  const publicUrl = String(process.env.VITE_PUBLIC_URL || env.VITE_PUBLIC_URL || 'https://radaa.app').replace(/\/+$/, '');
   return {
     plugins: [
       react(),

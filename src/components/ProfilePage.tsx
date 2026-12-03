@@ -170,8 +170,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     await shareContent({
       kind: 'profile',
       title: handle || name,
-      subtitle: p.bio || 'Explorer on RADA PULSE Nairobi',
-      text: `${handle || name} on RADA PULSE`,
+      subtitle: p.bio || 'Explorer on RADAA Nairobi',
+      text: `${handle || name} on RADAA`,
       imageUrl: p.avatar,
       url: siteOrigin(),
       onSuccess: showToast,
@@ -231,7 +231,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             <AlertCircle className="w-5 h-5 shrink-0 text-amber-600 mt-0.5" />
             <div className="flex-1">
               <p className="text-sm font-black text-amber-800 dark:text-amber-300">You&apos;re browsing as a guest</p>
-              <p className="text-xs mt-0.5 text-amber-700 dark:text-amber-300/80">Log in to build your profile, save collections, and keep your RADA PULSE diary.</p>
+              <p className="text-xs mt-0.5 text-amber-700 dark:text-amber-300/80">Log in to build your profile, save collections, and keep your RADAA diary.</p>
               {onOpenAuth && (
                 <button
                   type="button"
@@ -345,7 +345,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                       <span>My Saved Collections</span>
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Other RADA PULSE users can see your saved places &amp; collections when they view your profile.
+                      Other RADAA users can see your saved places &amp; collections when they view your profile.
                     </p>
                   </div>
                   {onOpenSaved && (
@@ -455,10 +455,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             )}
 
 
-            {/* ===== Settings (this profile + RADA) ===== */}
+            {/* ===== Settings (this profile + RADAA) ===== */}
             {tab === 'settings' && (
               <div className="pt-2">
-                <AvatarHero p={own} subtitle={<p className="mt-1 text-[11px] text-slate-400">Your @displayname is shown across RADA PULSE</p>} />
+                <AvatarHero p={own} subtitle={<p className="mt-1 text-[11px] text-slate-400">Your @displayname is shown across RADAA</p>} />
 
                 <Section title="Display name & bio" description="Your public @displayname and bio. Updated everywhere when you save.">
                   <IdentityFields p={own} />

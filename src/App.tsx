@@ -257,7 +257,7 @@ const GUEST_PROFILE: UserProfile = {
   username: defaultGuestName,
   handle: `@${defaultGuestName}`,
   avatar: '',
-  bio: 'Discovering local spots near you on RADA PULSE. Log in or create an account to customize your profile & connect with spots!',
+  bio: 'Discovering local spots near you on RADAA. Log in or create an account to customize your profile & connect with spots!',
   loc: 'Westlands',
   vibes: ['Nightlife', 'Cocktails', 'Amapiano', 'Art', 'Thrifting']
 };
@@ -340,7 +340,7 @@ export default function App() {
 
   // App-level suspension enforcement helper
   const enforceUserSuspension = async (reason?: string) => {
-    const finalReason = reason || 'Violation of RADA PULSE community terms and platform safety guidelines';
+    const finalReason = reason || 'Violation of RADAA community terms and platform safety guidelines';
     setSuspensionReason(finalReason);
     try {
       if (isSupabaseConfigured && supabase?.auth) {
@@ -1644,7 +1644,7 @@ export default function App() {
         if (away) {
           showPwaNotification({
             id: `chat-${c.id}-${last.id}`,
-            title: c.name || 'New message on RADA PULSE',
+            title: c.name || 'New message on RADAA',
             body: last.text || 'Sent you a message',
             tag: `rada-chat-${c.id}`,
             url: '/?tab=socials',
@@ -1935,7 +1935,7 @@ export default function App() {
       }
 
       lastBackPressRef.current = now;
-      cur.showToast('Press Back again to exit RADA PULSE');
+      cur.showToast('Press Back again to exit RADAA');
       historyDepthRef.current = 1;
       window.history.pushState(
         { radaApp: true, tab: 'home', depth: 1 } satisfies RadaHistoryState,
@@ -2584,7 +2584,7 @@ export default function App() {
     setEditingEvent(null);
     setIsCreateEventOpen(false);
     setSelectedEventModal(newEv);
-    showToast(isEditing ? `"${newEv.title}" updated!` : `"${newEv.title}" is live on RADA PULSE!`, { type: 'success' });
+    showToast(isEditing ? `"${newEv.title}" updated!` : `"${newEv.title}" is live on RADAA!`, { type: 'success' });
   };
 
   const handleDeleteEvent = async (eventId: string | number) => {

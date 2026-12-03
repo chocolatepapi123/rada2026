@@ -114,7 +114,7 @@ test('face-check models are served from our own site, not a CDN', () => {
 });
 
 test('index.html has a no-JavaScript fallback and the sitemap script covers the legal pages', () => {
-  assert.match(read('index.html'), /<noscript>[\s\S]*RADA needs JavaScript[\s\S]*<\/noscript>/);
+  assert.match(read('index.html'), /<noscript>[\s\S]*RADAA needs JavaScript[\s\S]*<\/noscript>/);
   const s = read('scripts/build-sitemap.mjs');
   for (const p of ['/privacy', '/terms', '/guidelines', '/merchant-terms']) assert.ok(s.includes(`'${p}'`), `sitemap is missing ${p}`);
 });

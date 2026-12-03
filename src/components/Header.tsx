@@ -15,6 +15,7 @@ import { isPlatformAdmin } from '../types';
 import { useIntents } from '../lib/userIntent';
 import type { ToastOptions } from './Toast.tsx';
 import { MenuAccountSection } from './MenuAccountSection';
+import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand';
 
 // Shared look for rows inside the 3-dot menu (big tap targets, soft rounded tiles).
 const MENU_ROW =
@@ -172,12 +173,12 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={() => onSwitchTab('home')}
-          className="justify-self-center flex items-center cursor-pointer hover:opacity-90 active:scale-95 transition-all focus:outline-none dark:bg-[#E05328] dark:px-2.5 dark:py-1 dark:rounded-xl"
-          title="RADA PULSE Home"
+          className="justify-self-center flex items-center cursor-pointer hover:opacity-90 active:scale-95 transition-all focus:outline-none dark:bg-white/95 dark:px-2.5 dark:py-1 dark:rounded-xl"
+          title={`${BRAND_NAME} Home`}
         >
           <img
-            src="/assets/aistudio/RADAPULSE_Logo_Transparent_9a9a4145.png"
-            alt="RADA PULSE"
+            src={BRAND_LOGO_TRANSPARENT}
+            alt={BRAND_NAME}
             className="h-9 sm:h-10 w-auto object-contain block"
             draggable={false}
           />

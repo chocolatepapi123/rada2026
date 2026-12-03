@@ -484,15 +484,15 @@ export const EventsExplorer: React.FC<EventsExplorerProps> = ({
         )}
       </div>
 
-      {/* 2. Featured Events (matching RADA single-card swipe card aura) */}
+      {/* 2. Featured Events (matching RADAA single-card swipe card aura) */}
       {featuredEvents.length > 0 && (
         <section className="space-y-2.5" aria-label="Featured Events">
           <div className="rounded-2xl px-3.5 py-2.5 bg-gradient-to-r from-[#E05328] via-[#E0533C] to-[#EE8A47] text-white shadow-sm flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="bg-white/95 rounded-xl px-2.5 py-1 shadow-xs shrink-0 flex items-center">
                 <img
-                  src="/assets/aistudio/RADAPULSE_Logo_Transparent_9a9a4145.png"
-                  alt="RADA PULSE"
+                  src="/radaa-logo-transparent.png"
+                  alt="RADAA"
                   className="h-5 w-auto object-contain"
                 />
               </div>

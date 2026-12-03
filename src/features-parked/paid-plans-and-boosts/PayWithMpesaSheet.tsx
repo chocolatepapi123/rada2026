@@ -84,7 +84,7 @@ export const PayWithMpesaSheet: React.FC<Props> = ({ kind, plan, amountKes, peri
             <button type="button" onClick={pay} className="w-full py-3.5 rounded-2xl bg-[#E0533C] hover:bg-orange-700 text-white text-[13px] font-black flex items-center justify-center gap-2 cursor-pointer">
               <Smartphone className="w-4 h-4" /> Pay with M-Pesa
             </button>
-            <p className="text-[11px] text-slate-400 leading-relaxed">You&apos;ll get a prompt on your phone to enter your M-Pesa PIN. RADA never sees your PIN.</p>
+            <p className="text-[11px] text-slate-400 leading-relaxed">You&apos;ll get a prompt on your phone to enter your M-Pesa PIN. RADAA never sees your PIN.</p>
           </>
         )}
 

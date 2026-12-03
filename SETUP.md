@@ -1,4 +1,4 @@
-# RADA daily seeding
+# RADAA daily seeding
 
 Copy `scripts/` and `.github/workflows/seed-daily.yml` into your repo (replace your old `seed-spots.mjs` and `seed-next-category.mjs`).
 

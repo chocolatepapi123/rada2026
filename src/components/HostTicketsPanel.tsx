@@ -83,8 +83,8 @@ export const HostTicketsPanel: React.FC<Props> = ({ kind, source, title, onClose
     shareContent({
       kind: kind === 'outing' ? 'outing' : 'event',
       title,
-      subtitle: 'Tickets available on RADA PULSE',
-      text: `Get your ticket for ${title} on RADA PULSE`,
+      subtitle: 'Tickets available on RADAA',
+      text: `Get your ticket for ${title} on RADAA`,
       url: link,
       onSuccess: (m) => toast(m),
     });

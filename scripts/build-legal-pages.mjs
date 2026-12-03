@@ -31,12 +31,12 @@ function page(key) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(doc.title)} | RADA PULSE</title>
-<meta name="description" content="${esc(doc.title)} for RADA PULSE, the Nairobi app for spots, events and outings.">
+<title>${esc(doc.title)} | RADAA</title>
+<meta name="description" content="${esc(doc.title)} for RADAA, the Nairobi app for spots, events and outings.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
-:root{--bg:#fff;--fg:#1c1917;--muted:#57534e;--brand:#E05328;--line:#e7e5e4}
+:root{--bg:#fff;--fg:#1c1917;--muted:#57534e;--brand:#FD5701;--line:#e7e5e4}
 @media (prefers-color-scheme:dark){:root{--bg:#171412;--fg:#f5f5f4;--muted:#a8a29e;--brand:#ff7a55;--line:#292524}}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:720px;margin:0 auto;padding:24px 20px 64px}
@@ -51,7 +51,7 @@ a{color:var(--brand)}
 </head>
 <body>
 <main>
-<header><a class="logo" href="/">RADA PULSE</a></header>
+<header><a class="logo" href="/">RADAA</a></header>
 <h1>${esc(doc.title)}</h1>
 <p class="meta">Version ${esc(legal.version)} · Questions: <a href="mailto:${esc(legal.support_email)}">${esc(legal.support_email)}</a></p>
 ${body}

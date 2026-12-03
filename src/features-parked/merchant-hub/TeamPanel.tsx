@@ -83,7 +83,7 @@ export const TeamPanel: React.FC<{ businessId: string; businessName?: string; si
   const invite = () => run('invite', async () => {
     const r = await inviteTeamMember(businessId, email, role);
     setEmail('');
-    setNote(r.account_found ? 'Invitation sent. They will see it in their notifications and Plan tab.' : 'Invitation saved. They need to sign up to RADA with this email, then accept it in the Plan tab.');
+    setNote(r.account_found ? 'Invitation sent. They will see it in their notifications and Plan tab.' : 'Invitation saved. They need to sign up to RADAA with this email, then accept it in the Plan tab.');
   });
 
   if (!signedIn) return null;
@@ -102,7 +102,7 @@ export const TeamPanel: React.FC<{ businessId: string; businessName?: string; si
 
       {info && canManage && info.seats_limit > 0 && (
         <div className="space-y-2">
-          <input type="email" inputMode="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Their RADA email" className={inputCls} />
+          <input type="email" inputMode="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Their RADAA email" className={inputCls} />
           <div className="flex gap-2">
             <select value={role} onChange={(e) => setRole(e.target.value as TeamRole)} className={inputCls + ' flex-1'}>
               {roleOptions.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
@@ -152,7 +152,7 @@ export const TeamPanel: React.FC<{ businessId: string; businessName?: string; si
       )}
 
       {info && info.members.length === 0 && info.seats_limit > 0 && (
-        <p className="text-[12px] font-semibold text-slate-500">No team members yet. Invite someone by the email they use on RADA.</p>
+        <p className="text-[12px] font-semibold text-slate-500">No team members yet. Invite someone by the email they use on RADAA.</p>
       )}
 
       {info && myRole && myRole !== 'owner' && (

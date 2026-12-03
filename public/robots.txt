@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://rada2026-omega.vercel.app/sitemap.xml
+Sitemap: https://radaa.app/sitemap.xml

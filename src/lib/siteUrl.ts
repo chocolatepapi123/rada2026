@@ -1,7 +1,7 @@
 // The public web address to put in links people share (outings, profiles).
 // Inside the Android app the page origin is a private "localhost" address, so links built from it
 // would not open for anyone else. There we use the public site instead.
-const FALLBACK = 'https://rada2026-omega.vercel.app';
+const FALLBACK = 'https://radaa.app';
 
 export function siteOrigin(): string {
   try {

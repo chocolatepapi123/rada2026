@@ -945,11 +945,11 @@ const EVENTS: EvSpec[] = [
   {
     slug: 'afrohouse-livestream',
     img: 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?auto=format&fit=crop&w=900&q=80',
-    title: 'RADA Frequencies: Live DJ Set',
+    title: 'RADAA Frequencies: Live DJ Set',
     cat: 'online',
     genre: 'Online · Music',
     venue: 'Online · YouTube Live',
-    host: 'RADA Sounds',
+    host: 'RADAA Sounds',
     isOnline: true,
     platform: 'YouTube Live',
     meetingUrl: 'https://www.youtube.com/live',
@@ -1113,7 +1113,7 @@ function eventRow(e: EvSpec): ExternalEventRow {
   return {
     id: e.id || `showcase-ev-${e.slug}`,
     source: e.source || 'rada',
-    source_url: e.url || e.meetingUrl || 'https://rada2026-omega.vercel.app',
+    source_url: e.url || e.meetingUrl || 'https://radaa.app',
     title: e.title,
     category: e.genre,
     rada_category: e.cat,
@@ -1157,7 +1157,7 @@ export function buildShowcaseEvents(): EventItem[] {
 export function buildShowcaseMyTickets(): MyTicket[] {
   const mk = (i: number, e: EvSpec, type: string, price: number, status: 'valid' | 'used'): MyTicket => ({
     id: `showcase-tk-${i}`,
-    code: `RADA${String(7000 + i * 137)}SHOW${i}`,
+    code: `RADAA${String(7000 + i * 137)}SHOW${i}`,
     status,
     created_at: new Date(Date.now() - i * 864e5).toISOString(),
     checked_in_at: status === 'used' ? new Date(Date.now() - 36e5).toISOString() : null,
@@ -1383,7 +1383,7 @@ export function showcaseBuy(type: PublicTicketType, qty: number): void {
   for (let i = 0; i < qty; i++) {
     bought.unshift({
       id: `showcase-bought-${Date.now()}-${i}`,
-      code: `RADA${Date.now().toString().slice(-6)}BUY${i}`,
+      code: `RADAA${Date.now().toString().slice(-6)}BUY${i}`,
       status: 'valid',
       created_at: new Date().toISOString(),
       checked_in_at: null,

@@ -52,8 +52,8 @@ export const NotificationBell: React.FC<Props> = ({ userId }) => {
           seenIdsRef.current.add(n.id);
           void showPwaNotification({
             id: `notif-${n.id}`,
-            title: n.title || 'RADA PULSE',
-            body: n.body || (n.data?.host_handle ? `Update from ${n.data.host_handle}` : 'New update on RADA PULSE'),
+            title: n.title || 'RADAA',
+            body: n.body || (n.data?.host_handle ? `Update from ${n.data.host_handle}` : 'New update on RADAA'),
             tag: `rada-notif-${n.id}`,
             url: '/?tab=home',
             data: { notificationId: n.id, type: n.type },
@@ -132,7 +132,7 @@ export const NotificationBell: React.FC<Props> = ({ userId }) => {
     if (res.granted) {
       await showPwaNotification({
         id: `welcome-${Date.now()}`,
-        title: 'RADA PULSE Alerts Active',
+        title: 'RADAA Alerts Active',
         body: 'You will receive chat, outing, and event notifications even on your installed app.',
         tag: 'rada-alerts-active',
         url: '/',

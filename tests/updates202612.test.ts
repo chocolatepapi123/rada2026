@@ -59,19 +59,19 @@ test('shareContent routes to registered Share Card handler with structured field
       location: 'Westlands, Nairobi',
       date: 'Sat, 5 Dec',
       price: 'KES 1,500',
-      url: 'https://radapulse.app/?tab=calendar',
+      url: 'https://radaa.app/?tab=calendar',
     });
 
     assert.equal(ok, true);
     assert.equal(received?.kind, 'event');
     assert.equal(received?.title, 'Sunset Amapiano');
     assert.equal(received?.location, 'Westlands, Nairobi');
-    assert.equal(received?.url, 'https://radapulse.app/?tab=calendar');
+    assert.equal(received?.url, 'https://radaa.app/?tab=calendar');
 
     const formatted = buildShareText(received);
     assert.match(formatted, /Sunset Amapiano/);
     assert.match(formatted, /Sat, 5 Dec · Westlands, Nairobi · KES 1,500/);
-    assert.match(formatted, /https:\/\/radapulse\.app\/\?tab=calendar/);
+    assert.match(formatted, /https:\/\/radaa\.app\/\?tab=calendar/);
   } finally {
     unregister();
   }

@@ -150,7 +150,7 @@ export const BoostSheet: React.FC<{
           <span className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center"><CheckCircle2 className="w-9 h-9" /></span>
           <p className="text-[14px] font-black text-slate-900 dark:text-white">{product?.name} for {target?.title}</p>
           <p className="text-[12px] text-slate-500 leading-relaxed max-w-xs">
-            RADA reviews every request. Once it is approved you will get a notification, then you pay with M-Pesa from the Boost tab and it goes live on your start date.
+            RADAA reviews every request. Once it is approved you will get a notification, then you pay with M-Pesa from the Boost tab and it goes live on your start date.
           </p>
         </div>
         <div className="space-y-2 pb-1">
@@ -171,7 +171,7 @@ export const BoostSheet: React.FC<{
           <button type="button" disabled={!canSend} onClick={send} className="w-full py-3.5 rounded-2xl text-white text-[14px] font-black disabled:opacity-40 cursor-pointer" style={{ background: BRAND }}>
             {busy ? 'Sending…' : product ? `Send request · ${priceLabel(product.price_kes)}` : 'Choose a pack'}
           </button>
-          <p className="text-[11px] text-slate-400 text-center leading-relaxed">You pay only after RADA approves. Results are not guaranteed.</p>
+          <p className="text-[11px] text-slate-400 text-center leading-relaxed">You pay only after RADAA approves. Results are not guaranteed.</p>
         </div>
       }
     >
@@ -302,7 +302,7 @@ export const PromotionsPanel: React.FC<Props> = ({ targets, audience, categories
           <span className="w-11 h-11 rounded-2xl bg-white/20 flex items-center justify-center"><Rocket className="w-5 h-5" /></span>
           <div>
             <p className="text-[18px] font-black tracking-tight">Boost your {audience === 'creator' ? 'outing' : (noun || 'business')}</p>
-            <p className="text-[12px] text-white/80 mt-1 leading-relaxed">{emptyTargets ? emptyTargets.text : 'Get seen higher up on RADA. Pick a pack, RADA approves it, you pay with M-Pesa and it goes live.'}</p>
+            <p className="text-[12px] text-white/80 mt-1 leading-relaxed">{emptyTargets ? emptyTargets.text : 'Get seen higher up on RADAA. Pick a pack, RADAA approves it, you pay with M-Pesa and it goes live.'}</p>
           </div>
           <button type="button" onClick={() => (emptyTargets ? emptyTargets.onAction() : setBoostOpen(true))} className="px-5 py-2.5 rounded-xl bg-white text-[13px] font-black cursor-pointer active:scale-95 transition" style={{ color: BRAND }}>
             {emptyTargets ? emptyTargets.actionLabel : 'Boost now'}

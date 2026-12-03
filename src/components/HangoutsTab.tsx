@@ -297,7 +297,7 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
                   <ImagePlus className="w-7 h-7" />
                 </div>
                 <p className="mt-3 text-[17px] font-black">Add a diary entry</p>
-                <p className="mt-1 text-[13px] text-slate-500 dark:text-slate-400">Photos or short videos from places you visited. Keep your personal RADA PULSE trail and link spots you loved.</p>
+                <p className="mt-1 text-[13px] text-slate-500 dark:text-slate-400">Photos or short videos from places you visited. Keep your personal RADAA trail and link spots you loved.</p>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3">
                 <button type="button" onClick={() => libRef.current?.click()} className="min-h-[88px] py-4 rounded-2xl bg-gradient-to-br from-[#E0533C] to-[#EE8A47] text-white text-[14px] font-black shadow-lg shadow-[#E0533C]/20 flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition">
@@ -365,10 +365,10 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
             {/* Spot */}
             <div className="px-4 pt-4 relative">
               <p className="text-[13px] font-black flex items-center gap-1.5"><MapPin className="w-4 h-4" style={{ color: accent }} /> Where was it?</p>
-              <input value={spotText} onChange={(e) => { setSpotText(e.target.value); setSpotId(null); setArea(null); }} placeholder="Search a RADA PULSE spot or type a place"
+              <input value={spotText} onChange={(e) => { setSpotText(e.target.value); setSpotId(null); setArea(null); }} placeholder="Search a RADAA spot or type a place"
                 className="mt-2 w-full px-3.5 py-3 text-[14px] rounded-xl bg-slate-100 dark:bg-slate-800 focus:outline-none text-slate-900 dark:text-slate-100" />
-              {spotId && <p className="mt-1.5 text-[11px] font-bold text-emerald-600">Linked to a RADA PULSE spot{area ? ` in ${area}` : ''}.</p>}
-              {!spotId && spotText.trim() && matches.length === 0 && <p className="mt-1.5 text-[11px] text-slate-400">Not linked to a RADA PULSE spot yet. Pick one from the list to tag it.</p>}
+              {spotId && <p className="mt-1.5 text-[11px] font-bold text-emerald-600">Linked to a RADAA spot{area ? ` in ${area}` : ''}.</p>}
+              {!spotId && spotText.trim() && matches.length === 0 && <p className="mt-1.5 text-[11px] text-slate-400">Not linked to a RADAA spot yet. Pick one from the list to tag it.</p>}
               {matches.length > 0 && (
                 <div className="mt-1.5 rounded-xl bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-700 overflow-hidden">
                   {matches.map((sp) => (
@@ -398,7 +398,7 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
               </div>
             </div>
 
-            <p className="px-4 mt-5 text-[11px] text-slate-400">Your RADA PULSE diary entries have no likes, comments, or replies.</p>
+            <p className="px-4 mt-5 text-[11px] text-slate-400">Your RADAA diary entries have no likes, comments, or replies.</p>
           </div>
 
           {/* Bottom bar */}

@@ -121,7 +121,7 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
           throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
         }
         // The name becomes the private display name. Blank = the database assigns new_user_NN.
-        if (!ageConfirmed) throw new Error('You must be 18 or older to use RADA PULSE.');
+        if (!ageConfirmed) throw new Error('You must be 18 or older to use RADAA.');
         if (!termsAccepted) throw new Error('Please agree to the Terms, Privacy Policy and Community Guidelines to continue.');
         const { signedIn } = await signUpWithEmail(em, password, fullName.trim() || undefined, {
           ageConfirmed,
@@ -202,7 +202,7 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
       ? (view === 'reset' ? 'Check your email' : 'Reset your password')
       : view === 'verify'
       ? 'Check your email'
-      : 'Welcome to RADA PULSE';
+      : 'Welcome to RADAA';
 
   const subline =
     view === 'forgot'
@@ -214,7 +214,7 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
       : customMessage ||
         (isSignUp
           ? 'Create your account to discover local spots near you & find experiences in your city'
-          : 'Log in to continue to your RADA PULSE account');
+          : 'Log in to continue to your RADAA account');
 
   const submitLabel =
     !isSignUp && useCode
@@ -234,11 +234,11 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
         className="min-h-full flex flex-col items-center justify-center px-4"
         style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1.25rem)', paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.25rem)' }}
       >
-      {/* The RADA PULSE mark */}
+      {/* The RADAA mark */}
       <div className="flex items-center justify-center mb-5 select-none">
         <img
-          src="/assets/aistudio/RADAPULSE_Logo_Transparent_9a9a4145.png"
-          alt="RADA PULSE"
+          src="/radaa-logo-transparent.png"
+          alt="RADAA"
           className="h-14 w-auto object-contain block"
           draggable={false}
         />

@@ -287,8 +287,8 @@ export const VaultTab: React.FC<VaultTabProps> = ({
                       await shareContent({
                         kind: 'plan',
                         title: t.title,
-                        subtitle: 'Saved plan on RADA PULSE',
-                        text: `I have a plan: "${t.title}" on ${t.dateStr} at ${t.locationStr}. Join me on RADA PULSE!`,
+                        subtitle: 'Saved plan on RADAA',
+                        text: `I have a plan: "${t.title}" on ${t.dateStr} at ${t.locationStr}. Join me on RADAA!`,
                         date: t.dateStr,
                         location: t.locationStr,
                         url: window.location.href,

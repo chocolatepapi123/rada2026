@@ -455,8 +455,8 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
       description:
         eventDescription.trim() ||
         (isOnline
-          ? `Hosted live on ${platform}. Join from anywhere and connect with the RADA PULSE community.`
-          : `Hosted at ${finalLocation}. Join in and vibe with the RADA PULSE community.`),
+          ? `Hosted live on ${platform}. Join from anywhere and connect with the RADAA community.`
+          : `Hosted at ${finalLocation}. Join in and vibe with the RADAA community.`),
       artists: eventArtists,
       currency: editingEvent?.currency || 'KES',
       priceMin,
@@ -498,7 +498,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               </h2>
             </div>
             <p className="text-[11px] text-slate-400 truncate">
-              Host: <strong className="text-slate-700 dark:text-slate-300">{host.trim() || hostName || 'Community Host'}</strong> • Live RADA PULSE Events Feed
+              Host: <strong className="text-slate-700 dark:text-slate-300">{host.trim() || hostName || 'Community Host'}</strong> • Live RADAA Events Feed
             </p>
           </div>
         </div>
@@ -755,7 +755,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                   required
                 />
                 <p className="text-[10px] text-slate-400 mt-1">
-                  Attendees can join straight from RADA PULSE using this link.
+                  Attendees can join straight from RADAA using this link.
                 </p>
               </div>
             </div>
@@ -1314,8 +1314,8 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                 {isEditing
                   ? 'Save Event Changes'
                   : isOnline
-                  ? 'Publish Online Event to RADA PULSE'
-                  : 'Publish Event to RADA PULSE'}
+                  ? 'Publish Online Event to RADAA'
+                  : 'Publish Event to RADAA'}
               </span>
             </button>
           </div>

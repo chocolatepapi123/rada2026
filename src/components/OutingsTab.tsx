@@ -284,7 +284,7 @@ const hostLabel = (p: { hostHandle?: string; hostName?: string }): string => {
   const h = String(p.hostHandle || '').trim().replace(/^@+/, '');
   if (h) return `@${h}`;
   const n = String(p.hostName || '').trim();
-  return n.startsWith('@') ? n : 'RADA PULSE member';
+  return n.startsWith('@') ? n : 'RADAA member';
 };
 
 interface OutingsTabProps {
@@ -441,7 +441,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
       kind: 'outing',
       title: plan.spotTitle,
       subtitle: plan.description,
-      text: `${hostLabel(plan)} is hosting a plan at ${plan.spotTitle} (${plan.date}${plan.time ? ` · ${plan.time}` : ''}). Join on RADA PULSE:`,
+      text: `${hostLabel(plan)} is hosting a plan at ${plan.spotTitle} (${plan.date}${plan.time ? ` · ${plan.time}` : ''}). Join on RADAA:`,
       imageUrl: plan.spotImage,
       date: `${plan.date}${plan.time ? ` · ${plan.time}` : ''}`,
       location: plan.spotAddress || plan.spotTitle,
@@ -870,7 +870,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
       const newPlan: OutingPlan = {
         id: `out-${Date.now()}`,
         hostId: currentUserId || `host-${Date.now()}`,
-        hostName: currentUserProfile.handle || 'RADA PULSE member',
+        hostName: currentUserProfile.handle || 'RADAA member',
         hostAvatar: currentUserProfile.avatar || '',
         hostHandle: currentUserProfile.handle || '@host',
         isHostVerified: currentUserProfile.is_verified === true, // RADA-approved only; the database re-checks this on save
@@ -997,7 +997,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
             </div>
             <button
               type="button"
-              aria-label="Filter by RADA PULSE Category"
+              aria-label="Filter by RADAA Category"
               aria-haspopup="listbox"
               aria-expanded={catOpen}
               onClick={() => setCatOpen((v) => !v)}
@@ -1009,7 +1009,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
             {catOpen && (
               <ul
                 role="listbox"
-                aria-label="RADA PULSE categories"
+                aria-label="RADAA categories"
                 className="absolute left-0 right-0 top-full mt-1.5 z-30 max-h-72 overflow-y-auto p-1.5 bg-white dark:bg-[#1C1A1E] border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-lg shadow-black/10"
               >
                 {RADA_10_CATEGORIES.map((cat) => {

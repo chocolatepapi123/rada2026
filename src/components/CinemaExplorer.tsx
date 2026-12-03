@@ -243,7 +243,7 @@ const MovieSheet: React.FC<SheetProps> = ({ group, onClose, onBook, focusShowtim
                   kind: 'movie',
                   title: group.title,
                   subtitle: group.synopsis,
-                  text: `Now showing on RADA PULSE: ${group.title}${group.venueLabels.length ? ` at ${group.venueLabels[0]}` : ''}`,
+                  text: `Now showing on RADAA: ${group.title}${group.venueLabels.length ? ` at ${group.venueLabels[0]}` : ''}`,
                   imageUrl: group.img || group.fallbackImg,
                   location: group.venueLabels.slice(0, 2).join(', '),
                   date: dp ? dp.long : group.releaseDate ? fmtShortDate(group.releaseDate) : undefined,
@@ -608,8 +608,8 @@ export const CinemaExplorer: React.FC<CinemaExplorerProps> = ({ movies, onBookMo
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="bg-white/95 rounded-xl px-2.5 py-1 shadow-xs shrink-0 flex items-center">
                 <img
-                  src="/assets/aistudio/RADAPULSE_Logo_Transparent_9a9a4145.png"
-                  alt="RADA PULSE"
+                  src="/radaa-logo-transparent.png"
+                  alt="RADAA"
                   className="h-5 w-auto object-contain"
                 />
               </div>

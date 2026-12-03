@@ -40,7 +40,7 @@ const CROWD = [
 // ---------------------------------------------------------------- merchant
 export function demoMerchantBusinesses(ownerId: string): BusinessAccount[] {
   const common = {
-    ownerId, verified: true, verificationStatus: 'approved' as const, verifiedAt: daysAgo(40), verifiedBy: 'RADA',
+    ownerId, verified: true, verificationStatus: 'approved' as const, verifiedAt: daysAgo(40), verifiedBy: 'RADAA',
     subscriptionStatus: 'active' as const, subscriptionPlan: 'Elite', subscriptionAmount: 0, subscriptionRenewsAt: daysAgo(-200),
     createdDate: ymdAgo(120),
   };

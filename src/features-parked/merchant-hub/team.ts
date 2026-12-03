@@ -58,7 +58,7 @@ export interface MyTeam {
 }
 
 const need = () => {
-  if (!isSupabaseConfigured) throw new Error('This needs a connection to RADA. Try again online.');
+  if (!isSupabaseConfigured) throw new Error('This needs a connection to RADAA. Try again online.');
 };
 
 const call = async <T>(fn: string, args?: Record<string, unknown>): Promise<T> => {
