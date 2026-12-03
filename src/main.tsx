@@ -6,6 +6,7 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { initMonitoring } from './lib/monitoring.ts';
 import { logPlatformEvent } from './lib/platformAnalytics.ts';
 import { startImageOptimizer } from './lib/imageOptimizer.ts';
+import './lib/pwaInstall.ts';
 import './index.css';
 
 initMonitoring();

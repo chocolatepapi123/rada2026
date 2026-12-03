@@ -29,6 +29,8 @@ import { SavedPlacesModal } from './components/SavedPlacesModal.tsx';
 import { SuggestSpotModal } from './components/SuggestSpotModal.tsx';
 import { CreateEventModal } from './components/CreateEventModal.tsx';
 import { ShareCardModal } from './components/ShareCardModal.tsx';
+import { PWAInstallPrompt } from './components/PWAInstallPrompt.tsx';
+import { usePWAInstall, hasDismissedInstallThisSession, dismissInstallForSession } from './lib/pwaInstall.ts';
 import { showPwaNotification, syncAppBadgeCount } from './lib/pwaNotifications.ts';
 import { useUnreadChatCount } from './lib/unreadChats.ts';
 import {
@@ -336,6 +338,8 @@ export default function App() {
   const [createEventInitialTitle, setCreateEventInitialTitle] = useState('');
   const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
   const [suspensionReason, setSuspensionReason] = useState<string | null>(null);
+  const [isInstallPromptOpen, setIsInstallPromptOpen] = useState(false);
+  const { isInstalled: isPwaInstalled } = usePWAInstall();
   const syncRef = useRef<(() => void) | null>(null);
 
   // App-level suspension enforcement helper
@@ -2818,6 +2822,16 @@ export default function App() {
 
   const handleSplashDismiss = useCallback(() => setShowSplash(false), []);
 
+  // Show the RADAA PWA install prompt automatically once splash & boot finish (when not installed).
+  useEffect(() => {
+    if (showSplash || authLoading || isPwaInstalled || suspensionReason) return;
+    if (hasDismissedInstallThisSession()) return;
+    const t = window.setTimeout(() => {
+      setIsInstallPromptOpen(true);
+    }, 320);
+    return () => window.clearTimeout(t);
+  }, [showSplash, authLoading, isPwaInstalled, suspensionReason]);
+
   return (
     <ToastProvider>
       <BusinessesProvider businesses={businesses}>
@@ -2880,6 +2894,8 @@ export default function App() {
             onOpenSuggestSpot={() => setIsSuggestSpotModalOpen(true)}
             onOpenCreateEvent={() => { setEditingEvent(null); setCreateEventInitialTitle(''); setIsCreateEventOpen(true); }}
             onRefresh={handleHeaderRefresh}
+            canShowInstall={!isPwaInstalled}
+            onOpenInstallPrompt={() => setIsInstallPromptOpen(true)}
           />
 
           {/* Main Content Viewports */}
@@ -3486,6 +3502,19 @@ export default function App() {
               </div>
             </div>
           )}
+
+          <PWAInstallPrompt
+            open={isInstallPromptOpen && !showSplash && !authLoading && !suspensionReason}
+            onClose={() => {
+              dismissInstallForSession();
+              setIsInstallPromptOpen(false);
+            }}
+            onInstalled={() => {
+              dismissInstallForSession();
+              setIsInstallPromptOpen(false);
+              showToast('RADAA installed! Find it on your home screen.', { category: 'profile' });
+            }}
+          />
         </>
       )}
         </div>

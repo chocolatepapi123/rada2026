@@ -18,4 +18,4 @@ export const BRAND_LOGO_TRANSPARENT = '/radaa-logo-transparent.png';
 export const BRAND_LOGO_ORANGE = '/radaa-logo-orange.png';
 
 /** Derived PWA notification / badge icon generated from the official RADAA orange icon. */
-export const BRAND_ICON_192 = '/icon-192.png?v=radaa';
+export const BRAND_ICON_192 = '/icon-192.png?v=radaa2';

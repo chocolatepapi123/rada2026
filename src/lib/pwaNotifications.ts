@@ -119,8 +119,8 @@ export async function showPwaNotification(payload: PwaNotificationPayload): Prom
 
   const options: NotificationOptions & { renotify?: boolean } = {
     body: payload.body || '',
-    icon: '/icon-192.png?v=radaa',
-    badge: '/icon-192.png?v=radaa',
+    icon: '/icon-192.png?v=radaa2',
+    badge: '/icon-192.png?v=radaa2',
     tag: payload.tag || (payload.id ? `rada-${payload.id}` : 'radaa'),
     renotify: Boolean(payload.id),
     data: {

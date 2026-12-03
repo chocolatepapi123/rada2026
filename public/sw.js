@@ -1,6 +1,6 @@
 /* RADAA service worker: makes repeat launches fast and gives an offline shell.
  * No build step needed. Bump VERSION to force every device to drop old caches. */
-const VERSION = 'radaa-v14';
+const VERSION = 'radaa-v15';
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const RUNTIME = `${VERSION}-runtime`;
@@ -144,8 +144,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/icon-192.png?v=radaa',
-      badge: '/icon-192.png?v=radaa',
+      icon: '/icon-192.png?v=radaa2',
+      badge: '/icon-192.png?v=radaa2',
       tag: payload.tag,
       renotify: true,
       data: { url: payload.url, ...(payload.data || {}) },

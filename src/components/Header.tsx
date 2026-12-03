@@ -9,7 +9,8 @@ import {
   ShieldCheck,
   ChevronRight,
   ArrowLeft,
-  CalendarPlus
+  CalendarPlus,
+  Download
 } from 'lucide-react';
 import { isPlatformAdmin } from '../types';
 import { useIntents } from '../lib/userIntent';
@@ -67,6 +68,10 @@ interface HeaderProps {
   onRefresh?: () => void;
   /** @deprecated See onRefresh. */
   isRefreshing?: boolean;
+  /** Whether the PWA install action should appear inside the 3-dot menu. */
+  canShowInstall?: boolean;
+  /** Opens the in-app PWA install prompt sheet. */
+  onOpenInstallPrompt?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -89,6 +94,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenProfile,
   showToast,
   isHome = false,
+  canShowInstall = false,
+  onOpenInstallPrompt,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   // Keep the menu relevant: rows that don't fit what this person said they use RADA for are hidden.
@@ -150,7 +157,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className={`${isHome ? "sticky top-0 transition-transform duration-200 " + (hidden && !menuOpen ? "-translate-y-full" : "") : "relative"} z-[45] rada-header bg-white dark:bg-[#121113] border-b border-slate-200 dark:border-slate-800 shadow-xs`}>
-      <div className="max-w-lg min-[900px]:max-w-none mx-auto w-full px-3.5 sm:px-4 min-[900px]:px-8 py-2.5 min-h-[60px] sm:min-h-[64px] grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+      <div className="max-w-lg min-[900px]:max-w-none mx-auto w-full px-3.5 sm:px-4 min-[900px]:px-8 py-2 min-h-[64px] sm:min-h-[68px] grid grid-cols-[1fr_auto_1fr] items-center gap-2">
         {/* Left: profile */}
         <div className="justify-self-start">
           <button
@@ -179,7 +186,7 @@ export const Header: React.FC<HeaderProps> = ({
           <img
             src={BRAND_LOGO_TRANSPARENT}
             alt={BRAND_NAME}
-            className="h-9 sm:h-10 w-auto object-contain block"
+            className="h-11 sm:h-12 w-auto object-contain block"
             draggable={false}
           />
         </button>
@@ -298,6 +305,28 @@ export const Header: React.FC<HeaderProps> = ({
                       </span>
                       <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
                     </button>
+
+                    {canShowInstall && onOpenInstallPrompt && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenInstallPrompt();
+                        }}
+                        className={MENU_ROW}
+                      >
+                        <span className={`${MENU_TILE} bg-[#FD5701]/12 text-[#FD5701]`}>
+                          <Download className="w-4 h-4" />
+                        </span>
+                        <span className="flex-1 min-w-0">
+                          <span className={MENU_TITLE}>Install {BRAND_NAME} App</span>
+                          <span className={MENU_SUB}>Add to your home screen</span>
+                        </span>
+                        <span className="text-[11px] font-black px-2.5 py-1 rounded-full bg-[#FD5701]/12 text-[#FD5701] shrink-0">
+                          Get
+                        </span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Emergency & SOS Hub */}

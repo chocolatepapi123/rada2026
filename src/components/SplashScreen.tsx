@@ -39,14 +39,14 @@ export const SplashFace: React.FC<{ progressMs?: number }> = ({ progressMs = 160
         @media (prefers-reduced-motion: reduce) { .rada-anim { animation: none !important } }
       `}</style>
 
-      {/* Official orange-background RADAA rounded-square logo, centred at 250dp matching the Android launch screen. */}
+      {/* Official orange-background RADAA rounded-square logo, centred at 340dp matching the boot screen. */}
       <div className="absolute left-1/2 top-1/2 pointer-events-none" style={{ transform: 'translate(-50%, -50%)' }}>
         <img
           src={BRAND_LOGO_ORANGE}
           alt={BRAND_NAME}
           draggable={false}
           className="rada-anim block h-auto rounded-[12%]"
-          style={{ width: 250, maxWidth: '70vw', animation: 'radaMarkIn 700ms ease-out both' }}
+          style={{ width: 340, maxWidth: '84vw', animation: 'radaMarkIn 700ms ease-out both' }}
         />
       </div>
 
