@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Check, Copy, Download, MoreVertical, PlusSquare, Share, Ticket, X, Zap } from 'lucide-react';
+import { Check, Copy, Download, MoreVertical, PlusSquare, Share, X } from 'lucide-react';
 import { BRAND_ICON_192, BRAND_NAME } from '../lib/brand';
 import { usePWAInstall } from '../lib/pwaInstall';
 
@@ -125,36 +125,6 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
             >
               <X className="w-5 h-5" />
             </button>
-          </div>
-
-          {/* Highlight Tiles */}
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-2xl bg-[#FFF6F1] dark:bg-white/[0.04] border border-[#FD5701]/15 dark:border-white/10 p-2.5 text-center space-y-1">
-              <div className="w-8 h-8 mx-auto rounded-xl bg-[#FD5701]/12 text-[#FD5701] flex items-center justify-center">
-                <Zap className="w-4 h-4" />
-              </div>
-              <span className="block text-[11px] font-extrabold text-slate-800 dark:text-slate-200 leading-tight">
-                Instant Open
-              </span>
-            </div>
-
-            <div className="rounded-2xl bg-[#FFF6F1] dark:bg-white/[0.04] border border-[#FD5701]/15 dark:border-white/10 p-2.5 text-center space-y-1">
-              <div className="w-8 h-8 mx-auto rounded-xl bg-[#E0533C]/12 text-[#E0533C] flex items-center justify-center">
-                <Ticket className="w-4 h-4" />
-              </div>
-              <span className="block text-[11px] font-extrabold text-slate-800 dark:text-slate-200 leading-tight">
-                Offline Vault
-              </span>
-            </div>
-
-            <div className="rounded-2xl bg-[#FFF6F1] dark:bg-white/[0.04] border border-[#FD5701]/15 dark:border-white/10 p-2.5 text-center space-y-1">
-              <div className="w-8 h-8 mx-auto rounded-xl bg-[#2D6A4F]/12 text-[#2D6A4F] dark:text-emerald-400 flex items-center justify-center">
-                <Bell className="w-4 h-4" />
-              </div>
-              <span className="block text-[11px] font-extrabold text-slate-800 dark:text-slate-200 leading-tight">
-                Live Alerts
-              </span>
-            </div>
           </div>
 
           {/* Guided Instructions (iOS Safari or manual browser install fallback) */}
