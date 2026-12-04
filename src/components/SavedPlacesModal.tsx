@@ -93,33 +93,47 @@ export const SavedPlacesModal: React.FC<SavedPlacesModalProps> = ({
 
   // Hydrate saved items with full details
   const hydratedItems = useMemo(() => {
-    return savedItems.map(saved => {
+    const safeItems = Array.isArray(savedItems) ? savedItems.filter(Boolean) : [];
+    const safeSpots = Array.isArray(spots) ? spots : [];
+    const safeEvents = Array.isArray(events) ? events : [];
+    const safeOffers = Array.isArray(offers) ? offers : [];
+    const safeFolders = Array.isArray(savedFolders) ? savedFolders : [];
+
+    return safeItems.map(saved => {
       let data: any = null;
       let calculatedCategory: 'places' | 'experiences' | 'events' | 'deals' = 'places';
 
       if (saved.kind === 'spot') {
-        const spot = spots.find(s => 
-          String(s.id) === String(saved.id) ||
-          (String(s.id).replace(/^unclaimed-/, '') === String(saved.id).replace(/^unclaimed-/, ''))
+        const spot = safeSpots.find(s =>
+          s && (
+            String(s.id) === String(saved.id) ||
+            (String(s.id).replace(/^unclaimed-/, '') === String(saved.id).replace(/^unclaimed-/, ''))
+          )
         );
         if (spot) {
           data = spot;
           const expCats = ['nature', 'creative_leisure', 'tech_gaming', 'action_sports', 'vacation_escapes', 'outdoors', 'social_activities', 'activities', 'vacation'];
-          if (expCats.includes(spot.category)) {
+          if (expCats.includes(String(spot.category || ''))) {
             calculatedCategory = 'experiences';
           } else {
             calculatedCategory = 'places';
           }
         }
       } else if (saved.kind === 'event') {
-        data = events.find(e => String(e.id) === String(saved.id));
-        calculatedCategory = 'events';
+        const event = safeEvents.find(e => e && String(e.id) === String(saved.id));
+        if (event) {
+          data = event;
+          calculatedCategory = 'events';
+        }
       } else if (saved.kind === 'offer' || (saved as any).kind === 'thrift') {
-        data = offers.find(o => String(o.id) === String(saved.id));
-        calculatedCategory = 'deals';
+        const offer = safeOffers.find(o => o && String(o.id) === String(saved.id));
+        if (offer) {
+          data = offer;
+          calculatedCategory = 'deals';
+        }
       }
 
-      const assignedFolder = savedFolders.find(f => f.id === saved.folderId);
+      const assignedFolder = safeFolders.find(f => f && f.id === saved.folderId);
 
       return {
         ...saved,
@@ -127,7 +141,7 @@ export const SavedPlacesModal: React.FC<SavedPlacesModalProps> = ({
         calculatedCategory,
         assignedFolder
       };
-    }).filter(item => item.data !== null);
+    }).filter(item => Boolean(item.data));
   }, [savedItems, savedFolders, spots, events, offers]);
 
   // Filtered items by category, folder, and search query
@@ -148,8 +162,8 @@ export const SavedPlacesModal: React.FC<SavedPlacesModalProps> = ({
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter(item => {
-        const title = item.data?.title || item.data?.name || '';
-        const desc = item.data?.neighborhood || item.data?.location || item.data?.category || item.data?.description || '';
+        const title = String(item.data?.title || item.data?.name || '');
+        const desc = String(item.data?.neighborhood || item.data?.location || item.data?.category || item.data?.description || '');
         return title.toLowerCase().includes(q) || desc.toLowerCase().includes(q);
       });
     }
@@ -158,13 +172,18 @@ export const SavedPlacesModal: React.FC<SavedPlacesModalProps> = ({
   }, [hydratedItems, activeTab, selectedFolderId, searchQuery]);
 
   // Saved things we can no longer find (removed or not loaded). Shown so the count never feels wrong.
-  const missingItems = useMemo(() => savedItems.filter(saved => !hydratedItems.some(h => h.id === saved.id && h.kind === saved.kind)), [savedItems, hydratedItems]);
+  const missingItems = useMemo(
+    () => (Array.isArray(savedItems) ? savedItems : []).filter(
+      saved => saved && !hydratedItems.some(h => String(h.id) === String(saved.id) && h.kind === saved.kind)
+    ),
+    [savedItems, hydratedItems]
+  );
 
   const savedOutings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return outings
-      .filter(o => savedOutingIds.has(String(o.id)))
-      .filter(o => !q || `${o.spotTitle} ${o.spotAddress || ''}`.toLowerCase().includes(q));
+    return (Array.isArray(outings) ? outings : [])
+      .filter(o => o && savedOutingIds.has(String(o.id)))
+      .filter(o => !q || `${o.spotTitle || ''} ${o.spotAddress || ''}`.toLowerCase().includes(q));
   }, [outings, savedOutingIds, searchQuery]);
   const showOutings = (activeTab === 'all' || activeTab === 'outings') && selectedFolderId === 'all';
   const showMissing = activeTab === 'all' && selectedFolderId === 'all' && !searchQuery.trim();
@@ -522,10 +541,18 @@ export const SavedPlacesModal: React.FC<SavedPlacesModalProps> = ({
           ) : (
             filteredItems.map(item => {
               const d = item.data;
-              const title = d.title || d.name || 'Untitled Item';
-              const img = d.image || d.imageUrl || d.images?.[0] || d.coverImage || d.posterUrl || d.img || '';
-              const locationStr = d.neighborhood || d.location || d.address || 'Nairobi';
-              const tagStr = d.category || (item.kind === 'event' ? 'Concert / Rave' : 'Promotion');
+              if (!d) return null;
+              const title = String(d.title || d.name || 'Untitled Item');
+              const rawImg = d.image || d.imageUrl || d.images?.[0] || d.coverImage || d.posterUrl || d.img || '';
+              const img = typeof rawImg === 'string' ? rawImg : '';
+              const locationStr = String(d.neighborhood || d.location || d.address || 'Nairobi');
+              const tagStr = String(d.category || (item.kind === 'event' ? 'Concert / Rave' : 'Promotion'));
+              const priceLabel = typeof d.price === 'number'
+                ? `KES ${d.price.toLocaleString()}`
+                : typeof d.price === 'string'
+                  ? d.price
+                  : '';
+              const discountLabel = typeof d.discount === 'string' ? d.discount : '';
               const itemKey = `${item.kind}-${item.id}`;
               const isMenuOpen = activeFolderMenuForItemId === itemKey;
 
@@ -579,14 +606,14 @@ export const SavedPlacesModal: React.FC<SavedPlacesModalProps> = ({
                       <p className="text-[10px] text-slate-500 flex items-center gap-1 truncate mt-0.5">
                         <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
                         <span className="truncate">{locationStr}</span>
-                        {d.price && (
+                        {priceLabel && (
                           <span className="font-bold text-slate-700 dark:text-slate-300 ml-1">
-                            • {typeof d.price === 'number' ? `KES ${d.price.toLocaleString()}` : d.price}
+                            • {priceLabel}
                           </span>
                         )}
-                        {d.discount && (
+                        {discountLabel && (
                           <span className="font-extrabold text-emerald-600 dark:text-emerald-400 ml-1">
-                            • {d.discount}
+                            • {discountLabel}
                           </span>
                         )}
                       </p>
