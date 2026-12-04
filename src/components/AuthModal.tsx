@@ -17,6 +17,7 @@ import {
 import { Lock, Mail, User, ArrowRight, ArrowLeft, X, Loader2, KeyRound } from 'lucide-react';
 import { LegalModal, LEGAL_VERSION, type LegalDoc } from './LegalModal';
 import { logPlatformEvent } from '../lib/platformAnalytics';
+import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -237,8 +238,8 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
       {/* The RADAA mark */}
       <div className="flex items-center justify-center mb-5 select-none">
         <img
-          src="/radaa-logo-transparent.png"
-          alt="RADAA"
+          src={BRAND_LOGO_TRANSPARENT}
+          alt={BRAND_NAME}
           className="h-14 w-auto object-contain block"
           draggable={false}
         />

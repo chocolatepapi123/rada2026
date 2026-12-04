@@ -15,6 +15,7 @@ import { isStockSpotImage, formatOpeningHours } from '../lib/spotsFeed.ts';
 import { pickSessionTopTen, getCurrentWeekRangeLabel } from '../lib/topTen.ts';
 import { SingleSlideCarousel } from './SingleSlideCarousel.tsx';
 import { SpotCategoryBadge, SpotCategoryTile } from './SpotCategoryBadge.tsx';
+import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
 
 interface SpotsExplorerProps {
   categoryKey?: string | null;
@@ -224,8 +225,8 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="bg-white/95 rounded-xl px-2.5 py-1 shadow-xs shrink-0 flex items-center">
                 <img
-                  src="/radaa-logo-transparent.png"
-                  alt="RADAA"
+                  src={BRAND_LOGO_TRANSPARENT}
+                  alt={BRAND_NAME}
                   className="h-5 w-auto object-contain"
                 />
               </div>

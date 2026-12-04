@@ -12,10 +12,10 @@ export const BRAND_DOMAIN = 'https://radaa.app';
 export const BRAND_ORANGE = '#FD5701';
 
 /** Official transparent-background RADAA wordmark + pin (for headers, auth, modals, share cards). */
-export const BRAND_LOGO_TRANSPARENT = '/radaa-logo-transparent.png';
+export const BRAND_LOGO_TRANSPARENT = '/radaa-logo-transparent.png?v=radaa3';
 
 /** Official orange rounded-square RADAA logo (for splash screen, icons, promo surfaces). */
-export const BRAND_LOGO_ORANGE = '/radaa-logo-orange.png';
+export const BRAND_LOGO_ORANGE = '/radaa-logo-orange.png?v=radaa3';
 
 /** Derived PWA notification / badge icon generated from the official RADAA orange icon. */
-export const BRAND_ICON_192 = '/icon-192.png?v=radaa2';
+export const BRAND_ICON_192 = '/icon-192.png?v=radaa3';

@@ -9,6 +9,7 @@ import { AREAS, areaOf, providerOf, titleKey, PROVIDERS } from '../lib/cinemaPro
 import { LOCAL_POSTERS } from '../lib/localPosters.ts';
 import { pickSessionTopTen, getCurrentWeekRangeLabel } from '../lib/topTen.ts';
 import { SingleSlideCarousel } from './SingleSlideCarousel.tsx';
+import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
 
 interface CinemaExplorerProps {
   movies: CinemaMovie[];
@@ -608,8 +609,8 @@ export const CinemaExplorer: React.FC<CinemaExplorerProps> = ({ movies, onBookMo
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="bg-white/95 rounded-xl px-2.5 py-1 shadow-xs shrink-0 flex items-center">
                 <img
-                  src="/radaa-logo-transparent.png"
-                  alt="RADAA"
+                  src={BRAND_LOGO_TRANSPARENT}
+                  alt={BRAND_NAME}
                   className="h-5 w-auto object-contain"
                 />
               </div>
