@@ -157,7 +157,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className={`${isHome ? "sticky top-0 transition-transform duration-200 " + (hidden && !menuOpen ? "-translate-y-full" : "") : "relative"} z-[45] rada-header bg-white dark:bg-[#121113] border-b border-slate-200 dark:border-slate-800 shadow-xs`}>
-      <div className="max-w-lg min-[900px]:max-w-none mx-auto w-full px-3.5 sm:px-4 min-[900px]:px-8 py-2 min-h-[64px] sm:min-h-[68px] grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+      <div className="max-w-lg min-[900px]:max-w-none mx-auto w-full px-3.5 sm:px-4 min-[900px]:px-8 py-2 min-h-[56px] sm:min-h-[60px] grid grid-cols-[1fr_auto_1fr] items-center gap-2">
         {/* Left: profile */}
         <div className="justify-self-start">
           <button
@@ -186,7 +186,7 @@ export const Header: React.FC<HeaderProps> = ({
           <img
             src={BRAND_LOGO_TRANSPARENT}
             alt={BRAND_NAME}
-            className="h-11 sm:h-12 w-auto object-contain block"
+            className="h-9 sm:h-10 w-auto object-contain block"
             draggable={false}
           />
         </button>
