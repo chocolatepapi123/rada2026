@@ -14,7 +14,7 @@ import { fetchYourNextMoveRpc, type YnmResponse, type YnmCollection, type YnmSpo
 import { BRAND_LOGO_TRANSPARENT } from '../lib/brand.ts';
 import { CinemaMovieSheet } from './CinemaExplorer.tsx';
 import { SpotsExplorer } from './SpotsExplorer.tsx';
-import { cleanMovieTitle } from '../lib/cinemaProviders.ts';
+import { cleanMovieTitle, formatCinemaShortDate } from '../lib/cinemaProviders.ts';
 import { localPosterFor } from '../lib/localPosters.ts';
 import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
 import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
@@ -1853,14 +1853,20 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                   <h3 className="font-extrabold text-xs line-clamp-1 text-slate-900 dark:text-slate-100 group-hover:text-[#2D6A4F] transition">
                     {cleanMovieTitle(movie.title)}
                   </h3>
-                  <p className="text-[11px] font-semibold text-[#E0533C] mt-0.5 flex items-center gap-1">
-                    <MapPin className="w-3 h-3" />
-                    <span>{movie.locationName}</span>
-                  </p>
-                  <p className="text-[10px] text-[#475569] dark:text-slate-300 mt-0.5 flex items-center gap-1">
-                    <Clock className="w-3 h-3" />
-                    <span className="truncate">{movie.times}</span>
-                  </p>
+                  {movie.locationName && (
+                    <p className="text-[11px] font-semibold text-[#E0533C] mt-0.5 flex items-center gap-1">
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{movie.locationName}</span>
+                    </p>
+                  )}
+                  {(movie.times || (movie.status === 'coming_soon' && movie.date)) && (
+                    <p className="text-[10px] text-[#475569] dark:text-slate-300 mt-0.5 flex items-center gap-1">
+                      <Clock className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        {movie.times || `Opens ${formatCinemaShortDate(movie.date)}`}
+                      </span>
+                    </p>
+                  )}
                 </div>
 
                 <button

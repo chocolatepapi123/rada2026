@@ -112,7 +112,7 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
                   Install {BRAND_NAME}
                 </h2>
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                  What&apos;s the move? Keep Nairobi spots, events &amp; outings one tap away.
+                  Keep spots, events &amp; outings one tap away.
                 </p>
               </div>
             </div>

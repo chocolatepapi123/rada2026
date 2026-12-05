@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { cleanMovieTitle } from '../src/lib/cinemaProviders.ts';
+import { cleanMovieTitle, titleKey } from '../src/lib/cinemaProviders.ts';
 
 const root = process.cwd();
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
@@ -152,6 +152,11 @@ test('cleanMovieTitle removes leading dates while keeping numeric film titles', 
   assert.equal(cleanMovieTitle('2026-12-05 - Mufasa: The Lion King'), 'Mufasa: The Lion King');
   assert.equal(cleanMovieTitle('Fri, 5 Dec - Wicked'), 'Wicked');
   assert.equal(cleanMovieTitle('Dec 5: Gladiator II'), 'Gladiator II');
+  assert.equal(cleanMovieTitle('15 Jan 2027 Children of Blood and Bone'), 'Children of Blood and Bone');
+  assert.equal(cleanMovieTitle('18 Dec 2026 Dune: Part Three'), 'Dune: Part Three');
+  assert.equal(cleanMovieTitle('Dec 18, 2026 Dune: Part Three'), 'Dune: Part Three');
+  assert.equal(cleanMovieTitle('5 Dec Wicked'), 'Wicked');
+  assert.equal(titleKey('18 Dec 2026 Dune: Part Three'), 'dune part three');
   assert.equal(cleanMovieTitle('1917'), '1917');
   assert.equal(cleanMovieTitle('28 Years Later'), '28 Years Later');
 });

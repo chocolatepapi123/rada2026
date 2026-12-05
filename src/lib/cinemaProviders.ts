@@ -130,7 +130,7 @@ export const areaOf = (venueLabel: string): Area | undefined => {
 const FORMAT_WORDS = /\b(imax|3d|2d|4dx|atmos|vip|subbed|dubbed|hindi|encore)\b/gi;
 
 export function titleKey(title: string): string {
-  return title
+  return cleanMovieTitle(title)
     .toLowerCase()
     .replace(/\(.*?\)/g, ' ')
     .replace(FORMAT_WORDS, ' ')
@@ -146,13 +146,19 @@ export function detectFormat(...hints: (string | undefined)[]): '2D' | '3D' | 'I
   return '2D';
 }
 
+const MONTH_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
+const WEEKDAY_PREFIX = '(?:(?:mon|tue(?:s)?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?,?\\s+)?';
+const SEP_OR_SPACE = '(?:[-:|·•–—,/]+\\s*|\\s+(?=\\S))';
+
 const LEADING_DATE_PATTERNS: RegExp[] = [
-  // e.g. "2026-12-05 - Title", "2026/12/05: Title", "05/12/2026 | Title"
-  /^\s*(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\s*(?:[-:|·•–—]+\s*|\s+(?=[A-Za-z]))/,
-  // e.g. "Fri, 5th Dec 2026 - Title" or "5 Dec - Title"
-  /^\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:,?\s+\d{4})?\s*[-:|·•–—]+\s*/i,
-  // e.g. "Fri, Dec 5, 2026: Title" or "Dec 5 - Title"
-  /^\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?\s*[-:|·•–—]+\s*/i,
+  // e.g. "2026-12-05 - Title", "2026/12/05: Title", "05/12/2026 Title"
+  /^\s*(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\s*(?:[-:|·•–—,]+\s*|\s+(?=\S))/,
+  // e.g. "15 Jan 2027 Children of Blood", "Fri, 5th Dec 2026 - Title", "5 Dec Title"
+  new RegExp(`^\\s*${WEEKDAY_PREFIX}\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_NAME}(?:,?\\s+\\d{4})?\\s*${SEP_OR_SPACE}`, 'i'),
+  // e.g. "Dec 18, 2026 Dune: Part Three", "Fri, Dec 5: Title", "Dec 5 Title"
+  new RegExp(`^\\s*${WEEKDAY_PREFIX}${MONTH_NAME}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?\\s*${SEP_OR_SPACE}`, 'i'),
+  // e.g. "Jan 2027 - Title" or "Jan 2027 Title"
+  new RegExp(`^\\s*${MONTH_NAME}\\s+\\d{4}\\s*${SEP_OR_SPACE}`, 'i'),
   // e.g. "Today - Title" or "Tomorrow: Title"
   /^\s*(?:today|tomorrow|tonight)\s*[-:|·•–—]+\s*/i,
 ];
