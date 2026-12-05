@@ -4,6 +4,32 @@ import type { SavedItem, SpotItem } from '../types.ts';
 import { getSpotCategoryIds } from '../lib/spotCategories.ts';
 import { getSpotCategoryAccent, accentVars } from '../lib/spotAccentTheme.ts';
 import { SpotCategoryBadge } from './SpotCategoryBadge.tsx';
+import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
+
+export const NotOnRadaaBadge: React.FC<{
+  size?: 'xs' | 'sm';
+  className?: string;
+}> = ({ size = 'xs', className = '' }) => {
+  const sizeCls =
+    size === 'sm'
+      ? 'px-2.5 py-1 text-[10px] gap-1.5'
+      : 'px-1.5 py-0.5 text-[8.5px] gap-1';
+  const imgCls = size === 'sm' ? 'h-3 w-auto' : 'h-2.5 w-auto';
+
+  return (
+    <span
+      className={`inline-flex items-center rounded-full bg-white/95 text-slate-900 border border-slate-200/80 shadow-xs font-black tracking-tight whitespace-nowrap ${sizeCls} ${className}`}
+    >
+      <img
+        src={BRAND_LOGO_TRANSPARENT}
+        alt={BRAND_NAME}
+        className={`${imgCls} object-contain shrink-0 block`}
+        draggable={false}
+      />
+      <span>Not on RADAA</span>
+    </span>
+  );
+};
 
 export const SpotCategoryPlaceholder: React.FC<{
   category?: string | null;
@@ -66,17 +92,18 @@ export const OutsidePlacesSection: React.FC<OutsidePlacesSectionProps> = ({
 
   return (
     <section className="space-y-3 pt-1" aria-label="More places">
-      <div className="flex items-center justify-between pb-1 border-b border-slate-100 dark:border-slate-800">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-full bg-[#E0533C]/12 text-[#E0533C] flex items-center justify-center">
+      <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <div className="w-6 h-6 rounded-full bg-[#E0533C]/12 text-[#E0533C] flex items-center justify-center shrink-0">
             <Compass className="w-3.5 h-3.5" />
           </div>
           <h3 className="text-xs font-black tracking-wider uppercase text-slate-900 dark:text-slate-100">
             More places
           </h3>
+          <NotOnRadaaBadge size="xs" />
         </div>
         {loading && places.length === 0 && (
-          <span className="text-[10px] font-bold text-slate-400">Searching...</span>
+          <span className="text-[10px] font-bold text-slate-400 shrink-0">Searching...</span>
         )}
       </div>
 
@@ -109,9 +136,7 @@ export const OutsidePlacesSection: React.FC<OutsidePlacesSectionProps> = ({
                     compact
                     className={layout === 'carousel' ? 'h-32 rounded-2xl mb-2.5' : 'h-24 rounded-xl mb-2'}
                   >
-                    <span className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-xs text-white text-[9px] font-black tracking-tight">
-                      Not on RADA yet
-                    </span>
+                    <NotOnRadaaBadge size="xs" className="absolute top-2 left-2 z-10" />
                     {onToggleSave && (
                       <button
                         type="button"

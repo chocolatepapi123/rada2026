@@ -86,7 +86,7 @@ import { ReviewReplyBlock } from './RetentionBits';
 import { SpotCategoryBadge } from './SpotCategoryBadge.tsx';
 import { safeExternalWebsite } from '../lib/outsideSpots.ts';
 import { getSpotCategoryIds } from '../lib/spotCategories.ts';
-import { SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
+import { NotOnRadaaBadge, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 
 interface OverlaysProps {
   // Overlays state
@@ -603,9 +603,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
                   </button>
 
                   {selectedSpot.isOutsidePlace && (
-                    <span className="absolute top-3 right-3 z-10 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md text-white text-[10px] font-black tracking-tight shadow-xs">
-                      Not on RADA yet
-                    </span>
+                    <NotOnRadaaBadge size="sm" className="absolute top-3 right-3 z-10" />
                   )}
 
                   {!selectedSpot.isOutsidePlace && selectedSpot.price && (
@@ -692,9 +690,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
                 </h2>
                 <div className="flex items-center gap-1.5 flex-wrap justify-end">
                   {selectedSpot.isOutsidePlace && (
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-900 text-white dark:bg-white/15 dark:text-slate-100">
-                      Not on RADA yet
-                    </span>
+                    <NotOnRadaaBadge size="xs" />
                   )}
                   {selectedSpot.hasPendingClaim ? (
                     <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-800">

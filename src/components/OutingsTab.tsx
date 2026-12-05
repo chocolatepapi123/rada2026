@@ -41,7 +41,7 @@ import { RadaAreaCombobox, RadaDatePicker, RadaSelect, RadaTimePicker } from './
 import { SPOT_CATEGORIES, spotInCategory, resolveSpotCategory, getSpotCategoryIds } from '../lib/spotCategories.ts';
 import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
 import { useOutsidePlacesFallback, persistOutsideSpot } from '../lib/outsideSpots.ts';
-import { SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
+import { NotOnRadaaBadge, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 import { fetchMySavedOutingIds, toggleOutingSave, fetchOutingSaveCounts } from '../lib/outingSaves';
 import {
   attendeeCeiling,
@@ -1457,10 +1457,13 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
 
                       {spotSearchQuery.trim().length >= 2 && combinedHostSpots.length < 5 && (loadingHostOutside || hostOutsideSpots.length > 0) && (
                         <div className="space-y-2 pt-1">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                              More places
-                            </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                More places
+                              </span>
+                              <NotOnRadaaBadge size="xs" />
+                            </div>
                             {loadingHostOutside && hostOutsideSpots.length === 0 && (
                               <span className="text-[10px] font-bold text-slate-400">Searching...</span>
                             )}
@@ -1481,9 +1484,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                                     }`}
                                   >
                                     <SpotCategoryPlaceholder category={getSpotCategoryIds(spot)[0] || spot.category} compact className="h-20 relative">
-                                      <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-black/70 text-white text-[8px] font-black">
-                                        Not on RADA yet
-                                      </span>
+                                      <NotOnRadaaBadge size="xs" className="absolute top-1.5 left-1.5" />
                                       {isSelected && (
                                         <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#E0533C] text-white flex items-center justify-center shadow-sm">
                                           <Check className="w-3 h-3 stroke-[3]" />
