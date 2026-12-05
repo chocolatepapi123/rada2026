@@ -8,6 +8,8 @@ import { track } from '../lib/tracking';
 import { WeatherChip } from './WeatherChip';
 import { SpotDetailSections } from './SpotDetailSections';
 import { useActivePromotions, offerRankMap, offerPromoKey, sortByPromotion } from '../lib/promotions';
+import { OfferPoster } from './OfferPoster.tsx';
+import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl } from '../lib/offers.ts';
 import { searchProfiles, type CloudProfileHit } from '../lib/socialsCloud.ts';
 import { getStoredLanguage, saveStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
 import { 
@@ -342,12 +344,24 @@ export const Overlays: React.FC<OverlaysProps> = ({
     showToast('Photo removed from review.');
   };
 
-  // View All offers: same order as Home (promoted first as chosen by RADA, then latest to earliest).
+  // View All offers: only published & non-expired offers, promoted first then latest to earliest.
   const activePromos = useActivePromotions();
   const sortedOffers = React.useMemo(
-    () => sortByPromotion(offers || [], (o) => offerPromoKey(o.id), offerRankMap(activePromos), (o) => o.createdAt),
+    () =>
+      sortByPromotion(
+        (offers || []).filter((o) => isOfferActive(o)),
+        (o) => offerPromoKey(o.id),
+        offerRankMap(activePromos),
+        (o) => o.createdAt
+      ),
     [offers, activePromos]
   );
+
+  useEffect(() => {
+    if ((viewAllCategory === 'offers' || viewAllCategory === 'promotions') && sortedOffers.length === 0) {
+      onCloseViewAll();
+    }
+  }, [viewAllCategory, sortedOffers.length, onCloseViewAll]);
 
   // Spot analytics: one view per spot per session (skip DB writes for outside places).
   useEffect(() => {
@@ -2595,88 +2609,115 @@ export const Overlays: React.FC<OverlaysProps> = ({
                   userCoords={origin}
                 />
               ) : (viewAllCategory === 'offers' || viewAllCategory === 'promotions') ? (
-                /* DISPLAY ALL RUNNING OFFERS & PROMOTIONS */
-                <div className="grid grid-cols-2 gap-2.5">
-                  {sortedOffers.map((offer) => (
-                    <div
-                      key={offer.id}
-                      className="bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-2xl p-3 shadow-xs space-y-2 flex flex-col justify-between hover:border-[#E0533C] transition"
-                    >
-                      <div className="space-y-2">
+                /* DISPLAY ALL RUNNING OFFERS & PROMOTIONS — hidden if none active */
+                sortedOffers.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {sortedOffers.map((offer) => {
+                      const offerArea = offer.area || offer.location || offer.venue;
+                      const offerTimeRange = formatOfferTimeRange(offer);
+                      const offerLink = safeExternalUrl(offer.bookingUrl || offer.actionUrl);
+                      return (
                         <div
-                          className="h-32 rounded-xl bg-cover bg-center relative overflow-hidden"
-                          style={{ backgroundImage: `url('${offer.posterUrl}')` }}
+                          key={offer.id}
+                          className="bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-2xl p-3 shadow-xs space-y-2.5 flex flex-col justify-between hover:border-[#E0533C] transition group"
                         >
-                          <span className="absolute top-2 left-2 bg-[#E0533C] text-white text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wide">
-                            {offer.discount}
-                          </span>
-                          <span className="absolute top-2 right-2 bg-black/60 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full">
-                            {offer.category}
-                          </span>
-                          <span className="absolute bottom-2 left-2 right-2 text-[10px] text-amber-300 font-bold drop-shadow-md truncate">
-                            {offer.validUntil}
-                          </span>
-                        </div>
-                        <div>
-                          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">{offer.businessName}</p>
-                          <h4 className="font-extrabold text-xs text-slate-900 dark:text-slate-100 line-clamp-1">{offer.title}</h4>
-                          <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">{offer.description}</p>
-                          {(offer.venue || offer.location) && (
-                            <p className="text-[10px] text-slate-600 dark:text-slate-300 mt-1 flex items-center gap-1 truncate font-medium">
-                              <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
-                              <span className="truncate">{offer.venue || offer.location}</span>
-                            </p>
-                          )}
-                          {offer.terms && (
-                            <p className="text-[9px] text-slate-400 dark:text-slate-500 mt-1 line-clamp-1">
-                              {offer.terms}
-                            </p>
-                          )}
-                        </div>
-                      </div>
+                          <div className="space-y-2">
+                            <OfferPoster
+                              posterUrl={offer.posterUrl}
+                              category={offer.category}
+                              title={offer.title}
+                              className="h-36 w-full rounded-xl"
+                            >
+                              <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1.5 z-10">
+                                {offer.discount ? (
+                                  <span className="bg-[#E0533C] text-white text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wide shadow-xs">
+                                    {offer.discount}
+                                  </span>
+                                ) : <span />}
+                                {offer.category && (
+                                  <span className="bg-black/60 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full border border-white/15">
+                                    {offer.category}
+                                  </span>
+                                )}
+                              </div>
+                            </OfferPoster>
 
-                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1.5">
-                        {offer.contactPhone ? (
-                          <a
-                            href={`tel:${offer.contactPhone.replace(/\s+/g, '')}`}
-                            className="inline-flex items-center gap-1 px-2 py-1.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[10px] font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition shrink-0"
-                            title={`Call ${offer.businessName}`}
-                          >
-                            <Phone className="w-3 h-3" />
-                            <span>Call</span>
-                          </a>
-                        ) : (
-                          <span className="text-[10px] font-bold text-slate-500 truncate">{offer.location || offer.businessName}</span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const offerBiz = (offer.businessName || '').toLowerCase().trim();
-                            const matched = spots.find(s => {
-                              const spotTitle = (s.title || '').toLowerCase().trim();
-                              return (s.businessId && s.businessId === offer.businessId) ||
-                                (spotTitle && offerBiz && (spotTitle === offerBiz || offerBiz.includes(spotTitle) || spotTitle.includes(offerBiz)));
-                            });
-                            if (matched) {
-                              onCloseViewAll();
-                              onOpenSpotDetails(matched);
-                              return;
-                            }
-                            if (offer.bookingUrl) {
-                              window.open(offer.bookingUrl, '_blank', 'noopener,noreferrer');
-                              return;
-                            }
-                            const q = encodeURIComponent(`${offer.businessName || ''} ${offer.location || offer.venue || 'Nairobi'}`);
-                            window.open(`https://www.google.com/maps/search/?api=1&query=${q}`, '_blank', 'noopener,noreferrer');
-                          }}
-                          className="px-3 py-1.5 bg-[#E0533C] text-white rounded-lg text-[10px] font-bold hover:bg-orange-700 transition shrink-0"
-                        >
-                          View Spot
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                            <div className="space-y-1">
+                              {offer.businessName && (
+                                <p className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate">
+                                  {offer.businessName}
+                                </p>
+                              )}
+                              <h4 className="font-extrabold text-xs text-slate-900 dark:text-slate-100 line-clamp-1">
+                                {offer.title}
+                              </h4>
+                              {offerArea && (
+                                <p className="text-[10px] text-slate-600 dark:text-slate-300 flex items-center gap-1 truncate font-medium">
+                                  <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
+                                  <span className="truncate">{offerArea}</span>
+                                </p>
+                              )}
+                              {offerTimeRange && (
+                                <p className="text-[10px] font-bold text-[#E0533C] dark:text-[#EE8A47] flex items-center gap-1 truncate">
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">{offerTimeRange}</span>
+                                </p>
+                              )}
+                              {offer.description && (
+                                <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
+                                  {offer.description}
+                                </p>
+                              )}
+                              {offer.terms && (
+                                <p className="text-[9px] text-slate-400 dark:text-slate-500 line-clamp-1">
+                                  {offer.terms}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                            {offer.contactPhone ? (
+                              <a
+                                href={`tel:${offer.contactPhone.replace(/\s+/g, '')}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[10px] font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition shrink-0"
+                                title={`Call ${offer.businessName}`}
+                              >
+                                <Phone className="w-3 h-3" />
+                                <span>Call</span>
+                              </a>
+                            ) : (
+                              <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                                {offerArea || offer.businessName}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const allSpotsList = mergeSpots(spots, unclaimedFeed);
+                                const matched = findSpotForOffer(offer, allSpotsList);
+                                if (matched) {
+                                  onCloseViewAll();
+                                  onOpenSpotDetails(matched);
+                                  return;
+                                }
+                                if (offerLink) {
+                                  window.open(offerLink, '_blank', 'noopener,noreferrer');
+                                  return;
+                                }
+                                const q = encodeURIComponent(`${offer.businessName || ''} ${offerArea || 'Nairobi'}`);
+                                window.open(`https://www.google.com/maps/search/?api=1&query=${q}`, '_blank', 'noopener,noreferrer');
+                              }}
+                              className="px-3 py-1.5 bg-[#E0533C] text-white rounded-lg text-[10px] font-extrabold hover:bg-orange-700 transition shrink-0 cursor-pointer"
+                            >
+                              Visit Spot
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null
               ) : (
                 /* WHOLE SPOTS CATEGORY EXPLORER (LIKE EVENTS) */
                 <SpotsExplorer

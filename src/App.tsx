@@ -43,11 +43,9 @@ import {
 
 import { fetchCinemaShowings, CINEMA_UPDATED_EVENT } from './lib/cinema.ts';
 import { fetchSeededCinema } from './lib/cinemaDb.ts';
-import { isShowcase, buildShowcaseMovies, buildShowcaseEvents, buildShowcaseOutings } from './lib/showcase.ts';
 import { readJSON, writeJSON, writeJSONDebounced, purgeSeedData } from './lib/storage.ts';
 import { useSocialsCloud } from './lib/useSocialsCloud.ts';
-import { isDemoMode, isDemoId, setDemoAccountEmail, getDemoPersona, demoAwareUserId, setDemoGuest } from './lib/demoMode.ts';
-import { demoMerchantBusinesses, demoMerchantOffers, demoPastOutings, demoPersonaStatuses } from './lib/demoPersonas.ts';
+import { isDemoMode, isDemoId, setDemoAccountEmail, demoAwareUserId, setDemoGuest } from './lib/demoMode.ts';
 import { buildDemoOutings } from './data/demoData.ts';
 import { buildDemoVaultTickets } from './data/demoVault.ts';
 import { useUnclaimedSpots, mergeSpots, evictUnclaimedSpot, unclaimedRowToSpot } from './lib/spotsFeed.ts';
@@ -209,8 +207,6 @@ const OverlayFallback: React.FC<{ onClose?: () => void }> = ({ onClose }) => (
 
 import {
   initialBusinesses,
-  initialOffers,
-  LEGACY_OFFER_IDS,
   initialSpots,
   LEGACY_MOCK_SPOT_TITLES,
   initialEvents,
@@ -583,11 +579,6 @@ export default function App() {
       // Seeded multi-provider data (Anga, Century, Unseen...) first; old feed as fallback.
       let list = await fetchSeededCinema();
       if (!list.length) list = await fetchCinemaShowings();
-      if (isDemoMode()) {
-        // Demo Mode: sample films always show, next to whatever is live
-        const have = new Set(list.map(m => String(m.id)));
-        list = [...list, ...buildShowcaseMovies().filter(m => !have.has(String(m.id)))];
-      } else if (!list.length && isShowcase()) list = buildShowcaseMovies();
       if (!cancelled) setCinemaMovies(list);
     };
     load();
@@ -733,6 +724,7 @@ export default function App() {
 
   // Business Hub State
   const [businesses, setBusinesses] = useState<BusinessAccount[]>(() => {
+  const LEGACY_BIZ_IDS = new Set(['biz-1', 'biz-2', 'biz-3', 'biz-5']);
   const saved = localStorage.getItem('rada_businesses');
 
   if (saved) {
@@ -740,7 +732,7 @@ export default function App() {
       const parsed = JSON.parse(saved);
 
       if (Array.isArray(parsed)) {
-        return parsed.filter((b: any) => b?.category !== 'thrift_store');
+        return parsed.filter((b: any) => b && b?.category !== 'thrift_store' && !LEGACY_BIZ_IDS.has(String(b.id)) && !isDemoId(b.id));
       }
     } catch (e) {
       console.error('Failed to load businesses:', e);
@@ -807,12 +799,9 @@ export default function App() {
   const loadExternalEvents = useCallback(async (force = false) => {
     if (!force && Date.now() - externalLoadedAtRef.current < 5 * 60 * 1000) return;
     const fetched = await fetchExternalEvents();
-    const rows = isDemoMode()
-      ? [...(fetched || []), ...buildShowcaseEvents().filter(s => !(fetched || []).some(f => String(f.id) === String(s.id)))]
-      : (!fetched || !fetched.length) && isShowcase() ? buildShowcaseEvents() : fetched;
-    if (rows) {
+    if (fetched) {
       externalLoadedAtRef.current = Date.now();
-      setExternalEvents(rows);
+      setExternalEvents(fetched);
     }
   }, []);
   useEffect(() => {
@@ -865,51 +854,21 @@ export default function App() {
       .filter(c => !LEGACY_SAMPLE_CONTACT_IDS.includes(String(c?.id)));
   });
 
-  // Independent Offers & Promotions State
-  const [offers, setOffers] = useState<BusinessOffer[]>(() => {
-    const LEGACY_BIZ_NAMES = new Set([
-      'VibeCraft Events KE',
-      'Nairobi Raves Syndicate',
-      'Ink & Drink Bar & Lounge',
-      'MadMax Karting & Two Rivers Grand Prix',
-      'Pins & Strikes Luxury Bowling Alley',
-      'Diamond Plaza Street Food Bazaar',
-      'Rainbow Ruiru Resort & Choma Terrace',
-      'Paint & Sip Nairobi Studio',
-    ]);
-    const saved = localStorage.getItem('rada_offers');
-    if (saved) {
-      try {
-        const raw = JSON.parse(saved);
-        if (Array.isArray(raw)) {
-          const parsed = raw.filter(
-            (o: any) =>
-              o &&
-              o.businessCategory !== 'thrift_store' &&
-              !LEGACY_OFFER_IDS.includes(String(o.id)) &&
-              !LEGACY_BIZ_NAMES.has(String(o.businessName || '')) &&
-              !o.claimCode
-          );
-          if (parsed.length >= initialOffers.length) return parsed;
-        }
-      } catch (e) {}
-    }
-    return initialOffers;
-  });
+  // Running Offers & Promotions State (loaded exclusively from Supabase rada_listings where kind='offer' & status='published')
+  const [offers, setOffers] = useState<BusinessOffer[]>([]);
 
   // Outings & Public Plans State
   const [outings, setOutings] = useState<OutingPlan[]>(() => {
-    return readJSON<OutingPlan[]>('rada_outings_cache', initialOutings, Array.isArray);
+    return readJSON<OutingPlan[]>('rada_outings_cache', initialOutings, Array.isArray)
+      .filter((o: any) => o && !isDemoId(o.id) && !String(o.id).startsWith('showcase-out-'));
   });
   // Demo Mode only: mock hostings + anything created while recording. Never saved to Supabase or the cache.
   const [demoOutings, setDemoOutings] = useState<OutingPlan[]>([]);
-  // Showcase mode (?showcase=1): sample outings are added after the real ones.
-  const showcaseOutings = useMemo(() => (isShowcase() ? buildShowcaseOutings() : []), []);
   const allOutings = useMemo(
     () => (isDemoMode()
       ? [...demoOutings, ...outings.filter(o => !isDemoId(o.id))]
-      : (showcaseOutings.length ? [...outings, ...showcaseOutings] : outings)),
-    [demoOutings, outings, showcaseOutings, session?.user?.email, isGuestMode]
+      : outings),
+    [demoOutings, outings, session?.user?.email, isGuestMode]
   );
 
   // Spot Ownership Claims & Verification Requests
@@ -1551,13 +1510,13 @@ export default function App() {
       const [remoteSpots, remoteEvents, remoteOffers, remoteStatuses] = await Promise.all([
         cloud.fetchSpots(),
         cloud.fetchEvents(),
-        cloud.fetchOffers(),
+        cloud.fetchPublishedOffers(),
         cloud.fetchStatuses()
       ]);
       if (remoteSpots && remoteSpots.length > 0) setSpots(stripMockSpots(remoteSpots));
       if (remoteEvents && remoteEvents.length > 0) setEvents(remoteEvents.filter((e: any) => !e.source));
       loadExternalEvents(true);
-      if (remoteOffers && remoteOffers.length > 0) setOffers(remoteOffers);
+      if (remoteOffers !== null) setOffers(remoteOffers);
       if (remoteStatuses) {
         setStatuses(prev => cleanStatuses(mergeRemoteStatuses(remoteStatuses, prev, initialStatuses)));
       }
@@ -1772,13 +1731,7 @@ export default function App() {
       handle: currentUserProfile?.handle || '@you',
       avatar: currentUserProfile?.avatar || '',
     });
-    const persona = getDemoPersona();
-    const past = persona
-      ? demoPastOutings(persona, { id: demoUid, name: currentUserProfile?.name || 'You', handle: currentUserProfile?.handle || '@you', avatar: currentUserProfile?.avatar || '' })
-      : [];
-    // Sample hostings from the showcase set sit alongside the demo ones
-    const sample = buildShowcaseOutings();
-    setDemoOutings(prev => [...[...seed, ...past, ...sample].filter(o => !!(o.spotImage && String(o.spotImage).trim())), ...prev.filter(o => !/^demo-out-\d+$/.test(String(o.id)) && !String(o.id).startsWith('demo-past-') && !String(o.id).startsWith('showcase-out-'))]);
+    setDemoOutings(prev => [...seed.filter(o => !!(o.spotImage && String(o.spotImage).trim())), ...prev.filter(o => !/^demo-out-\d+$/.test(String(o.id)) && !String(o.id).startsWith('demo-past-') && !String(o.id).startsWith('showcase-out-'))]);
   }, [demoUid, session?.user?.email, currentUserProfile?.handle, currentUserProfile?.name, currentUserProfile?.avatar]);
 
   // Demo Mode: saved plans in the Vault (never saved to the device)
@@ -1787,17 +1740,6 @@ export default function App() {
     setTickets(prev => [...buildDemoVaultTickets(), ...prev.filter(t => !String(t.id).startsWith('demo-vault-'))]);
   }, [demoUid]);
 
-  // Demo accounts: sample businesses, offers and posts (re-added if a refresh from Supabase replaces them).
-  useEffect(() => {
-    const persona = getDemoPersona();
-    if (!persona || !demoUid) return;
-    const me = { id: demoUid, name: currentUserProfile?.name || 'You', handle: currentUserProfile?.handle || '@you', avatar: currentUserProfile?.avatar || '' };
-    if (persona === 'merchant') {
-      if (!businesses.some(b => b.id === 'demo-biz-1')) setBusinesses(prev => [...demoMerchantBusinesses(demoUid), ...prev]);
-      if (!offers.some(o => o.id === 'demo-offer-1')) setOffers(prev => [...demoMerchantOffers(), ...prev]);
-    }
-    if (!statuses.some(s => s.id === 'demo-st-me')) setStatuses(prev => [...demoPersonaStatuses(persona, me), ...prev.filter(s => !String(s.id).startsWith('demo-st-'))]);
-  }, [demoUid, session?.user?.email, businesses, offers, statuses, currentUserProfile?.handle, currentUserProfile?.name, currentUserProfile?.avatar]);
   const [planDateChatId, setPlanDateChatId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1815,8 +1757,8 @@ export default function App() {
   }, [currentUserProfile, session, isGuestMode]);
 
   useEffect(() => {
-    writeJSONDebounced('rada_offers', offers.filter(o => !isDemoId(o.id) && !String(o.id).startsWith('demo-offer-')), { stripImages: true });
-  }, [offers]);
+    try { localStorage.removeItem('rada_offers'); } catch {}
+  }, []);
 
   useEffect(() => {
     writeJSONDebounced('rada_spot_claims', spotClaims);
@@ -2157,14 +2099,18 @@ export default function App() {
 
     const syncFromCloud = async () => {
       const startVersion = mutationRef.current;
-      // All five requests go out at the same time instead of one after another
-      const [remoteBiz, remoteListings, remoteReviewsRaw, remoteStatuses, remoteGoing] = await Promise.all([
+      // Fetch cloud datasets in parallel
+      const [remoteBiz, remoteListings, remoteReviewsRaw, remoteStatuses, remoteGoing, remoteOffers] = await Promise.all([
         cloud.fetchBusinesses(),
         cloud.fetchListings(),
         cloud.fetchReviews(),
         cloud.fetchStatuses(),   // null = keep local
         cloud.fetchGoing(uid),   // null = keep local
+        cloud.fetchPublishedOffers(),
       ]);
+      if (remoteOffers !== null) {
+        setOffers(remoteOffers);
+      }
       if (!remoteBiz && !remoteListings) return; // offline or tables missing: keep local data
       const remoteReviews = remoteReviewsRaw || {};
 
@@ -2262,17 +2208,13 @@ export default function App() {
             return { ...base, goingCount: baseCount + (remoteGoing.counts[String(ev.id)] || 0) };
           })
         : mergedEventsRaw;
-      const cleanLocalOffers = (L.offers || []).filter((o: any) => !LEGACY_OFFER_IDS.includes(String(o?.id)) && !o?.claimCode);
-      const cleanRemoteOffers = (safeListings.offer || []).filter((o: any) => !LEGACY_OFFER_IDS.includes(String(o?.id)));
-      const mergedOffers = await mergeKind('offer', initialOffers, cleanLocalOffers, cleanRemoteOffers);
-
       // If the user changed something while we were syncing, don't overwrite it
       if (mutationRef.current !== startVersion || pendingRef.current > 0) return;
 
       setBusinesses(mergedBiz);
       setSpots(stripMockSpots(mergedSpots));
       setEvents(mergedEvents);
-      setOffers(mergedOffers);
+      if (remoteOffers !== null) setOffers(remoteOffers);
       try {
         const remoteClaims = await cloud.fetchSpotClaims();
         if (remoteClaims && remoteClaims.length > 0) {

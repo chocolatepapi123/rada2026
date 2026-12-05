@@ -8,7 +8,8 @@ import {
   Store, 
   Ticket, 
   Percent, 
-  Share2 
+  Share2,
+  Clock
 } from 'lucide-react';
 import { 
   BusinessAccount, 
@@ -25,6 +26,8 @@ import { shareContent } from '../utils/shareUtils.ts';
 import { getSpotCategoryAccent } from '../lib/spotAccents.ts';
 import { getSpotCategoryIds } from '../lib/spotCategories.ts';
 import { sortPremium } from '../lib/spotRanking.ts';
+import { OfferPoster } from './OfferPoster.tsx';
+import { isOfferActive, formatOfferTimeRange, safeExternalUrl } from '../lib/offers.ts';
 import type { ToastOptions } from './Toast.tsx';
 
 interface PublicBusinessProfileModalProps {
@@ -56,8 +59,8 @@ export const PublicBusinessProfileModal: React.FC<PublicBusinessProfileModalProp
   }, [business?.id]);
   if (!business) return null;
 
-  // Filter offers for this business
-  const businessOffers = offers.filter(o => o.businessId === business.id);
+  // Filter active (published & non-expired) offers for this business
+  const businessOffers = offers.filter(o => o.businessId === business.id && isOfferActive(o));
 
   // Filter spots and events for this business
   const businessSpots = spots.filter(s => s.businessId === business.id);
@@ -211,56 +214,73 @@ export const PublicBusinessProfileModal: React.FC<PublicBusinessProfileModalProp
               </div>
 
               <div className="space-y-3">
-                {businessOffers.map(offer => (
-                  <div 
-                    key={offer.id}
-                    className="bg-white dark:bg-[#121113] border border-rose-500/30 dark:border-rose-500/20 rounded-2xl overflow-hidden shadow-xs"
-                  >
-                    {offer.posterUrl && (
-                      <div className="h-32 w-full relative">
-                        <img loading="lazy" decoding="async" src={offer.posterUrl} alt={offer.title} className="w-full h-full object-cover" />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
-                        <span className="absolute top-2 left-2 bg-[#E0533C] dark:bg-[#A94F3E] text-white text-[9px] font-black px-2 py-0.5 rounded-md shadow-xs">
-                          {offer.discount}
-                        </span>
-                        <span className="absolute top-2 right-2 bg-black/60 text-white text-[9px] font-bold px-2 py-0.5 rounded-md">
-                          {offer.category}
-                        </span>
-                        <div className="absolute bottom-2 left-2 right-2">
-                          <p className="text-[10px] text-amber-300 font-semibold">{offer.validUntil}</p>
+                {businessOffers.map(offer => {
+                  const offerArea = offer.area || offer.location || offer.venue;
+                  const offerTimeRange = formatOfferTimeRange(offer);
+                  const offerLink = safeExternalUrl(offer.bookingUrl || offer.actionUrl);
+                  return (
+                    <div
+                      key={offer.id}
+                      className="bg-white dark:bg-[#121113] border border-rose-500/30 dark:border-rose-500/20 rounded-2xl overflow-hidden shadow-xs"
+                    >
+                      <OfferPoster
+                        posterUrl={offer.posterUrl}
+                        category={offer.category}
+                        title={offer.title}
+                        className="h-32 w-full"
+                      >
+                        {offer.discount && (
+                          <span className="absolute top-2 left-2 bg-[#E0533C] dark:bg-[#A94F3E] text-white text-[9px] font-black px-2 py-0.5 rounded-md shadow-xs z-10">
+                            {offer.discount}
+                          </span>
+                        )}
+                        {offer.category && (
+                          <span className="absolute top-2 right-2 bg-black/60 text-white text-[9px] font-bold px-2 py-0.5 rounded-md z-10">
+                            {offer.category}
+                          </span>
+                        )}
+                        <div className="absolute bottom-2 left-2 right-2 z-10">
                           <h4 className="text-xs font-black text-white">{offer.title}</h4>
                         </div>
-                      </div>
-                    )}
+                      </OfferPoster>
 
-                    <div className="p-3 space-y-2">
-                      <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                        {offer.description}
-                      </p>
-
-                      <div className="space-y-1.5 pt-1">
-                        {(offer.venue || offer.location) && (
-                          <p className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
-                            <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
-                            <span>{[offer.venue, offer.location].filter(Boolean).join(' · ')}</span>
+                      <div className="p-3 space-y-2">
+                        {offer.description && (
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                            {offer.description}
                           </p>
                         )}
-                        {offer.audience && offer.audience !== 'Everyone' && (
-                          <p className="text-[10px] font-bold text-slate-500">For: {offer.audience}</p>
-                        )}
-                        <div className="flex items-center gap-2">
-                          {offer.contactPhone && (
-                            <a href={`tel:${offer.contactPhone.replace(/\s+/g, '')}`} className="px-3 py-1.5 bg-[#E0533C] dark:bg-[#A94F3E] text-white text-xs font-bold rounded-lg">Call</a>
+
+                        <div className="space-y-1.5 pt-1">
+                          {offerArea && (
+                            <p className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
+                              <span>{offerArea}</span>
+                            </p>
                           )}
-                          {(offer.bookingUrl || offer.actionUrl) && (
-                            <a href={offer.bookingUrl || offer.actionUrl} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-bold rounded-lg">Book / more info</a>
+                          {offerTimeRange && (
+                            <p className="text-[10px] font-bold text-[#E0533C] dark:text-[#EE8A47] flex items-center gap-1">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              <span>{offerTimeRange}</span>
+                            </p>
                           )}
+                          {offer.audience && offer.audience !== 'Everyone' && (
+                            <p className="text-[10px] font-bold text-slate-500">For: {offer.audience}</p>
+                          )}
+                          <div className="flex items-center gap-2">
+                            {offer.contactPhone && (
+                              <a href={`tel:${offer.contactPhone.replace(/\s+/g, '')}`} className="px-3 py-1.5 bg-[#E0533C] dark:bg-[#A94F3E] text-white text-xs font-bold rounded-lg">Call</a>
+                            )}
+                            {offerLink && (
+                              <a href={offerLink} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-bold rounded-lg">Book / more info</a>
+                            )}
+                          </div>
                         </div>
+                        {offer.terms && <p className="text-[10px] text-slate-400 pt-1">{offer.terms}</p>}
                       </div>
-                      {offer.terms && <p className="text-[10px] text-slate-400 pt-1">{offer.terms}</p>}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

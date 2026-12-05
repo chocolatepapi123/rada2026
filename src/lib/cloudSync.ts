@@ -1,11 +1,12 @@
 import { supabase, isSupabaseConfigured } from './supabase';
-import type { BusinessAccount, SavedItem, CollectionFolder, OutingPlan, OutingAttendee, ChatConversation, HostAnalytics, HostControls, UserProfile, AdminUserRecord, PlatformStats, SpotItem, SubscriptionStatus, UnclaimedSpotInput, SpotClaimRequest, AdminPermissions } from '../types';
+import type { BusinessAccount, BusinessOffer, SavedItem, CollectionFolder, OutingPlan, OutingAttendee, ChatConversation, HostAnalytics, HostControls, UserProfile, AdminUserRecord, PlatformStats, SpotItem, SubscriptionStatus, UnclaimedSpotInput, SpotClaimRequest, AdminPermissions } from '../types';
 import { isPlatformAdmin, isOfficialAdmin, DEFAULT_DELEGATED_PERMISSIONS, SUPER_ADMIN_PERMISSIONS } from '../types';
 import { STATUS_TTL_MS } from '../utils/statusLifecycle';
 import { loadUnclaimedSpots } from './spotsFeed';
 import { generateNewUserName, isLegacyWayneName, sanitizeUsername } from '../utils/userUtils';
 import { logPlatformEvent } from './platformAnalytics';
 import { unlockMessageText } from './systemMessage';
+import { mapOfferRow, isOfferActive } from './offers';
 
 
 export type ListingKind = 'spot' | 'event' | 'offer';
@@ -445,6 +446,10 @@ async function fetchListingsImpl(): Promise<CloudListings | null> {
                 merchantId: row.data?.merchantId || row.owner_id || row.data?.ownerId,
               });
             }
+          } else if (row.kind === 'offer') {
+            if (row.status !== 'published') continue;
+            const mapped = mapOfferRow(row);
+            if (isOfferActive(mapped)) out.offer.push(mapped);
           } else {
             (out as any)[row.kind].push(row.data);
           }
@@ -483,9 +488,32 @@ export async function fetchEvents(): Promise<any[] | null> {
   return listings ? listings.event : null;
 }
 
-export async function fetchOffers(): Promise<any[] | null> {
-  const listings = await fetchListings();
-  return listings ? listings.offer : null;
+export async function fetchPublishedOffers(): Promise<BusinessOffer[] | null> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  try {
+    const { data, error } = await startQuery(
+      supabase
+        .from('rada_listings')
+        .select('id, owner_id, business_id, title, description, area, status, data, created_at, updated_at')
+        .eq('kind', 'offer')
+        .eq('status', 'published')
+        .order('created_at', { ascending: false })
+    );
+    if (error) {
+      console.warn('fetchPublishedOffers rada_listings failed:', error.message);
+      return null;
+    }
+    return (data || [])
+      .map((row: any) => mapOfferRow(row))
+      .filter((offer: BusinessOffer) => isOfferActive(offer));
+  } catch (err) {
+    console.warn('fetchPublishedOffers error:', err);
+    return null;
+  }
+}
+
+export async function fetchOffers(): Promise<BusinessOffer[] | null> {
+  return fetchPublishedOffers();
 }
 
 /**

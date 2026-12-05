@@ -95,13 +95,8 @@ test('isChatHiddenLocally hides deleted chats until a newer message arrives', ()
   assert.equal(isChatHiddenLocally(conv, { c1: 500 }), false);
 });
 
-test('offers and promotions contain real Nairobi venues without claimCode redeeming', () => {
-  assert.ok(initialOffers.length >= 8);
-  for (const offer of initialOffers) {
-    assert.equal(offer.claimCode, undefined, `Offer ${offer.id} should not have claimCode`);
-    assert.ok(offer.posterUrl && offer.posterUrl.startsWith('https://'), `Offer ${offer.id} needs posterUrl`);
-    assert.ok(offer.venue || offer.location, `Offer ${offer.id} needs venue/location`);
-  }
+test('initialOffers contains no hardcoded or demo offers', () => {
+  assert.equal(initialOffers.length, 0);
 
   const demoOffers = demoMerchantOffers();
   assert.ok(demoOffers.length > 0);

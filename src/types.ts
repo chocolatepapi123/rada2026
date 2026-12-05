@@ -80,7 +80,9 @@ export interface BusinessOffer {
   highlight?: string;
   /** Venue name and where to find it (area / address). */
   venue?: string;
+  area?: string;
   location?: string;
+  spotId?: string | number;
   /** Dates (YYYY-MM-DD) and daily times (HH:mm). endsAt above is the last day. */
   startsAt?: string;
   startTime?: string;

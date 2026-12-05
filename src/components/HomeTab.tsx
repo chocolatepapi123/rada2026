@@ -16,6 +16,8 @@ import { localPosterFor } from '../lib/localPosters.ts';
 import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
 import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
 import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
+import { OfferPoster } from './OfferPoster.tsx';
+import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl } from '../lib/offers.ts';
 import React, { useState, useMemo, useEffect } from 'react';
 import { getStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
 import { supabase } from '../lib/supabase';
@@ -181,35 +183,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         if (isMounted && u && u.length > 0) {
           setAdminUsers(u);
         } else if (isMounted) {
-          const fallbackMap = new Map<string, any>();
-          statuses.forEach(st => {
-            const h = st.handle || `@${(st.author || 'user').toLowerCase().replace(/\s+/g, '')}`;
-            fallbackMap.set(h, {
-              id: st.id,
-              name: st.author,
-              handle: h,
-              email: `${h.replace('@', '')}@radaa.app`,
-              avatar: st.avatar,
-              role: 'user',
-              isMerchant: false,
-              isSuspended: false,
-              businessIds: []
-            });
-          });
-          businesses.forEach(b => {
-            fallbackMap.set(b.id, {
-              id: b.ownerId || b.id,
-              name: b.name,
-              handle: `@${b.name.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-              email: b.email,
-              role: 'merchant',
-              isMerchant: true,
-              isSuspended: false,
-              businessName: b.name,
-              businessIds: [b.id]
-            });
-          });
-          setAdminUsers(Array.from(fallbackMap.values()));
+          setAdminUsers([]);
         }
       } catch (err) {
         console.warn('Admin users load error in HomeTab:', err);
@@ -511,25 +485,11 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   }, [combinedHomeSpots]);
 
   const handleVisitSpot = (offer: BusinessOffer) => {
-    const offerBiz = (offer.businessName || '').toLowerCase().trim();
-    // 1. Check if there is a corresponding spot in displaySpots
-    const matchingSpot = displaySpots.find(
-      s => {
-        const spotTitle = (s.title || '').toLowerCase().trim();
-        return (s.businessId && s.businessId === offer.businessId) ||
-          (spotTitle && offerBiz && (spotTitle === offerBiz || offerBiz.includes(spotTitle) || spotTitle.includes(offerBiz)));
-      }
-    );
+    const matchingSpot = findSpotForOffer(offer, displaySpots);
 
     if (matchingSpot && onOpenSpotDetails) {
       onOpenSpotDetails(matchingSpot);
       showToast(`Showing location & directions for ${matchingSpot.title}`);
-      return;
-    }
-
-    // 2. Show full place & promotion details sheet (or business storefront)
-    if (offer.location || offer.venue || offer.terms || offer.contactPhone || offer.bookingUrl) {
-      setSheetOffer(offer);
       return;
     }
 
@@ -633,12 +593,13 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     return res;
   }, [cinemaMovies, selectedCinemaLoc, selectedGenre, searchQuery, feedOrigin, selectedHomeArea]);
 
-  // Filter offers by category and search query
+  // Filter offers by active status (published & non-expired), category and search query
   const activePromos = useActivePromotions();
   const promoRanks = useMemo(() => offerRankMap(activePromos), [activePromos]);
+  const activeOffers = useMemo(() => (offers || []).filter((o) => isOfferActive(o)), [offers]);
   // Offers matching the Home category + search, before the Deals chip (All / Tickets / Food...) is applied.
   // The section is kept on screen as long as this has anything, so tapping an empty chip never makes it vanish.
-  const offersBeforeChip = useMemo(() => (offers || []).filter(o => {
+  const offersBeforeChip = useMemo(() => activeOffers.filter(o => {
     if (selectedHomeCategory !== 'all') {
       const cat = (o.category || '').toLowerCase();
       const bCat = (o.businessCategory || '').toLowerCase();
@@ -651,9 +612,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       (o.businessName || '').toLowerCase().includes(q) ||
       (o.description || '').toLowerCase().includes(q) ||
       (o.category || '').toLowerCase().includes(q) ||
-      (o.discount || '').toLowerCase().includes(q)
+      (o.discount || '').toLowerCase().includes(q) ||
+      (o.area || '').toLowerCase().includes(q) ||
+      (o.venue || '').toLowerCase().includes(q) ||
+      (o.location || '').toLowerCase().includes(q)
     );
-  }), [offers, selectedHomeCategory, searchQuery]);
+  }), [activeOffers, selectedHomeCategory, searchQuery]);
 
   const filteredOffers = useMemo(() => {
     const base = selectedOfferCategory === 'all'
@@ -887,7 +851,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                     { id: 'events', label: 'Events' },
                     { id: 'spots', label: 'Hangouts' },
                     { id: 'cinemas', label: 'Movies' },
-                    { id: 'offers', label: 'Offers' },
+                    ...(activeOffers.length > 0 ? [{ id: 'offers', label: 'Offers' }] : []),
                   ].map((s) => (
                     <button
                       key={s.id}
@@ -1274,7 +1238,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       </div>
 
       {/* Empty Search Result State for Home Tab */}
-      {filteredEvents.length === 0 && filteredCinemaMovies.length === 0 && offersBeforeChip.length === 0 && (!isHomeSpotSearchEnabled || (combinedHomeSpots.length === 0 && outsideSpots.length === 0 && !loadingOutside)) && (
+      {searchQuery.trim().length > 0 && filteredEvents.length === 0 && filteredCinemaMovies.length === 0 && offersBeforeChip.length === 0 && (!isHomeSpotSearchEnabled || (combinedHomeSpots.length === 0 && outsideSpots.length === 0 && !loadingOutside)) && (
         <div className="bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-dashed border-slate-300 dark:border-slate-800 rounded-3xl p-6 text-center space-y-3 shadow-xs">
           <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-950/60 text-[#E0533C] mx-auto flex items-center justify-center font-black">
             <Calendar className="w-6 h-6" />
@@ -1329,20 +1293,23 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               { id: 'Food', label: 'Food' },
               { id: 'Drinks', label: 'Drinks' },
               { id: 'Apparel', label: 'Apparel' },
+              { id: 'Tickets', label: 'Tickets' },
               { id: 'Special Deals', label: 'Special Deals' }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setSelectedOfferCategory(tab.id as any)}
-                className={`px-3 py-1 rounded-full text-[11px] shrink-0 font-bold transition cursor-pointer ${
-                  selectedOfferCategory === tab.id
-                    ? 'bg-rose-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-[#1C1A1E] text-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            ]
+              .filter(tab => tab.id === 'all' || tab.id === selectedOfferCategory || offersBeforeChip.some(o => o.category === tab.id))
+              .map(tab => (
+                <button
+                  key={tab.id}
+                  onClick={() => setSelectedOfferCategory(tab.id as any)}
+                  className={`px-3 py-1 rounded-full text-[11px] shrink-0 font-bold transition cursor-pointer ${
+                    selectedOfferCategory === tab.id
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'bg-white dark:bg-[#1C1A1E] text-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-slate-300'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
           </div>
 
           {filteredOffers.length === 0 && (
@@ -1362,160 +1329,149 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
           {/* Offers Horizontal Showcase */}
           <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
-            {filteredOffers.slice(0, offersShown).map(offer => (
-              <div
-                key={offer.id}
-                onClick={() => setSheetOffer(offer)}
-                className="w-72 sm:w-80 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shrink-0 shadow-sm flex flex-col justify-between hover:border-rose-400/60 transition group cursor-pointer"
-              >
-                {/* Poster Banner */}
-                <div className="h-36 w-full relative bg-slate-900 overflow-hidden">
-                  <img loading="lazy" decoding="async"
-                    src={offer.posterUrl || 'https://images.unsplash.com/photo-1551024709-8f23befc6f87?w=800&auto=format&fit=crop'}
-                    alt={offer.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300 opacity-90"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
-                  
-                  <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                    <span className="bg-[#E0533C] text-white text-[10px] font-black px-2.5 py-1 rounded-full shadow-md uppercase tracking-wide">
-                      {offer.discount}
-                    </span>
-                    <span className="bg-black/60 text-white text-[9px] font-extrabold px-2 py-0.5 rounded-full border border-white/20">
-                      {offer.category}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleSave?.(offer, 'offer');
-                    }}
-                    className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer z-10 shadow-sm ${
-                      isSaved(offer.id, 'offer')
-                        ? 'bg-[#E0533C] text-white'
-                        : 'bg-black/60 text-white hover:bg-black/80'
-                    }`}
-                    title={isSaved(offer.id, 'offer') ? 'Remove bookmark' : 'Bookmark this offer'}
+            {filteredOffers.slice(0, offersShown).map(offer => {
+              const offerArea = offer.area || offer.location || offer.venue;
+              const offerTimeRange = formatOfferTimeRange(offer);
+              return (
+                <div
+                  key={offer.id}
+                  onClick={() => setSheetOffer(offer)}
+                  className="w-72 sm:w-80 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shrink-0 shadow-sm flex flex-col justify-between hover:border-rose-400/60 transition group cursor-pointer"
+                >
+                  {/* Poster Banner */}
+                  <OfferPoster
+                    posterUrl={offer.posterUrl}
+                    category={offer.category}
+                    title={offer.title}
+                    className="h-36 w-full"
                   >
-                    <Bookmark className={`w-3.5 h-3.5 ${isSaved(offer.id, 'offer') ? 'fill-white' : ''}`} />
-                  </button>
-
-                  <div className="absolute bottom-2.5 left-2.5 right-2.5">
-                    <p className="text-[10px] text-amber-300 font-bold truncate">{offer.validUntil}</p>
-                    <h3 className="text-sm font-black text-white line-clamp-1 mt-0.5">{offer.title}</h3>
-                  </div>
-                </div>
-
-                {/* Offer Details & Actions */}
-                <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
-                  <div className="space-y-1.5">
-                    {/* Merchant Attribution with Tailored Verification Badge */}
-                    <div 
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenBusinessProfile && onOpenBusinessProfile(offer.businessId);
-                      }}
-                      className="flex items-center justify-between cursor-pointer group/biz"
-                    >
-                      <span className="text-xs font-black text-slate-900 dark:text-slate-100 group-hover/biz:text-[#E0533C] transition truncate max-w-[175px]">
-                        {offer.businessName}
-                      </span>
-                      <BusinessBadge businessId={offer.businessId} category={offer.businessCategory} size="xs" />
+                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 z-10 max-w-[78%] flex-wrap">
+                      {offer.discount && (
+                        <span className="bg-[#E0533C] text-white text-[10px] font-black px-2.5 py-1 rounded-full shadow-md uppercase tracking-wide">
+                          {offer.discount}
+                        </span>
+                      )}
+                      {offer.category && (
+                        <span className="bg-black/60 text-white text-[9px] font-extrabold px-2 py-0.5 rounded-full border border-white/20">
+                          {offer.category}
+                        </span>
+                      )}
                     </div>
 
-                    {(offer.venue || offer.location) && (
-                      <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
-                        <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
-                        <span className="truncate">{offer.venue || offer.location}</span>
-                      </p>
-                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleSave?.(offer, 'offer');
+                      }}
+                      className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer z-10 shadow-sm ${
+                        isSaved(offer.id, 'offer')
+                          ? 'bg-[#E0533C] text-white'
+                          : 'bg-black/60 text-white hover:bg-black/80'
+                      }`}
+                      title={isSaved(offer.id, 'offer') ? 'Remove bookmark' : 'Bookmark this offer'}
+                    >
+                      <Bookmark className={`w-3.5 h-3.5 ${isSaved(offer.id, 'offer') ? 'fill-white' : ''}`} />
+                    </button>
 
-                    <p className="text-[11px] text-[#475569] dark:text-slate-300 line-clamp-2 leading-relaxed font-medium">
-                      {offer.description}
-                    </p>
-                  </div>
+                    <div className="absolute bottom-2.5 left-2.5 right-2.5 z-10">
+                      <h3 className="text-sm font-black text-white line-clamp-1 drop-shadow-sm">{offer.title}</h3>
+                    </div>
+                  </OfferPoster>
 
-                  {/* Customized CTA Button: View Event or Visit Spot */}
-                  <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
-                    {(() => {
-                      const isEventOffer = offer.businessCategory === 'event_organizer';
+                  {/* Offer Details & Actions */}
+                  <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
+                    <div className="space-y-1.5">
+                      {/* Merchant Attribution with Tailored Verification Badge */}
+                      <div
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (offer.businessId && onOpenBusinessProfile) onOpenBusinessProfile(offer.businessId);
+                        }}
+                        className="flex items-center justify-between gap-2 cursor-pointer group/biz"
+                      >
+                        <span className="text-xs font-black text-slate-900 dark:text-slate-100 group-hover/biz:text-[#E0533C] transition truncate">
+                          {offer.businessName}
+                        </span>
+                        {offer.businessId && (
+                          <BusinessBadge businessId={offer.businessId} category={offer.businessCategory} size="xs" />
+                        )}
+                      </div>
 
-                      if (isEventOffer) {
-                        return (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const matchingEvent = events.find(
-                                ev => ev.businessId === offer.businessId || 
-                                     ev.title.toLowerCase().includes(offer.title.toLowerCase()) ||
-                                     offer.title.toLowerCase().includes(ev.title.toLowerCase())
-                              );
-                              if (matchingEvent) {
-                                onOpenEventDetails(matchingEvent);
-                              } else {
-                                onOpenDedicatedViewAll('Upcoming Events', 'events');
-                              }
-                            }}
-                            className="flex-1 py-2 px-3 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-extrabold shadow-sm transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
-                            title={`View Event: ${offer.title}`}
-                          >
-                            <Calendar className="w-3.5 h-3.5 shrink-0" />
-                            <span>View Event</span>
-                            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                          </button>
-                        );
-                      }
+                      {offerArea && (
+                        <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
+                          <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
+                          <span className="truncate">{offerArea}</span>
+                        </p>
+                      )}
 
-                      return (
+                      {offerTimeRange && (
+                        <p className="text-[10px] font-bold text-[#E0533C] dark:text-[#EE8A47] flex items-center gap-1 truncate">
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{offerTimeRange}</span>
+                        </p>
+                      )}
+
+                      {offer.description && (
+                        <p className="text-[11px] text-[#475569] dark:text-slate-300 line-clamp-2 leading-relaxed font-medium">
+                          {offer.description}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Visit Spot CTA Button */}
+                    <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleVisitSpot(offer);
+                        }}
+                        className="flex-1 py-2 px-3 bg-[#E0533C] hover:bg-orange-700 text-white rounded-xl text-xs font-extrabold shadow-sm transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+                        title={`Visit Spot: ${offer.businessName || offer.title}`}
+                      >
+                        <MapPin className="w-3.5 h-3.5 shrink-0" />
+                        <span>Visit Spot</span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+
+                      {offer.businessId && onOpenBusinessProfile && (
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleVisitSpot(offer);
+                            onOpenBusinessProfile(offer.businessId);
                           }}
-                          className="flex-1 py-2 px-3 bg-[#E0533C] hover:bg-orange-700 text-white rounded-xl text-xs font-extrabold shadow-sm transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
-                          title={`Visit Spot: ${offer.businessName}`}
+                          className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-800 transition shrink-0"
+                          title="View Merchant Profile"
                         >
-                          <MapPin className="w-3.5 h-3.5 shrink-0" />
-                          <span>Visit Spot</span>
-                          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                          <Store className="w-4 h-4" />
                         </button>
-                      );
-                    })()}
+                      )}
 
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenBusinessProfile && onOpenBusinessProfile(offer.businessId);
-                      }}
-                      className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-800 transition shrink-0"
-                      title="View Merchant Profile"
-                    >
-                      <Store className="w-4 h-4" />
-                    </button>
-
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => handleAdminTriggerAction('revoke_business', {
-                          id: offer.businessId,
-                          name: offer.businessName,
-                          businessName: offer.businessName,
-                          isMerchant: true
-                        })}
-                        className="p-2 hover:bg-orange-50 dark:hover:bg-orange-950/40 text-amber-600 dark:text-amber-400 rounded-xl border border-amber-200 dark:border-amber-800 transition shrink-0 cursor-pointer"
-                        title="Admin: Revoke Merchant Status"
-                      >
-                        <ShieldAlert className="w-4 h-4" />
-                      </button>
-                    )}
+                      {isAdmin && offer.businessId && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAdminTriggerAction('revoke_business', {
+                              id: offer.businessId,
+                              name: offer.businessName,
+                              businessName: offer.businessName,
+                              isMerchant: true
+                            });
+                          }}
+                          className="p-2 hover:bg-orange-50 dark:hover:bg-orange-950/40 text-amber-600 dark:text-amber-400 rounded-xl border border-amber-200 dark:border-amber-800 transition shrink-0 cursor-pointer"
+                          title="Admin: Revoke Merchant Status"
+                        >
+                          <ShieldAlert className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -2159,138 +2115,163 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         />
       )}
 
-      {sheetOffer && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setSheetOffer(null)}
-        >
+      {sheetOffer && (() => {
+        const sheetArea = sheetOffer.area || sheetOffer.venue || sheetOffer.location;
+        const sheetTime = formatOfferTimeRange(sheetOffer);
+        const sheetLink = safeExternalUrl(sheetOffer.bookingUrl || sheetOffer.actionUrl);
+        const matchedSpot = findSpotForOffer(sheetOffer, displaySpots);
+
+        return (
           <div
-            className="w-full sm:max-w-md bg-white dark:bg-[#1C1A1E] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[88vh] flex flex-col"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setSheetOffer(null)}
           >
-            <div className="relative h-48 w-full bg-slate-900 shrink-0">
-              <img
-                src={sheetOffer.posterUrl || 'https://images.unsplash.com/photo-1551024709-8f23befc6f87?w=800&auto=format&fit=crop'}
-                alt={sheetOffer.title}
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
-              <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    shareContent({
-                      kind: 'offer',
-                      title: sheetOffer.title,
-                      subtitle: sheetOffer.description,
-                      text: `${sheetOffer.discount} at ${sheetOffer.businessName} — ${sheetOffer.title}`,
-                      imageUrl: sheetOffer.posterUrl,
-                      location: sheetOffer.venue || sheetOffer.location,
-                      date: sheetOffer.validUntil,
-                      price: sheetOffer.discount,
-                      hostName: sheetOffer.businessName,
-                      category: sheetOffer.category,
-                      url: window.location.href,
-                      onSuccess: showToast,
-                    });
-                  }}
-                  className="w-9 h-9 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 transition cursor-pointer"
-                  aria-label="Share offer"
-                  title="Share offer"
-                >
-                  <Share2 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSheetOffer(null)}
-                  className="w-9 h-9 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 transition cursor-pointer"
-                  aria-label="Close offer details"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="absolute top-3 left-3 flex items-center gap-1.5">
-                <span className="bg-[#E0533C] text-white text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wide">
-                  {sheetOffer.discount}
-                </span>
-                <span className="bg-black/60 text-white text-[10px] font-bold px-2.5 py-1 rounded-full border border-white/20">
-                  {sheetOffer.category}
-                </span>
-              </div>
-              <div className="absolute bottom-3 left-4 right-4">
-                <p className="text-[11px] font-bold text-amber-300">{sheetOffer.businessName}</p>
-                <h3 className="text-base font-black text-white leading-snug">{sheetOffer.title}</h3>
-              </div>
-            </div>
+            <div
+              className="w-full sm:max-w-md bg-white dark:bg-[#1C1A1E] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[88vh] flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <OfferPoster
+                posterUrl={sheetOffer.posterUrl}
+                category={sheetOffer.category}
+                title={sheetOffer.title}
+                className="h-48 w-full shrink-0"
+              >
+                <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      shareContent({
+                        kind: 'offer',
+                        title: sheetOffer.title,
+                        subtitle: sheetOffer.description,
+                        text: `${sheetOffer.discount ? `${sheetOffer.discount} at ` : ''}${sheetOffer.businessName} — ${sheetOffer.title}`,
+                        imageUrl: sheetOffer.posterUrl,
+                        location: sheetArea,
+                        date: sheetTime || sheetOffer.validUntil,
+                        price: sheetOffer.discount,
+                        hostName: sheetOffer.businessName,
+                        category: sheetOffer.category,
+                        url: window.location.href,
+                        onSuccess: showToast,
+                      });
+                    }}
+                    className="w-9 h-9 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 transition cursor-pointer"
+                    aria-label="Share offer"
+                    title="Share offer"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSheetOffer(null)}
+                    className="w-9 h-9 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 transition cursor-pointer"
+                    aria-label="Close offer details"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="absolute top-3 left-3 flex items-center gap-1.5 z-10">
+                  {sheetOffer.discount && (
+                    <span className="bg-[#E0533C] text-white text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wide">
+                      {sheetOffer.discount}
+                    </span>
+                  )}
+                  {sheetOffer.category && (
+                    <span className="bg-black/60 text-white text-[10px] font-bold px-2.5 py-1 rounded-full border border-white/20">
+                      {sheetOffer.category}
+                    </span>
+                  )}
+                </div>
+                <div className="absolute bottom-3 left-4 right-4 z-10">
+                  <p className="text-[11px] font-bold text-amber-300">{sheetOffer.businessName}</p>
+                  <h3 className="text-base font-black text-white leading-snug">{sheetOffer.title}</h3>
+                </div>
+              </OfferPoster>
 
-            <div className="p-4 space-y-3 overflow-y-auto text-xs">
-              <p className="text-slate-700 dark:text-slate-200 leading-relaxed font-medium">
-                {sheetOffer.description}
-              </p>
-
-              <div className="space-y-2 bg-[#F8F8F6] dark:bg-[#141316] rounded-2xl p-3 border border-slate-200/70 dark:border-slate-800">
-                {(sheetOffer.venue || sheetOffer.location) && (
-                  <div className="flex items-start gap-2 text-slate-700 dark:text-slate-200">
-                    <MapPin className="w-3.5 h-3.5 text-[#E0533C] mt-0.5 shrink-0" />
-                    <span className="font-semibold">{sheetOffer.venue || sheetOffer.location}</span>
-                  </div>
-                )}
-                {sheetOffer.validUntil && (
-                  <div className="flex items-start gap-2 text-slate-600 dark:text-slate-300">
-                    <Clock className="w-3.5 h-3.5 text-[#E0533C] mt-0.5 shrink-0" />
-                    <span>{sheetOffer.validUntil}</span>
-                  </div>
-                )}
-                {sheetOffer.audience && (
-                  <div className="flex items-start gap-2 text-slate-600 dark:text-slate-300">
-                    <Users className="w-3.5 h-3.5 text-[#E0533C] mt-0.5 shrink-0" />
-                    <span>For {sheetOffer.audience}</span>
-                  </div>
-                )}
-                {sheetOffer.terms && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200/70 dark:border-slate-800">
-                    {sheetOffer.terms}
+              <div className="p-4 space-y-3 overflow-y-auto text-xs">
+                {sheetOffer.description && (
+                  <p className="text-slate-700 dark:text-slate-200 leading-relaxed font-medium">
+                    {sheetOffer.description}
                   </p>
                 )}
-              </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                {sheetOffer.contactPhone && (
-                  <a
-                    href={`tel:${sheetOffer.contactPhone.replace(/\s+/g, '')}`}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                <div className="space-y-2 bg-[#F8F8F6] dark:bg-[#141316] rounded-2xl p-3 border border-slate-200/70 dark:border-slate-800">
+                  {sheetArea && (
+                    <div className="flex items-start gap-2 text-slate-700 dark:text-slate-200">
+                      <MapPin className="w-3.5 h-3.5 text-[#E0533C] mt-0.5 shrink-0" />
+                      <span className="font-semibold">{sheetArea}</span>
+                    </div>
+                  )}
+                  {sheetTime && (
+                    <div className="flex items-start gap-2 text-slate-600 dark:text-slate-300">
+                      <Clock className="w-3.5 h-3.5 text-[#E0533C] mt-0.5 shrink-0" />
+                      <span>{sheetTime}</span>
+                    </div>
+                  )}
+                  {sheetOffer.audience && (
+                    <div className="flex items-start gap-2 text-slate-600 dark:text-slate-300">
+                      <Users className="w-3.5 h-3.5 text-[#E0533C] mt-0.5 shrink-0" />
+                      <span>For {sheetOffer.audience}</span>
+                    </div>
+                  )}
+                  {sheetOffer.terms && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                      {sheetOffer.terms}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {matchedSpot && onOpenSpotDetails && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSheetOffer(null);
+                        onOpenSpotDetails(matchedSpot);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E0533C] text-white font-bold hover:bg-orange-700 transition cursor-pointer"
+                    >
+                      <MapPin className="w-3.5 h-3.5" />
+                      <span>Visit Spot</span>
+                    </button>
+                  )}
+                  {sheetOffer.contactPhone && (
+                    <a
+                      href={`tel:${sheetOffer.contactPhone.replace(/\s+/g, '')}`}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>{sheetOffer.contactPhone}</span>
+                    </a>
+                  )}
+                  {sheetLink && (
+                    <a
+                      href={sheetLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E0533C] text-white font-bold hover:bg-orange-700 transition"
+                    >
+                      <span>Visit Website</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const q = encodeURIComponent(`${sheetOffer.businessName || ''} ${sheetArea || 'Nairobi'}`);
+                      window.open(`https://www.google.com/maps/search/?api=1&query=${q}`, '_blank', 'noopener,noreferrer');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold hover:border-[#E0533C] transition cursor-pointer"
                   >
-                    <Phone className="w-3.5 h-3.5" />
-                    <span>{sheetOffer.contactPhone}</span>
-                  </a>
-                )}
-                {sheetOffer.bookingUrl && (
-                  <a
-                    href={sheetOffer.bookingUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E0533C] text-white font-bold hover:bg-orange-700 transition"
-                  >
-                    <span>Visit Website</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const q = encodeURIComponent(`${sheetOffer.businessName || ''} ${sheetOffer.location || sheetOffer.venue || 'Nairobi'}`);
-                    window.open(`https://www.google.com/maps/search/?api=1&query=${q}`, '_blank', 'noopener,noreferrer');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold hover:border-[#E0533C] transition cursor-pointer"
-                >
-                  <MapPin className="w-3.5 h-3.5 text-[#E0533C]" />
-                  <span>Open in Maps</span>
-                </button>
+                    <MapPin className="w-3.5 h-3.5 text-[#E0533C]" />
+                    <span>Open in Maps</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </section>
   );
 };
