@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Play, Pause, Volume2, VolumeX, Maximize2, AlertCircle, RotateCcw, X } from 'lucide-react';
 import { formatMediaDuration } from '../utils/mediaUtils.ts';
 
@@ -7,6 +8,7 @@ interface VideoMessagePlayerProps {
   isCircular?: boolean;
   videoDuration?: number;
   isMyMessage?: boolean;
+  isSelectMode?: boolean;
   time?: string;
   replyTo?: {
     sender: string;
@@ -18,7 +20,8 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
   videoUrl,
   isCircular = false,
   videoDuration = 6,
-  isMyMessage = false,
+  isMyMessage: _isMyMessage = false,
+  isSelectMode = false,
   time,
   replyTo
 }) => {
@@ -45,6 +48,15 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
       videoRef.current.load();
     }
   }, [videoUrl]);
+
+  useEffect(() => {
+    if (!showFullModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowFullModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showFullModal]);
 
   const handleTimeUpdate = () => {
     if (videoRef.current) {
@@ -89,27 +101,68 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
   };
 
   const handleOpenFullscreen = (e: React.MouseEvent) => {
+    if (isSelectMode) return;
     e.stopPropagation();
     setShowFullModal(true);
   };
 
-  // Full-screen viewer shared by round video notes and normal videos
-  const fullModal = showFullModal && (
+  const requestNativeFullscreen = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const vid = modalVideoRef.current as (HTMLVideoElement & {
+      webkitEnterFullscreen?: () => void;
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    }) | null;
+    if (!vid) return;
+    try {
+      if (typeof vid.requestFullscreen === 'function') {
+        void vid.requestFullscreen();
+      } else if (typeof vid.webkitRequestFullscreen === 'function') {
+        void vid.webkitRequestFullscreen();
+      } else if (typeof vid.webkitEnterFullscreen === 'function') {
+        vid.webkitEnterFullscreen();
+      }
+    } catch {
+      /* ignore if blocked by browser */
+    }
+  };
+
+  // Full-screen viewer ported to document.body so parent transforms/scroll containers never clip it
+  const fullModalContent = showFullModal ? (
     <div
-      className="fixed inset-0 z-[300] bg-black flex items-center justify-center"
-      onClick={() => setShowFullModal(false)}
+      className="fixed inset-0 z-[300] bg-black/95 flex items-center justify-center p-3 sm:p-6"
+      onClick={(e) => {
+        e.stopPropagation();
+        setShowFullModal(false);
+      }}
       role="dialog"
       aria-modal="true"
+      aria-label="Video fullscreen viewer"
     >
-      <button
-        type="button"
-        onClick={(e) => { e.stopPropagation(); setShowFullModal(false); }}
-        className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center z-10"
-        aria-label="Close video"
+      <div
+        className="absolute top-4 left-4 right-4 flex items-center justify-between z-20 pointer-events-none"
         style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
       >
-        <X className="w-5 h-5" />
-      </button>
+        {!isCircular ? (
+          <button
+            type="button"
+            onClick={requestNativeFullscreen}
+            className="pointer-events-auto h-10 px-3 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center gap-1.5 text-xs font-extrabold backdrop-blur-xs transition cursor-pointer"
+            aria-label="Device fullscreen"
+            title="Device fullscreen"
+          >
+            <Maximize2 className="w-4 h-4" />
+            <span>Fullscreen</span>
+          </button>
+        ) : <span />}
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); setShowFullModal(false); }}
+          className="pointer-events-auto w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-xs transition cursor-pointer"
+          aria-label="Close video"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
       <video
         ref={modalVideoRef}
         src={videoUrl}
@@ -118,11 +171,16 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
         playsInline
         onClick={(e) => e.stopPropagation()}
         className={isCircular
-          ? 'rounded-full object-cover border-4 border-[#E0533C] bg-black w-[min(80vw,380px)] h-[min(80vw,380px)]'
-          : 'max-w-full max-h-full bg-black'}
+          ? 'rounded-full object-cover border-4 border-[#E0533C] bg-black w-[min(85vw,420px)] h-[min(85vw,420px)] shadow-2xl'
+          : 'w-full h-full max-w-[96vw] max-h-[84dvh] object-contain bg-black rounded-2xl shadow-2xl'}
       />
     </div>
-  );
+  ) : null;
+
+  const fullModal =
+    fullModalContent && typeof document !== 'undefined'
+      ? createPortal(fullModalContent, document.body)
+      : fullModalContent;
 
   // Circular video progress calculations
   const progressRatio = duration > 0 ? Math.min(1, currentTime / duration) : 0;
@@ -131,12 +189,12 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
     return (
       <div className="flex flex-col items-center">
         {replyTo && (
-          <div className="p-1.5 bg-black/20 rounded-lg text-[10px] border-l-2 border-white/60 mb-1 max-w-[240px]">
+          <div className="p-1.5 bg-black/20 rounded-lg text-[10px] border-l-2 border-white/60 mb-1 max-w-[260px]">
             <span className="font-bold opacity-80 block">{replyTo.sender}</span>
             <p className="truncate opacity-75">{replyTo.text}</p>
           </div>
         )}
-        <div className="p-3 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 rounded-2xl max-w-[240px] text-xs space-y-2 text-slate-800 dark:text-slate-200">
+        <div className="p-3 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 rounded-2xl max-w-[260px] text-xs space-y-2 text-slate-800 dark:text-slate-200">
           <div className="flex items-center gap-2 text-red-600 dark:text-red-400">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span className="font-bold text-[11px]">Video message unavailable</span>
@@ -158,12 +216,12 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
     );
   }
 
-  /* 1. Circular Video Note (Telegram / WhatsApp Style) */
+  /* 1. Circular Video Note */
   if (isCircular) {
     return (
       <div className="relative flex flex-col items-center">
         {replyTo && (
-          <div className="p-1.5 bg-black/20 rounded-lg text-[10px] border-l-2 border-white/60 mb-1 max-w-[200px]">
+          <div className="p-1.5 bg-black/20 rounded-lg text-[10px] border-l-2 border-white/60 mb-1 max-w-[220px]">
             <span className="font-bold opacity-80 block">{replyTo.sender}</span>
             <p className="truncate opacity-75">{replyTo.text}</p>
           </div>
@@ -171,10 +229,9 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
 
         <div
           onClick={handleOpenFullscreen}
-          className="relative w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden border-4 border-[#E0533C] dark:border-[#D17A68] shadow-xl bg-black group select-none cursor-pointer"
+          className="relative w-36 h-36 sm:w-40 sm:h-40 rounded-full overflow-hidden border-4 border-[#E0533C] dark:border-[#D17A68] shadow-xl bg-black group select-none cursor-pointer"
           title="Open video"
         >
-          {/* Real video tag */}
           <video
             ref={videoRef}
             src={videoUrl}
@@ -188,7 +245,6 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
             className="w-full h-full object-cover pointer-events-none"
           />
 
-          {/* SVG Progress Ring */}
           <svg className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none" viewBox="0 0 100 100">
             <circle
               cx="50"
@@ -203,7 +259,6 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
             />
           </svg>
 
-          {/* Center Play/Pause button */}
           <div className={`absolute inset-0 bg-black/35 flex items-center justify-center transition-opacity duration-200 ${
             isPlaying ? 'opacity-0 group-hover:opacity-100' : 'opacity-100'
           }`}>
@@ -216,7 +271,6 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
             </div>
           </div>
 
-          {/* Corner Mute Button */}
           <button
             type="button"
             onClick={handleToggleMute}
@@ -226,7 +280,6 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
             {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
 
-          {/* Fullscreen Expansion Button */}
           <button
             type="button"
             onClick={handleOpenFullscreen}
@@ -236,7 +289,6 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
             <Maximize2 className="w-3 h-3" />
           </button>
 
-          {/* Bottom Duration Badge */}
           <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 bg-black/70 backdrop-blur-xs text-white text-[9px] font-mono font-bold px-2 py-0.5 rounded-full shadow pointer-events-none">
             {isPlaying
               ? `${formatMediaDuration(currentTime)} / ${formatMediaDuration(duration)}`
@@ -251,9 +303,9 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
     );
   }
 
-  /* 2. Rectangular Video Message Card */
+  /* 2. Rectangular Video Message Card (slightly larger + reliable fullscreen portal) */
   return (
-    <div className="space-y-1.5 max-w-[280px] w-full">
+    <div className="space-y-1.5 w-[290px] sm:w-[325px] max-w-full">
       {replyTo && (
         <div className="p-1.5 bg-black/20 rounded-lg text-[10px] border-l-2 border-white/60 mb-1">
           <span className="font-bold opacity-80 block">{replyTo.sender}</span>
@@ -264,7 +316,7 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
       <div
         onClick={handleOpenFullscreen}
         className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-black shadow-md aspect-video group cursor-pointer"
-        title="Open video"
+        title="Open video fullscreen"
       >
         <video
           ref={videoRef}
@@ -277,11 +329,20 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
           onError={handleError}
           className="w-full h-full object-cover pointer-events-none"
         />
-        <div className="absolute inset-0 flex items-center justify-center bg-black/25">
-          <div className="w-12 h-12 rounded-full bg-[#E0533C]/90 text-white flex items-center justify-center shadow-lg">
+        <div className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/15 transition">
+          <div className="w-12 h-12 rounded-full bg-[#E0533C]/90 text-white flex items-center justify-center shadow-lg group-hover:scale-105 transition">
             <Play className="w-6 h-6 ml-0.5" />
           </div>
         </div>
+        <button
+          type="button"
+          onClick={handleOpenFullscreen}
+          className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center shadow-xs z-10 cursor-pointer transition"
+          title="Fullscreen"
+          aria-label="Open video fullscreen"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
+        </button>
         <div className="absolute bottom-1.5 right-2 bg-black/70 text-white text-[9px] font-mono font-bold px-2 py-0.5 rounded-full">
           {formatMediaDuration(duration)}
         </div>

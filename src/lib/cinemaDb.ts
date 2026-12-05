@@ -1,5 +1,6 @@
 import { supabase, isSupabaseConfigured } from './supabase.ts';
 import type { CinemaMovie, CinemaShowtime, CinemaVenueLink } from '../types.ts';
+import { cleanMovieTitle, formatCinemaShortDate } from './cinemaProviders.ts';
 
 const TTL_MS = 10 * 60 * 1000;
 let cache: { at: number; data: CinemaMovie[] } | null = null;
@@ -60,7 +61,7 @@ export async function fetchSeededCinema(force = false): Promise<CinemaMovie[]> {
       const first = showtimes[0];
       return {
         id: m.id,
-        title: m.title,
+        title: cleanMovieTitle(m.title),
         genre: m.genre ?? undefined,
         date: m.release_date ?? today,
         format: m.format ?? '2D',
@@ -69,7 +70,7 @@ export async function fetchSeededCinema(force = false): Promise<CinemaMovie[]> {
         bookingUrl: m.booking_url,
         location: names.join(', '),
         locationName: names.length > 1 ? `${names.length} cinemas` : names[0],
-        times: first && first.time ? `${first.date} ${to12(first.time)}` : undefined,
+        times: first && first.time ? `${formatCinemaShortDate(first.date)} · ${to12(first.time)}` : undefined,
         provider: m.provider,
         synopsis: m.synopsis ?? undefined,
         rating: m.rating ?? undefined,

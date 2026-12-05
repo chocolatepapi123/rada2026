@@ -11,6 +11,7 @@ import { NearYouControl } from './NearYouControl.tsx';
 import { TonightSection } from './TonightSection.tsx';
 import { pickTrendingSpots, isHomeSpot } from '../lib/trendingSpots.ts';
 import { CinemaMovieSheet } from './CinemaExplorer.tsx';
+import { cleanMovieTitle } from '../lib/cinemaProviders.ts';
 import { localPosterFor } from '../lib/localPosters.ts';
 import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -596,7 +597,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     res.sort((a, b) => {
       const distA = distanceKm(effectiveOrigin, getCinemaCoords(a));
       const distB = distanceKm(effectiveOrigin, getCinemaCoords(b));
-      return distA - distB;
+      if (Math.abs(distA - distB) > 0.05) return distA - distB;
+      return cleanMovieTitle(a.title).localeCompare(cleanMovieTitle(b.title));
     });
 
     return res;
@@ -1657,20 +1659,42 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                     />
                   </div>
                   )}
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-[#475569] dark:text-slate-300">
-                      {evt.goingCount > 0 ? `${evt.goingCount} going` : (getSourceLabel(evt.source) ? `via ${getSourceLabel(evt.source)}` : '')}
-                    </span>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenEventDetails(evt);
-                      }}
-                      className="px-3 py-1.5 bg-[#E0533C] text-white rounded-xl text-xs font-bold shadow-xs hover:bg-orange-700 transition"
-                    >
-                      {online ? 'Join / Access' : 'View Event'}
-                    </button>
-                  </div>
+                  {(() => {
+                    const priceLabel = getEventPriceLabel(evt);
+                    const tierCount = evt.tiers?.length || 0;
+                    const showPrice = priceLabel !== 'See event page';
+                    return (
+                      <>
+                        {showPrice && (
+                          <div className="mb-2 flex items-center gap-1.5 flex-wrap">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#E0533C]/10 text-[#E0533C] dark:text-[#EE8A47] text-[10px] font-black tabular-nums">
+                              <Ticket className="w-3 h-3 shrink-0" />
+                              <span>{priceLabel}</span>
+                            </span>
+                            {tierCount > 1 && (
+                              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                {tierCount} tiers
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold text-[#475569] dark:text-slate-300">
+                            {evt.goingCount > 0 ? `${evt.goingCount} going` : (getSourceLabel(evt.source) ? `via ${getSourceLabel(evt.source)}` : '')}
+                          </span>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenEventDetails(evt);
+                            }}
+                            className="px-3 py-1.5 bg-[#E0533C] text-white rounded-xl text-xs font-bold shadow-xs hover:bg-orange-700 transition"
+                          >
+                            {online ? 'Join / Access' : 'View Event'}
+                          </button>
+                        </div>
+                      </>
+                    );
+                  })()}
                   </div>
                 </div>
               );
@@ -1773,7 +1797,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                     )}
                   </div>
                   <h3 className="font-extrabold text-xs line-clamp-1 text-slate-900 dark:text-slate-100 group-hover:text-[#2D6A4F] transition">
-                    {movie.title}
+                    {cleanMovieTitle(movie.title)}
                   </h3>
                   <p className="text-[11px] font-semibold text-[#E0533C] mt-0.5 flex items-center gap-1">
                     <MapPin className="w-3 h-3" />

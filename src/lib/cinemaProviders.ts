@@ -145,3 +145,51 @@ export function detectFormat(...hints: (string | undefined)[]): '2D' | '3D' | 'I
   if (/3d/.test(s)) return '3D';
   return '2D';
 }
+
+const LEADING_DATE_PATTERNS: RegExp[] = [
+  // e.g. "2026-12-05 - Title", "2026/12/05: Title", "05/12/2026 | Title"
+  /^\s*(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\s*(?:[-:|·•–—]+\s*|\s+(?=[A-Za-z]))/,
+  // e.g. "Fri, 5th Dec 2026 - Title" or "5 Dec - Title"
+  /^\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:,?\s+\d{4})?\s*[-:|·•–—]+\s*/i,
+  // e.g. "Fri, Dec 5, 2026: Title" or "Dec 5 - Title"
+  /^\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?\s*[-:|·•–—]+\s*/i,
+  // e.g. "Today - Title" or "Tomorrow: Title"
+  /^\s*(?:today|tomorrow|tonight)\s*[-:|·•–—]+\s*/i,
+];
+
+/** Ensures a movie title starts with the film's name rather than a scraped show-date prefix. */
+export function cleanMovieTitle(rawTitle?: string | null): string {
+  const original = String(rawTitle || '').trim();
+  if (!original) return '';
+  let out = original;
+  for (let pass = 0; pass < 2; pass++) {
+    let changed = false;
+    for (const re of LEADING_DATE_PATTERNS) {
+      const next = out.replace(re, '').trim();
+      if (next && next !== out) {
+        out = next;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return out || original;
+}
+
+/** Formats "YYYY-MM-DD" as "Today", "Tomorrow", or "Fri, 5 Dec". */
+export function formatCinemaShortDate(isoDate?: string | null): string {
+  if (!isoDate) return '';
+  const m = String(isoDate).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return String(isoDate).trim();
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (isNaN(d.getTime())) return String(isoDate).trim();
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const tmr = new Date(now);
+  tmr.setDate(tmr.getDate() + 1);
+  const tmrStr = `${tmr.getFullYear()}-${String(tmr.getMonth() + 1).padStart(2, '0')}-${String(tmr.getDate()).padStart(2, '0')}`;
+  if (m[0] === todayStr) return 'Today';
+  if (m[0] === tmrStr) return 'Tomorrow';
+  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+

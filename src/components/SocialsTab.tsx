@@ -58,8 +58,19 @@ import {
   extFromMime,
   fetchDiscoverPool,
   searchProfiles,
-  uploadChatMedia,
+  uploadChatMediaWithProgress,
 } from '../lib/socialsCloud.ts';
+
+interface UploadingMediaItem {
+  id: string;
+  chatId: string;
+  kind: 'photo' | 'video' | 'video_note' | 'voice' | 'audio';
+  previewUrl?: string;
+  photoCount?: number;
+  duration?: number;
+  text?: string;
+  progress: number;
+}
 
 interface SocialsTabProps {
   discoveryProfiles: DatingProfile[];
@@ -160,6 +171,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     if (activeChat) markChatRead(activeChat);
   }, [activeChat?.id, activeChat?.messages.length, (activeChat as any)?.lastMessageAt]);
   const [isSending, setIsSending] = useState(false);
+  const [uploadingMedia, setUploadingMedia] = useState<UploadingMediaItem[]>([]);
   const [chatInputText, setChatInputText] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
 
@@ -260,7 +272,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     if (!activeChatId) return;
     const t = setTimeout(() => messagesEndRef.current?.scrollIntoView({ block: 'end' }), 30);
     return () => clearTimeout(t);
-  }, [activeChatId, activeChat?.messages.length]);
+  }, [activeChatId, activeChat?.messages.length, uploadingMedia.length]);
 
   // Voice note recording state & refs
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
@@ -566,27 +578,54 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     }
 
     setIsSending(true);
-    const urls: string[] = [];
-    for (const dataUrl of photos) {
-      try {
-        const blob = await dataUrlToBlob(dataUrl);
-        const up = await uploadChatMedia(myUserId, blob, extFromMime(blob.type, 'jpg'));
+    const uploadId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const updateProgress = (pct: number) => {
+      setUploadingMedia(prev => prev.map(u => (u.id === uploadId ? { ...u, progress: pct } : u)));
+    };
+    setUploadingMedia(prev => [
+      ...prev,
+      {
+        id: uploadId,
+        chatId,
+        kind: 'photo',
+        previewUrl: photos[0],
+        photoCount: photos.length,
+        text,
+        progress: 0,
+      },
+    ]);
+
+    try {
+      const blobs = await Promise.all(photos.map(dataUrlToBlob));
+      const totalBytes = Math.max(1, blobs.reduce((sum, b) => sum + Math.max(1, b.size), 0));
+      let uploadedBytes = 0;
+      const urls: string[] = [];
+
+      for (const blob of blobs) {
+        const size = Math.max(1, blob.size);
+        const up = await uploadChatMediaWithProgress(myUserId, blob, extFromMime(blob.type, 'jpg'), (pct) => {
+          const overall = Math.min(99, Math.round(((uploadedBytes + (size * pct) / 100) / totalBytes) * 100));
+          updateProgress(overall);
+        });
         if (!up.url) throw new Error(up.error || 'upload');
+        uploadedBytes += size;
         urls.push(up.url);
-      } catch {
-        setIsSending(false);
+      }
+
+      updateProgress(100);
+      const err = await onSendMessage(chatId, { kind: 'photo', content: text, media: { photos: urls }, replyTo: reply });
+      if (err) {
         setChatInputText(text);
         setAttachedPhotos(photos);
-        showToast("Couldn't upload your photos. Please try again.", { type: 'error' });
-        return;
+        showToast(friendlySendError(err), { type: 'error' });
       }
-    }
-    const err = await onSendMessage(chatId, { kind: 'photo', content: text, media: { photos: urls }, replyTo: reply });
-    setIsSending(false);
-    if (err) {
+    } catch {
       setChatInputText(text);
       setAttachedPhotos(photos);
-      showToast(friendlySendError(err), { type: 'error' });
+      showToast("Couldn't upload your photos. Please try again.", { type: 'error' });
+    } finally {
+      setUploadingMedia(prev => prev.filter(u => u.id !== uploadId));
+      setIsSending(false);
     }
   };
 
@@ -610,23 +649,52 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       showToast('That file is too large. Please keep it under 40 MB.', { type: 'error' });
       return;
     }
-    setIsSending(true);
+    const chatId = activeChat.id;
+    const uploadId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const previewUrl = (kind === 'video' || kind === 'video_note') ? URL.createObjectURL(blob) : undefined;
     const reply = replyPayload();
-    const up = await uploadChatMedia(myUserId, blob, extFromMime(blob.type, kind.startsWith('video') ? 'webm' : 'webm'));
-    if (!up.url) {
-      setIsSending(false);
-      showToast("Couldn't upload that. Please try again.", { type: 'error' });
-      return;
-    }
-    const err = await onSendMessage(activeChat.id, {
-      kind,
-      content: extra.content,
-      media: { url: up.url, duration: extra.duration },
-      replyTo: reply,
-    });
-    setIsSending(false);
     setReplyingTo(null);
-    if (err) showToast(friendlySendError(err), { type: 'error' });
+    setIsSending(true);
+    setUploadingMedia(prev => [
+      ...prev,
+      {
+        id: uploadId,
+        chatId,
+        kind,
+        previewUrl,
+        duration: extra.duration,
+        text: extra.content,
+        progress: 0,
+      },
+    ]);
+
+    try {
+      const up = await uploadChatMediaWithProgress(
+        myUserId,
+        blob,
+        extFromMime(blob.type, kind.startsWith('video') ? 'webm' : 'webm'),
+        (pct) => {
+          setUploadingMedia(prev => prev.map(u => (u.id === uploadId ? { ...u, progress: pct } : u)));
+        }
+      );
+      if (!up.url) {
+        showToast("Couldn't upload that. Please try again.", { type: 'error' });
+        return;
+      }
+      const err = await onSendMessage(chatId, {
+        kind,
+        content: extra.content,
+        media: { url: up.url, duration: extra.duration },
+        replyTo: reply,
+      });
+      if (err) showToast(friendlySendError(err), { type: 'error' });
+    } finally {
+      setUploadingMedia(prev => prev.filter(u => u.id !== uploadId));
+      if (previewUrl) {
+        try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ }
+      }
+      setIsSending(false);
+    }
   };
 
   const getMediaDuration = (file: Blob, tag: 'audio' | 'video'): Promise<number> =>
@@ -791,11 +859,16 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     });
   };
 
-  // Video attachment file upload handler
+  // Video or audio attachment file upload handler
   const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !activeChat) return;
+    if (file.type.startsWith('audio/')) {
+      const dur = await getMediaDuration(file, 'audio');
+      await sendMedia('audio', file, { duration: dur, content: file.name });
+      return;
+    }
     const dur = await getMediaDuration(file, 'video');
     await sendMedia('video', file, { duration: dur, content: file.name });
   };
@@ -1215,6 +1288,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                           isCircular={true}
                           videoDuration={msg.videoDuration || 6}
                           isMyMessage={mine}
+                          isSelectMode={isMsgSelectMode}
                           time={msg.time}
                           replyTo={msg.replyTo}
                         />
@@ -1224,6 +1298,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                           isCircular={false}
                           videoDuration={msg.videoDuration || 10}
                           isMyMessage={mine}
+                          isSelectMode={isMsgSelectMode}
                           time={msg.time}
                           replyTo={msg.replyTo}
                         />
@@ -1286,6 +1361,96 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                 </SwipeToReply>
               );
             })}
+
+            {/* Optimistic sending bubbles with live % upload progress */}
+            {uploadingMedia
+              .filter((u) => u.chatId === activeChat.id)
+              .map((u) => {
+                if (u.kind === 'video_note') {
+                  const pct = Math.max(2, Math.min(100, u.progress));
+                  return (
+                    <div key={u.id} className="mt-2.5 flex flex-col items-end">
+                      <div className="relative w-36 h-36 sm:w-40 sm:h-40 rounded-full overflow-hidden border-2 border-[#E0533C]/40 bg-black shadow-lg">
+                        {u.previewUrl && (
+                          <video
+                            src={u.previewUrl}
+                            muted
+                            playsInline
+                            autoPlay
+                            loop
+                            className="w-full h-full object-cover opacity-55"
+                          />
+                        )}
+                        <svg className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none" viewBox="0 0 100 100">
+                          <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="4" />
+                          <circle
+                            cx="50"
+                            cy="50"
+                            r="46"
+                            fill="none"
+                            stroke="#E0533C"
+                            strokeWidth="4"
+                            strokeLinecap="round"
+                            strokeDasharray="289.02"
+                            strokeDashoffset={289.02 * (1 - pct / 100)}
+                            className="transition-all duration-150"
+                          />
+                        </svg>
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <span className="px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-xs text-white text-[10px] font-black tabular-nums border border-white/15">
+                            Sending · {u.progress}%
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={u.id} className="mt-2.5 flex flex-col items-end">
+                    <div className={`${chatStyles.myBubble} rounded-[20px] rounded-br-md p-2.5 shadow-sm max-w-[275px] w-fit min-w-[195px] space-y-2`}>
+                      {(u.kind === 'photo' || u.kind === 'video') && u.previewUrl && (
+                        <div className="relative rounded-xl overflow-hidden bg-black/25 h-32 w-56 max-w-full">
+                          {u.kind === 'photo' ? (
+                            <img src={u.previewUrl} alt="Uploading" className="w-full h-full object-cover opacity-75" />
+                          ) : (
+                            <video src={u.previewUrl} muted playsInline className="w-full h-full object-cover opacity-75" />
+                          )}
+                          <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
+                            <span className="px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-xs text-white text-[10px] font-black tabular-nums">
+                              Sending · {u.progress}%
+                            </span>
+                          </div>
+                          {u.photoCount && u.photoCount > 1 && (
+                            <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-black/70 text-white text-[9px] font-black">
+                              {u.photoCount} photos
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {u.text && (u.kind === 'photo' || u.kind === 'voice' || u.kind === 'audio') && (
+                        <p className="text-[13px] leading-snug opacity-90 truncate px-1">
+                          {u.kind === 'photo' ? u.text : u.kind === 'voice' ? 'Voice note' : u.text}
+                        </p>
+                      )}
+                      <div className="space-y-1 px-0.5">
+                        <div className="flex items-center justify-between gap-3 text-[10px] font-black tabular-nums text-white/95">
+                          <span className="uppercase tracking-wider">
+                            {u.progress >= 100 ? 'Finishing…' : 'Sending'}
+                          </span>
+                          <span>{u.progress}%</span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-white/25 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-white transition-all duration-150"
+                            style={{ width: `${Math.max(4, u.progress)}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             <div ref={messagesEndRef} className="h-1" />
           </div>
         </div>
@@ -1466,7 +1631,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
           style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.5rem)' }}
         >
           <input type="file" ref={photoFileInputRef} accept="image/*" multiple className="hidden" onChange={handlePhotoUpload} />
-          <input type="file" ref={videoFileInputRef} accept="video/*" className="hidden" onChange={handleVideoFileUpload} />
+          <input type="file" ref={videoFileInputRef} accept="video/*,audio/*" className="hidden" onChange={handleVideoFileUpload} />
           <input type="file" ref={audioFileInputRef} accept="audio/*" className="hidden" onChange={handleAudioFileUpload} />
 
           <div className="flex-1 min-w-0 flex items-end rounded-3xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200/70 dark:border-white/10 pl-1 pr-1 focus-within:ring-2 focus-within:ring-[#E0533C]/30 transition">
@@ -1509,8 +1674,8 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
               type="button"
               onClick={() => videoFileInputRef.current?.click()}
               className="w-8 h-10 flex items-center justify-center text-slate-500 hover:text-[#E0533C] shrink-0 transition cursor-pointer"
-              title="Attach a video"
-              aria-label="Attach a video"
+              title="Attach video or audio"
+              aria-label="Attach video or audio"
             >
               <Paperclip className="w-[18px] h-[18px]" />
             </button>
@@ -1833,8 +1998,9 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
           { id: 'asks', label: 'Rada' },
           { id: 'chats', label: 'Chats' },
           { id: 'groups', label: 'Groups' },
+          { id: 'discover', label: 'Discover' },
           { id: 'search', label: 'Search' }
-        ].map((tab) => (
+        ].filter((tab) => DISCOVER_VISIBLE || tab.id !== 'discover').map((tab) => (
           <button
             key={tab.id}
             onClick={() => {

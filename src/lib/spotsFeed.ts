@@ -130,7 +130,7 @@ const AREA_ALIASES: Record<string, string[]> = {
 export function spotMatchesArea(spot: any, area: string): boolean {
   const target = String(area || '').trim().toLowerCase();
   if (!target || target === 'all' || target === 'all areas') return true;
-  const hay = [spot?.neighborhood, spot?.address, spot?.exactLocationTag]
+  const hay = [spot?.neighborhood, spot?.address, spot?.exactLocationTag, spot?.title]
     .map(v => String(v || '').toLowerCase()).filter(Boolean).join(' | ');
   if (!hay) return false;
   const needles = [target, ...(AREA_ALIASES[target] || [])];

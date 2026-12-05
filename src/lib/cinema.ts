@@ -1,5 +1,6 @@
 import type { CinemaMovie } from '../types';
 import { supabase } from './supabase.ts';
+import { cleanMovieTitle } from './cinemaProviders.ts';
 
 /**
  * "Cinema Showings" come from the Supabase table `cinema_showings`, which the admin
@@ -25,7 +26,7 @@ export const CINEMA_UPDATED_EVENT = 'rada-cinema-updated';
 function rowToMovie(r: CinemaRow): CinemaMovie {
   return {
     id: r.id,
-    title: r.title,
+    title: cleanMovieTitle(r.title),
     genre: r.genre || '',
     date: r.release_date || '',
     format: r.format || 'Now Showing',

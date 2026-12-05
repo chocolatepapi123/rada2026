@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-draft-6",
+  "version": "2026-12-draft-1",
   "support_email": "hello.rada.app@gmail.com",
   "docs": {
     "terms": {
@@ -35,10 +35,11 @@
           ]
         },
         {
-          "h": "5. Outings, events and businesses",
+          "h": "5. Outings, events, places and images",
           "p": [
             "Outings are organised by their hosts and events by their organisers. Venues, businesses and event organisers are responsible for their own listings, offers, prices, permits and tickets. RADAA is not a party to any arrangement between users, hosts, venues or organisers.",
-            "Information about spots, venues and cinemas is compiled from public sources, including public map listings and venue or ticketing websites, and from businesses themselves. It can be out of date or wrong, so check opening times, prices and showtimes with the venue before you go. Map data is © OpenStreetMap contributors. Names and logos belong to their owners and are used only to identify the place. If you run a venue and want a listing corrected or removed, email hello.rada.app@gmail.com and we will act on it promptly."
+            "RADAA does not own, operate, host or claim ownership or copyright over any places, venues, events, cinema showings, posters or images shown in the app. All place names, trademarks, event details, posters and photographs belong to their respective owners, venues and organisers and are displayed solely for discovery.",
+            "Information about spots, venues, events and cinemas is compiled from public sources, including public map listings and venue or ticketing websites, and from businesses themselves. It can be out of date or wrong, so check opening times, prices and showtimes with the venue or organiser before you go. Map data is © OpenStreetMap contributors. If you own or represent a place, event or image and want it credited, corrected or removed, email hello.rada.app@gmail.com and we will act on it promptly."
           ]
         },
         {

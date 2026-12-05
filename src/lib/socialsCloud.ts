@@ -1,4 +1,4 @@
-import { supabase, isSupabaseConfigured } from './supabase';
+import { supabase, isSupabaseConfigured, supabaseUrl, supabaseAnonKey } from './supabase';
 import { isDemoMode } from './demoMode';
 import { DEMO_PROFILE_HITS } from '../data/demoData';
 import type { ChatConversation, ChatMessage } from '../types.ts';
@@ -295,6 +295,71 @@ export async function uploadChatMedia(
   if (error) return { url: null, error: error.message };
   const { data } = supabase.storage.from('chat-media').getPublicUrl(path);
   return { url: data.publicUrl, error: null };
+}
+
+/** Upload media with live 0–100% progress callback via XHR, falling back to standard upload if needed. */
+export async function uploadChatMediaWithProgress(
+  myId: string,
+  blobOrFile: Blob,
+  ext: string,
+  onProgress?: (pct: number) => void
+): Promise<{ url: string | null; error: string | null }> {
+  if (!isCloudReady()) return { url: null, error: 'Not connected' };
+  onProgress?.(0);
+
+  const safeExt = (ext || 'bin').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'bin';
+  const path = `${myId}/chat/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
+  const plainType = (blobOrFile.type || '').split(';')[0].trim() || 'application/octet-stream';
+
+  let accessToken = supabaseAnonKey;
+  try {
+    const { data } = await supabase.auth.getSession();
+    if (data?.session?.access_token) accessToken = data.session.access_token;
+  } catch { /* fallback to anon key */ }
+
+  if (typeof XMLHttpRequest === 'undefined') {
+    const res = await uploadChatMedia(myId, blobOrFile, ext);
+    if (res.url) onProgress?.(100);
+    return res;
+  }
+
+  return await new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+    xhr.open('POST', `${supabaseUrl}/storage/v1/object/chat-media/${encodedPath}`, true);
+    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+    xhr.setRequestHeader('apikey', supabaseAnonKey);
+    xhr.setRequestHeader('x-upsert', 'false');
+    xhr.setRequestHeader('Content-Type', plainType);
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(99, Math.max(1, Math.round((ev.loaded / ev.total) * 100)));
+        onProgress?.(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100);
+        const { data } = supabase.storage.from('chat-media').getPublicUrl(path);
+        resolve({ url: data.publicUrl, error: null });
+      } else {
+        let msg = `Upload failed (${xhr.status})`;
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}');
+          if (parsed?.message || parsed?.error) msg = String(parsed.message || parsed.error);
+        } catch { /* ignore */ }
+        resolve({ url: null, error: msg });
+      }
+    };
+
+    xhr.onerror = () => {
+      resolve({ url: null, error: 'Network error while uploading media.' });
+    };
+
+    xhr.send(blobOrFile);
+  });
 }
 
 /** Convert a data: URL (photo picked in the composer) into a Blob. */

@@ -5,7 +5,7 @@ import {
 import { shareContent } from '../utils/shareUtils.ts';
 import { CinemaMovie, CinemaShowtime } from '../types.ts';
 import { distanceKm, LatLng } from '../lib/geo.ts';
-import { AREAS, areaOf, providerOf, titleKey, PROVIDERS } from '../lib/cinemaProviders.ts';
+import { AREAS, areaOf, cleanMovieTitle, providerOf, titleKey, PROVIDERS } from '../lib/cinemaProviders.ts';
 import { LOCAL_POSTERS } from '../lib/localPosters.ts';
 import { pickSessionTopTen, getCurrentWeekRangeLabel } from '../lib/topTen.ts';
 import { SingleSlideCarousel } from './SingleSlideCarousel.tsx';
@@ -93,7 +93,7 @@ function buildGroups(movies: CinemaMovie[]): MovieGroup[] {
 
   for (const [key, entries] of buckets) {
     const first = <K extends keyof CinemaMovie>(f: K) => entries.map(e => e[f]).find(Boolean) as CinemaMovie[K] | undefined;
-    const title = [...entries].sort((a, b) => a.title.length - b.title.length)[0].title;
+    const title = cleanMovieTitle([...entries].sort((a, b) => a.title.length - b.title.length)[0].title);
     const venueLabels = [...new Set(entries.flatMap(entryVenueLabels))];
     const areaIds = new Set<string>();
     const coords: LatLng[] = [];

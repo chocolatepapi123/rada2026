@@ -93,22 +93,40 @@ function titleCase(s: string): string {
 }
 
 function mapTiers(raw: any, fallbackCurrency: string): TicketTier[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter(t => t && typeof t.name === 'string')
-    .map(t => {
+  let list = raw;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      list = [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((t) => t && (typeof t.name === 'string' || typeof t.label === 'string' || typeof t.tier === 'string'))
+    .map((t) => {
+      const name = String(t.name ?? t.label ?? t.tier ?? '').trim();
       const currency = (t.currency || fallbackCurrency || 'KES') as string;
-      const value = typeof t.price === 'number' ? t.price : t.price != null && t.price !== '' ? Number(t.price) : null;
+      const rawPrice = t.price ?? t.price_kes ?? t.amount;
+      const value =
+        typeof rawPrice === 'number'
+          ? rawPrice
+          : rawPrice != null && rawPrice !== ''
+            ? Number(String(rawPrice).replace(/[^\d.]/g, ''))
+            : null;
       const priceValue = value != null && !isNaN(value) ? value : null;
       const status = typeof t.status === 'string' ? t.status.toLowerCase() : 'available';
       const perks: string[] = [];
       if (status === 'upcoming') perks.push('Opens soon');
       else if (status !== 'available') perks.push(titleCase(status));
       if (typeof t.left === 'number') perks.push(`${t.left} left`);
-      if (t.note) perks.push(String(t.note));
+      if (t.note || t.perks) perks.push(String(t.note || t.perks));
       return {
-        name: t.name as string,
-        price: priceValue == null ? 'See site' : formatMoney(priceValue, currency),
+        name,
+        price:
+          priceValue == null
+            ? (typeof rawPrice === 'string' && rawPrice.trim() ? rawPrice.trim() : 'See site')
+            : formatMoney(priceValue, currency),
         perks: perks.length ? perks.join(' · ') : undefined,
         priceValue,
         currency,

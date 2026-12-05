@@ -123,6 +123,7 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
   const [selectedRating, setSelectedRating] = useState<'all' | '4.5' | '4.0' | 'reviewed'>('all');
   const [onlySpecialOffers, setOnlySpecialOffers] = useState(false);
+  const [showLocationInput, setShowLocationInput] = useState(false);
   const near = useNearYou();
 
   // Admin Spot Deletion state
@@ -984,8 +985,50 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
           </div>
         )}
 
-        {/* Near You (device geolocation) */}
-        <NearYouControl />
+        {/* Location filter + Near You (device geolocation) */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowLocationInput((v) => !v)}
+            aria-label="Filter by location"
+            title="Enter any location"
+            className={`w-9 h-9 shrink-0 rounded-full flex items-center justify-center border transition cursor-pointer active:scale-95 ${
+              selectedNeighborhood !== 'all' || showLocationInput
+                ? 'bg-[#E0533C]/15 border-[#E0533C]/40 text-[#E0533C]'
+                : 'bg-white dark:bg-[#1C1A1E] border-slate-200 dark:border-slate-800 text-[#E0533C]'
+            }`}
+          >
+            <MapPin className="w-4 h-4" />
+          </button>
+          {(showLocationInput || selectedNeighborhood !== 'all') && (
+            <label className="flex-1 min-w-[165px] flex items-center gap-1.5 rounded-full bg-slate-100 dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/10 px-3 py-1.5 text-[12px] font-bold text-slate-900 dark:text-slate-100">
+              <input
+                autoFocus={showLocationInput && selectedNeighborhood === 'all'}
+                value={selectedNeighborhood === 'all' ? '' : selectedNeighborhood}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedNeighborhood(val.trim().length === 0 ? 'all' : val);
+                }}
+                placeholder="Type a place"
+                className="bg-transparent flex-1 min-w-0 outline-none placeholder:font-semibold placeholder:text-slate-400"
+              />
+              {selectedNeighborhood !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedNeighborhood('all');
+                    setShowLocationInput(false);
+                  }}
+                  aria-label="Clear location"
+                  className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </label>
+          )}
+          <NearYouControl className="min-w-0" />
+        </div>
 
         {/* S05 Category icon cards */}
         <div className="flex gap-2 overflow-x-auto hide-scrollbar pb-1">

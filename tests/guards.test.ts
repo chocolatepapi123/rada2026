@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { cleanMovieTitle } from '../src/lib/cinemaProviders.ts';
 
 const root = process.cwd();
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
@@ -46,11 +47,12 @@ test('only one admin email is hard-coded', () => {
   assert.deepEqual([...emails], ['hello.rada.app@gmail.com']);
 });
 
-test('plan limits in the app match the numbers in the database migration', () => {
+test('plan limits in the app and database migration stay consistent', () => {
   const sub = read('src/lib/subscriptions.ts');
   const sql = read('supabase/migrations/20261110_phase2_limits.sql');
-  assert.match(sub, /free: \{ perMonth: 4, attendees: 10 \}/);
-  assert.match(sub, /pro: \{ perMonth: 10, attendees: 30 \}/);
+  assert.match(sub, /free: \{ perMonth: null, attendees: null \}/);
+  assert.match(sub, /pro: \{ perMonth: null, attendees: null \}/);
+  assert.match(sub, /free: '4 \/ month', pro: '10 \/ month'/);
   assert.match(sql, /when 'free' then 10 when 'pro' then 30/);
   assert.match(sql, /when 'free' then 4 when 'pro' then 10/);
   assert.match(sql, /v_used >= 12/);
@@ -138,8 +140,18 @@ test('no inline scripts (so the Content-Security-Policy can forbid them) and a C
   }
 });
 
-test('terms say where listings come from, and the privacy text no longer names CDNs we dropped', () => {
+test('terms say where listings come from and disclaim ownership of places, events and images', () => {
   const all = JSON.stringify(JSON.parse(read('src/data/legal.json')));
   assert.match(all, /compiled from public sources/);
+  assert.match(all, /does not own/i);
+  assert.match(all, /respective owners/i);
   assert.ok(!/jsDelivr|cdnjs|CARTO/.test(all));
+});
+
+test('cleanMovieTitle removes leading dates while keeping numeric film titles', () => {
+  assert.equal(cleanMovieTitle('2026-12-05 - Mufasa: The Lion King'), 'Mufasa: The Lion King');
+  assert.equal(cleanMovieTitle('Fri, 5 Dec - Wicked'), 'Wicked');
+  assert.equal(cleanMovieTitle('Dec 5: Gladiator II'), 'Gladiator II');
+  assert.equal(cleanMovieTitle('1917'), '1917');
+  assert.equal(cleanMovieTitle('28 Years Later'), '28 Years Later');
 });
