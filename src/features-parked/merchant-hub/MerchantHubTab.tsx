@@ -1130,8 +1130,8 @@ interface MerchantHubTabProps {
   onCreateOffer: (offer: BusinessOffer) => void;
   onUpdateOffer: (offer: BusinessOffer) => void;
   onDeleteOffer: (offerId: string) => void;
-  onClaimSpot: (spotId: number, businessId: string) => void;
-  onReleaseSpot: (spotId: number) => void;
+  onClaimSpot: (spotId: number | string, businessId: string) => void;
+  onReleaseSpot: (spotId: number | string) => void;
   onViewSpotDetails: (spot: SpotItem) => void;
   onViewEventDetails: (event: EventItem) => void;
   onOpenPublicProfile: (biz: BusinessAccount) => void;
@@ -1373,7 +1373,7 @@ export const MerchantHubTab: React.FC<MerchantHubTabProps> = ({
   // SPOT MERCHANT: CREATE / EDIT SPOT FORM
   // ----------------------------------------------------
   const [isSpotFormOpen, setIsSpotFormOpen] = useState(false);
-  const [editingSpotId, setEditingSpotId] = useState<number | null>(null);
+  const [editingSpotId, setEditingSpotId] = useState<number | string | null>(null);
   const [spotTitle, setSpotTitle] = useState('');
   const [spotCategory, setSpotCategory] = useState<SpotCategory>('restaurants');
   const [spotNeighborhood, setSpotNeighborhood] = useState('Westlands');

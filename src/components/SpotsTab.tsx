@@ -36,6 +36,8 @@ import { useProgressiveCount } from '../lib/useProgressive.ts';
 import { logPlatformEvent } from '../lib/platformAnalytics';
 import { recordInterest, categoriesForQuery } from '../lib/interests.ts';
 import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
+import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
+import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 
 function spotGoogleMapsUrl(spot: SpotItem): string {
   const hasCoords =
@@ -64,7 +66,7 @@ interface SpotsTabProps {
   onOpenDedicatedViewAll: (title: string, category: string) => void;
   onOpenCreateSpot?: (initialTitle?: string) => void;
   onOpenSuggestSpot?: () => void;
-  onPostReview?: (spotId: number, review: Review) => void;
+  onPostReview?: (spotId: number | string, review: Review, spotHint?: SpotItem) => void;
   onNavigateToCalendar?: (dateStr?: string, eventId?: number | string) => void;
   showToast?: (msg: string, options?: ToastOptions) => void;
   isAdmin?: boolean;
@@ -119,7 +121,7 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>(cachedSpotsFilters.selectedCategory);
   const [selectedNeighborhood, setSelectedNeighborhood] = useState<string>(cachedSpotsFilters.selectedNeighborhood);
   const [selectedPriceTier, setSelectedPriceTier] = useState<string>(cachedSpotsFilters.selectedPriceTier);
-  const [activeImageIndices, setActiveImageIndices] = useState<Record<number, number>>({});
+  const [activeImageIndices, setActiveImageIndices] = useState<Record<string, number>>({});
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
   const [selectedRating, setSelectedRating] = useState<'all' | '4.5' | '4.0' | 'reviewed'>('all');
   const [onlySpecialOffers, setOnlySpecialOffers] = useState(false);
@@ -253,7 +255,7 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
     };
 
     if (onPostReview) {
-      onPostReview(reviewModalSpot.id, newRev);
+      onPostReview(reviewModalSpot.id, newRev, reviewModalSpot);
     }
 
     const sid = String(reviewModalSpot.id);
@@ -316,19 +318,21 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
     };
   }, [spots]);
 
-  const handlePrevImage = (spotId: number, maxLen: number, e: React.MouseEvent) => {
+  const handlePrevImage = (spotId: number | string, maxLen: number, e: React.MouseEvent) => {
     e.stopPropagation();
+    const key = String(spotId);
     setActiveImageIndices(prev => ({
       ...prev,
-      [spotId]: ((prev[spotId] || 0) - 1 + maxLen) % maxLen
+      [key]: ((prev[key] || 0) - 1 + maxLen) % maxLen
     }));
   };
 
-  const handleNextImage = (spotId: number, maxLen: number, e: React.MouseEvent) => {
+  const handleNextImage = (spotId: number | string, maxLen: number, e: React.MouseEvent) => {
     e.stopPropagation();
+    const key = String(spotId);
     setActiveImageIndices(prev => ({
       ...prev,
-      [spotId]: ((prev[spotId] || 0) + 1) % maxLen
+      [key]: ((prev[key] || 0) + 1) % maxLen
     }));
   };
 
@@ -444,14 +448,40 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
     if (selectedCategory !== 'all') { try { recordInterest([selectedCategory], 'filter'); } catch { /* ignore */ } }
   }, [selectedCategory]);
 
+  const { dbExtraSpots, outsideSpots, loadingOutside } = useOutsidePlacesFallback({
+    query: deferredQuery,
+    ourMatchedSpots: filteredSpots,
+    enabled: deferredQuery.trim().length >= 2,
+    knownOrigin: near.status === 'ready' ? near.origin : null,
+  });
+
+  const combinedMatchedSpots = useMemo(() => {
+    if (dbExtraSpots.length === 0) return filteredSpots;
+    const filteredExtras = dbExtraSpots.filter(s => {
+      if (!spotInCategory(s, selectedCategory)) return false;
+      if (!spotMatchesArea(s, selectedNeighborhood)) return false;
+      if (selectedPriceTier !== 'all' && resolveSpotBudget(s) !== selectedPriceTier) return false;
+      if (selectedRating !== 'all') {
+        const numRating = Number(s.rating);
+        const revCount = s.reviews?.length ?? (s.reviewCount || 0);
+        if (selectedRating === 'reviewed' && revCount === 0) return false;
+        if (selectedRating === '4.5' && (isNaN(numRating) || numRating < 4.5)) return false;
+        if (selectedRating === '4.0' && (isNaN(numRating) || numRating < 4.0)) return false;
+      }
+      if (onlySpecialOffers && (!s.specialOffers || s.specialOffers.length === 0)) return false;
+      return true;
+    });
+    return filteredExtras.length > 0 ? [...filteredSpots, ...filteredExtras] : filteredSpots;
+  }, [filteredSpots, dbExtraSpots, selectedCategory, selectedNeighborhood, selectedPriceTier, selectedRating, onlySpecialOffers]);
+
   // Bucket spots into the 17 RADA categories; a spot with extra_categories appears in each row it belongs to.
   // Paid `spots_category` placements are hoisted to the front in admin order (no labels).
   const spotsByCategory = useMemo(() => {
     return SPOT_CATEGORIES.map(def => {
-      const list = filteredSpots.filter(s => spotInCategory(s, def.id));
+      const list = combinedMatchedSpots.filter(s => spotInCategory(s, def.id));
       return { def, list: sortSpotsByCategoryPromotion(list, def.id, categorySlotPromos) };
     });
-  }, [filteredSpots, categorySlotPromos]);
+  }, [combinedMatchedSpots, categorySlotPromos]);
 
   // Paint the first 6 category carousels immediately, then stream the remaining rows in low-priority slices.
   const visibleRowsTotal = useMemo(
@@ -466,9 +496,9 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
 
   const renderSpotCard = (spot: SpotItem, contextCategory?: string) => {
     const accent = getSpotCategoryAccent(contextCategory || spot.category);
-    const images = spot.images && spot.images.length > 0 ? spot.images : [spot.img];
-    const activeIdx = activeImageIndices[spot.id] || 0;
-    const currentImg = images[activeIdx] || spot.img;
+    const images = (spot.images && spot.images.length > 0 ? spot.images : [spot.img]).filter(Boolean);
+    const activeIdx = activeImageIndices[String(spot.id)] || 0;
+    const currentImg = images[activeIdx] || spot.img || '';
     const reviewCount = spot.reviews?.length ?? (spot.reviewCount || 0);
     const hasReviews = reviewCount > 0 && Boolean(spot.rating);
     const saved = isSaved(spot.id);
@@ -487,13 +517,17 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
         <div>
           {/* Multi-image Header Carousel */}
           <div className="relative h-44 rounded-2xl overflow-hidden mb-3 bg-slate-100 dark:bg-slate-800 group/img">
-            <img
-              src={currentImg}
-              alt={spot.title}
-              loading="lazy"
-              decoding="async"
-              className="w-full h-full object-cover transition duration-300 group-hover:scale-105"
-            />
+            {currentImg ? (
+              <img
+                src={currentImg}
+                alt={spot.title}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover transition duration-300 group-hover:scale-105"
+              />
+            ) : (
+              <SpotCategoryPlaceholder category={contextCategory || spot.category} compact className="w-full h-full" />
+            )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/10 pointer-events-none" />
 
             {/* Bookmark Badge */}
@@ -1089,7 +1123,7 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
       </div>
 
       {/* Empty Search Result State with "Create" button */}
-      {filteredSpots.length === 0 && (
+      {combinedMatchedSpots.length === 0 && outsideSpots.length === 0 && !loadingOutside && (
         <div className="bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-dashed border-slate-300 dark:border-slate-800 rounded-3xl p-6 text-center space-y-3 shadow-xs">
           <div className="w-12 h-12 rounded-full bg-orange-100 dark:bg-orange-950/60 text-[#E0533C] dark:text-[#D17A68] mx-auto flex items-center justify-center font-black">
             <Compass className="w-6 h-6" />
@@ -1142,6 +1176,22 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
             </div>
           );
         })}
+
+      {/* Outside places fallback when fewer than 5 RADAA spots match */}
+      {deferredQuery.trim().length >= 2 && combinedMatchedSpots.length < 5 && (
+        <OutsidePlacesSection
+          places={outsideSpots}
+          loading={loadingOutside}
+          savedItems={savedItems}
+          onToggleSave={onToggleSave}
+          onOpenSpot={(spot) => {
+            cachedSpotsScrollY = window.scrollY;
+            onOpenSpotFullView(spot);
+          }}
+          layout="carousel"
+          ctaLabel="Details"
+        />
+      )}
 
       {/* Quick Review Modal with Deduplication Guard & 5-Photo Limit */}
       {reviewModalSpot && (

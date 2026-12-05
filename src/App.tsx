@@ -50,7 +50,8 @@ import { isDemoMode, isDemoId, setDemoAccountEmail, getDemoPersona, demoAwareUse
 import { demoMerchantBusinesses, demoMerchantOffers, demoPastOutings, demoPersonaStatuses } from './lib/demoPersonas.ts';
 import { buildDemoOutings } from './data/demoData.ts';
 import { buildDemoVaultTickets } from './data/demoVault.ts';
-import { useUnclaimedSpots, mergeSpots, evictUnclaimedSpot } from './lib/spotsFeed.ts';
+import { useUnclaimedSpots, mergeSpots, evictUnclaimedSpot, unclaimedRowToSpot } from './lib/spotsFeed.ts';
+import { persistOutsideSpot } from './lib/outsideSpots.ts';
 import { resolveNearestNeighborhood } from './lib/geo.ts';
 import { buildPublicCollectionSnapshot, publishMyPublicCollections } from './lib/publicCollections.ts';
 import {
@@ -931,9 +932,11 @@ export default function App() {
   const [selectedSpotModal, setSelectedSpotModal] = useState<SpotItem | null>(null);
   // Learn which kinds of places this person opens (kept on this phone, used to tailor Home).
   useEffect(() => {
-    if (selectedSpotModal) { try { recordSpotView(selectedSpotModal); } catch { /* never block opening a spot */ } }
+    if (selectedSpotModal && !selectedSpotModal.isOutsidePlace) {
+      try { recordSpotView(selectedSpotModal); } catch { /* never block opening a spot */ }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSpotModal?.id]);
+  }, [selectedSpotModal?.id, selectedSpotModal?.isOutsidePlace]);
   const [selectedEventModal, setSelectedEventModal] = useState<EventItem | null>(null);
   const [qrPassTitle, setQrPassTitle] = useState<string | null>(null);
 
@@ -1134,10 +1137,68 @@ export default function App() {
     });
   };
 
+  const fetchedSavedSpotIdsRef = useRef<Set<string>>(new Set());
+
+  const ensureOutsideSpotSaved = useCallback(async (spot: SpotItem): Promise<SpotItem | null> => {
+    if (!spot.isOutsidePlace) return spot;
+    const res = await persistOutsideSpot(spot);
+    if (!res.uuid) {
+      triggerToast(res.error || 'Could not save this place yet. Please try again.', { type: 'error' });
+      return null;
+    }
+    const promoted = res.spot;
+    setSpots(prev => (prev.some(s => String(s.id) === String(promoted.id)) ? prev : [promoted, ...prev]));
+    setSelectedSpotModal(prev => (prev && String(prev.id) === String(spot.id) ? promoted : prev));
+    setDatePlanningSpot(prev => (prev && String(prev.id) === String(spot.id) ? promoted : prev));
+    return promoted;
+  }, []);
+
+  // Hydrate any saved spot UUIDs that aren't in the photo-only feed (e.g., saved outside places)
+  useEffect(() => {
+    if (!isSupabaseConfigured || savedItems.length === 0) return;
+    const loadedIds = new Set(allMergedSpots.map(s => String(s.id).replace(/^unclaimed-/, '')));
+    const missingUuids = savedItems
+      .filter(si => si.kind === 'spot')
+      .map(si => String(si.id).replace(/^unclaimed-/, ''))
+      .filter(id => Boolean(cloud.toValidUuid(id)) && !loadedIds.has(id) && !fetchedSavedSpotIdsRef.current.has(id));
+    if (missingUuids.length === 0) return;
+
+    missingUuids.forEach(id => fetchedSavedSpotIdsRef.current.add(id));
+    let cancelled = false;
+    supabase
+      .from('unclaimedspots')
+      .select('id, name, category, extra_categories, address, neighborhood, latitude, longitude, phone, website, thumbnail, gallery, rating, reviews_count, opening_hours, is_claimed, created_at')
+      .in('id', missingUuids)
+      .then(({ data }) => {
+        if (cancelled || !Array.isArray(data) || data.length === 0) return;
+        const rows = data.map((row) => ({
+          ...(unclaimedRowToSpot(row) as unknown as SpotItem),
+          isSavedOutsideSpot: !row.thumbnail && (!Array.isArray(row.gallery) || row.gallery.length === 0),
+        }));
+        setSpots(prev => {
+          const existing = new Set(prev.map(s => String(s.id).replace(/^unclaimed-/, '')));
+          const toAdd = rows.filter(r => !existing.has(String(r.id).replace(/^unclaimed-/, '')));
+          return toAdd.length > 0 ? [...toAdd, ...prev] : prev;
+        });
+      });
+    return () => { cancelled = true; };
+  }, [savedItems, allMergedSpots]);
+
   const [saveTarget, setSaveTarget] = useState<SaveTargetInfo | null>(null);
 
   const handleToggleSave = (item: any, kind: 'spot' | 'event' | 'offer' | 'thrift') => {
     if (!item || item.id === undefined || item.id === null) return;
+    if (kind === 'spot' && item.isOutsidePlace) {
+      requireAuth('save this spot', async () => {
+        const savedSpot = await ensureOutsideSpotSaved(item as SpotItem);
+        if (!savedSpot) return;
+        const title = savedSpot.title || 'Saved item';
+        const subtitle = savedSpot.address || savedSpot.neighborhood || '';
+        const image = savedSpot.img || savedSpot.images?.[0] || '';
+        setSaveTarget({ item: savedSpot, kind, title, subtitle, image });
+      });
+      return;
+    }
     const title = item.title || item.spotTitle || item.name || 'Saved item';
     const subtitle = item.address || item.neighborhood || item.location || item.businessName || '';
     const image = item.img || item.posterUrl || item.images?.[0] || item.spotImage || '';
@@ -2446,55 +2507,155 @@ export default function App() {
   };
 
   // Post Review with Images Handler
-  const handlePostReview = (spotId: number, review: Review) => {
-    requireAuth('leave a review', () => {
-      if (currentUserId) cloudWrite(() => cloud.insertReview(spotId, review, currentUserId));
-      setSpots(prev => prev.map(s => {
-        if (s.id === spotId) {
-          const existingReviews = (s.reviews || []).filter((r: any) => r.id !== 'rev-1');
-          const updatedReviews = [review, ...existingReviews];
-          const sumRatings = updatedReviews.reduce((sum, r) => sum + Number(r.rating || 0), 0);
-          const avgRating = (sumRatings / updatedReviews.length).toFixed(1);
+  const handlePostReview = (spotId: number | string, review: Review, spotHint?: SpotItem) => {
+    requireAuth('leave a review', async () => {
+      let targetSpot: SpotItem | undefined =
+        spotHint ||
+        allMergedSpots.find(s => String(s.id) === String(spotId)) ||
+        (selectedSpotModal && String(selectedSpotModal.id) === String(spotId) ? selectedSpotModal : undefined);
 
-          // Append review images into spot images gallery
-          const existingImages = (s.images && s.images.length > 0) ? s.images : [s.img];
-          const newImages = review.images ? [...existingImages, ...review.images] : existingImages;
+      let resolvedId: number | string = spotId;
+      if (targetSpot?.isOutsidePlace) {
+        const promoted = await ensureOutsideSpotSaved(targetSpot);
+        if (!promoted) return;
+        targetSpot = promoted;
+        resolvedId = promoted.id;
+      }
 
-          const updatedSpot = {
-            ...s,
-            rating: avgRating,
-            reviewCount: updatedReviews.length,
-            reviews: updatedReviews,
-            images: newImages
-          };
+      if (currentUserId) {
+        cloudWrite(() => cloud.insertReview(resolvedId, review, currentUserId));
+      }
 
-          if (selectedSpotModal?.id === spotId) {
-            setSelectedSpotModal(updatedSpot);
-          }
+      const mergeReviewIntoSpot = (s: SpotItem): SpotItem => {
+        const existingReviews = (s.reviews || []).filter((r: any) => r.id !== 'rev-1');
+        const updatedReviews = [review, ...existingReviews];
+        const sumRatings = updatedReviews.reduce((sum, r) => sum + Number(r.rating || 0), 0);
+        const avgRating = (sumRatings / updatedReviews.length).toFixed(1);
+        const existingImages = (s.images && s.images.length > 0) ? s.images : [s.img].filter(Boolean);
+        const newImages = review.images ? [...existingImages, ...review.images] : existingImages;
+        const primaryImg = s.img || newImages[0] || '';
+        return {
+          ...s,
+          img: primaryImg,
+          hasRealPhoto: Boolean(primaryImg),
+          rating: avgRating,
+          reviewCount: updatedReviews.length,
+          reviews: updatedReviews,
+          images: newImages
+        };
+      };
 
-          return updatedSpot;
+      setSpots(prev => {
+        const found = prev.some(s => String(s.id) === String(resolvedId));
+        if (found) {
+          return prev.map(s => (String(s.id) === String(resolvedId) ? mergeReviewIntoSpot(s) : s));
         }
-        return s;
-      }));
+        if (targetSpot) {
+          return [mergeReviewIntoSpot({ ...targetSpot, id: resolvedId }), ...prev];
+        }
+        return prev;
+      });
 
+      setSelectedSpotModal(prev => {
+        if (!prev) return prev;
+        if (String(prev.id) === String(spotId) || String(prev.id) === String(resolvedId)) {
+          return mergeReviewIntoSpot({ ...(targetSpot || prev), id: resolvedId });
+        }
+        return prev;
+      });
     });
   };
 
-  // Add Spot Image Handler
-  const handleAddSpotImage = (spotId: number, imgUrl: string) => {
-    requireAuth('leave a review', () => {
-      setSpots(prev => prev.map(s => {
-        if (s.id === spotId) {
-          const currentImages = s.images || [s.img];
-          const updatedSpot = { ...s, images: [...currentImages, imgUrl] };
-          if (selectedSpotModal?.id === spotId) {
-            setSelectedSpotModal(updatedSpot);
+  // Add Spot Images Handler (promotes outside spots first and uploads to Supabase Storage)
+  const handleAddSpotImages = (spotId: number | string, imgUrls: string[], spotHint?: SpotItem) => {
+    if (!imgUrls || imgUrls.length === 0) return;
+    requireAuth('add spot photos', async () => {
+      let targetSpot: SpotItem | undefined =
+        spotHint ||
+        allMergedSpots.find(s => String(s.id) === String(spotId)) ||
+        (selectedSpotModal && String(selectedSpotModal.id) === String(spotId) ? selectedSpotModal : undefined);
+
+      let resolvedId: number | string = spotId;
+      if (targetSpot?.isOutsidePlace) {
+        const promoted = await ensureOutsideSpotSaved(targetSpot);
+        if (!promoted) return;
+        targetSpot = promoted;
+        resolvedId = promoted.id;
+      }
+
+      let uploadedUrls = imgUrls;
+      if (currentUserId && Boolean(cloud.toValidUuid(currentUserId))) {
+        try {
+          const uploaded = await cloud.uploadImagesDeep(imgUrls, currentUserId);
+          if (Array.isArray(uploaded) && uploaded.length > 0) {
+            uploadedUrls = uploaded;
           }
-          return updatedSpot;
+        } catch (err) {
+          console.warn('Spot photo upload failed:', err);
         }
-        return s;
-      }));
+      }
+
+      const appendImagesToSpot = (s: SpotItem): SpotItem => {
+        const existingImages = (s.images && s.images.length > 0) ? s.images : [s.img].filter(Boolean);
+        const merged = Array.from(new Set([...existingImages, ...uploadedUrls]));
+        const cover = s.img || merged[0] || '';
+        return {
+          ...s,
+          img: cover,
+          hasRealPhoto: Boolean(cover),
+          images: merged,
+          photos: merged,
+        };
+      };
+
+      const finalSpotHolder: { spot: SpotItem | null } = { spot: targetSpot ? appendImagesToSpot({ ...targetSpot, id: resolvedId }) : null };
+      setSpots(prev => {
+        const found = prev.some(s => String(s.id) === String(resolvedId));
+        if (found) {
+          return prev.map(s => {
+            if (String(s.id) !== String(resolvedId)) return s;
+            const next = appendImagesToSpot(s);
+            finalSpotHolder.spot = next;
+            return next;
+          });
+        }
+        if (finalSpotHolder.spot) {
+          return [finalSpotHolder.spot, ...prev];
+        }
+        return prev;
+      });
+
+      setSelectedSpotModal(prev => {
+        if (!prev) return prev;
+        if (String(prev.id) === String(spotId) || String(prev.id) === String(resolvedId)) {
+          const next = appendImagesToSpot({ ...(targetSpot || prev), id: resolvedId });
+          if (!finalSpotHolder.spot) finalSpotHolder.spot = next;
+          return next;
+        }
+        return prev;
+      });
+
+      const dbId = String(resolvedId).replace(/^unclaimed-/, '');
+      if (isSupabaseConfigured && Boolean(cloud.toValidUuid(dbId))) {
+        const gallery = finalSpotHolder.spot?.images || uploadedUrls;
+        const thumbnail = finalSpotHolder.spot?.img || gallery[0] || null;
+        try {
+          await supabase
+            .from('unclaimedspots')
+            .update({ ...(thumbnail ? { thumbnail } : {}), gallery })
+            .eq('id', dbId);
+        } catch {
+          // Best-effort DB gallery sync
+        }
+      }
+
+      showToast(uploadedUrls.length === 1 ? 'Photo added to spot!' : `${uploadedUrls.length} photos added to spot!`, { type: 'success' });
     });
+  };
+
+  // Single-image wrapper
+  const handleAddSpotImage = (spotId: number | string, imgUrl: string, spotHint?: SpotItem) => {
+    handleAddSpotImages(spotId, [imgUrl], spotHint);
   };
 
   // Open Cinema Showtimes Link
@@ -2671,9 +2832,15 @@ export default function App() {
   };
 
   // Plan a Date workflow
-  const handlePlanDateFromSpot = (spot: SpotItem, chatId?: string | null) => {
+  const handlePlanDateFromSpot = async (spot: SpotItem, chatId?: string | null) => {
+    let resolved = spot;
+    if (spot.isOutsidePlace) {
+      const promoted = await ensureOutsideSpotSaved(spot);
+      if (!promoted) return;
+      resolved = promoted;
+    }
     setSelectedSpotModal(null);
-    setDatePlanningSpot(spot);
+    setDatePlanningSpot(resolved);
     setPlanDateChatId(chatId ?? null);
     setIsPlanDateModalOpen(true);
   };
@@ -3140,6 +3307,8 @@ export default function App() {
               onPlanDateFromSpot={(spot) => requireAuth('send messages', () => handlePlanDateFromSpot(spot))}
               onPostReview={handlePostReview}
               onAddSpotImage={handleAddSpotImage}
+              onAddSpotImages={handleAddSpotImages}
+              onRequireAuth={requireAuth}
               selectedEvent={selectedEventModal}
               onCloseEventModal={handleCloseEventModal}
               onToggleGoing={handleToggleGoing}
@@ -3157,7 +3326,16 @@ export default function App() {
                 setIsPlanDateModalOpen(false);
                 setDatePlanningSpot(null);
               }}
-              onSelectSpotForDate={(spot) => setDatePlanningSpot(spot)}
+              onSelectSpotForDate={(spot) => {
+                if (spot.isOutsidePlace) {
+                  requireAuth('send messages', async () => {
+                    const resolved = await ensureOutsideSpotSaved(spot);
+                    if (resolved) setDatePlanningSpot(resolved);
+                  });
+                } else {
+                  setDatePlanningSpot(spot);
+                }
+              }}
               datePlanningSpot={datePlanningSpot}
               onConfirmDateInvite={handleConfirmDateInvite}
               isCreateGroupOpen={isCreateGroupOpen}

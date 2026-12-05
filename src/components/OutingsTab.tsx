@@ -38,8 +38,10 @@ import { resolveLocationTextCoords } from '../lib/geo.ts';
 import { formatKm, hasRealCoords, haversineKm, useNearYou } from '../lib/spotRanking.ts';
 import { VerifiedBadge } from './VerifiedBadge.tsx';
 import { RadaAreaCombobox, RadaDatePicker, RadaSelect, RadaTimePicker } from './RadaPickers.tsx';
-import { SPOT_CATEGORIES, spotInCategory, resolveSpotCategory } from '../lib/spotCategories.ts';
+import { SPOT_CATEGORIES, spotInCategory, resolveSpotCategory, getSpotCategoryIds } from '../lib/spotCategories.ts';
 import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
+import { useOutsidePlacesFallback, persistOutsideSpot } from '../lib/outsideSpots.ts';
+import { SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 import { fetchMySavedOutingIds, toggleOutingSave, fetchOutingSaveCounts } from '../lib/outingSaves';
 import {
   attendeeCeiling,
@@ -697,6 +699,8 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
     return near.active ? list : sortOutingsByPromotion(list, (p) => p.id, outingRanks);
   }, [outings, spots, selectedLocation, selectedCategory, searchQuery, outingRanks, savedOnly, savedIds, near.active, near.origin, near.radiusKm, distanceByOutingId]);
 
+  const [selectedOutsideSpot, setSelectedOutsideSpot] = useState<SpotItem | null>(null);
+
   // Spots search inside Host modal
   const filteredSpotsForHosting = useMemo(() => {
     if (!spotSearchQuery.trim()) return sortTrending(spots).slice(0, 10);
@@ -708,9 +712,26 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
     }).slice(0, 10);
   }, [spots, spotSearchQuery]);
 
+  const {
+    dbExtraSpots: hostDbExtraSpots,
+    outsideSpots: hostOutsideSpots,
+    loadingOutside: loadingHostOutside,
+  } = useOutsidePlacesFallback({
+    query: spotSearchQuery,
+    ourMatchedSpots: filteredSpotsForHosting,
+    enabled: isHostModalOpen && venueMode === 'catalog' && spotSearchQuery.trim().length >= 2,
+    knownOrigin: near.status === 'ready' ? near.origin : null,
+  });
+
+  const combinedHostSpots = useMemo(() => {
+    if (hostDbExtraSpots.length === 0) return filteredSpotsForHosting;
+    return [...filteredSpotsForHosting, ...hostDbExtraSpots].slice(0, 12);
+  }, [filteredSpotsForHosting, hostDbExtraSpots]);
+
   const selectedSpot = useMemo(() => {
-    return spots.find(s => s.id === selectedSpotId) || spots[0];
-  }, [spots, selectedSpotId]);
+    if (selectedOutsideSpot) return selectedOutsideSpot;
+    return combinedHostSpots.find(s => s.id === selectedSpotId) || spots.find(s => s.id === selectedSpotId) || combinedHostSpots[0] || spots[0];
+  }, [selectedOutsideSpot, combinedHostSpots, spots, selectedSpotId]);
 
   // Format date readable
   const formatOutingDate = (dateStr: string, timeStr?: string) => {
@@ -860,12 +881,23 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
 
     setIsSubmitting(true);
     try {
-      const spotTitle = isCustom ? customSpotTitle.trim() : selectedSpot.title;
-      const spotAddress = isCustom ? (customSpotAddress.trim() || 'Nairobi Area') : selectedSpot.address;
-      const spotCategory = isCustom ? customSpotCategory : selectedSpot.category;
+      let resolvedSpot = selectedSpot;
+      if (!isCustom && selectedSpot?.isOutsidePlace) {
+        const res = await persistOutsideSpot(selectedSpot);
+        if (!res.uuid) {
+          showToast(res.error || 'Could not save this place. Please try again.');
+          setIsSubmitting(false);
+          return;
+        }
+        resolvedSpot = res.spot;
+      }
+
+      const spotTitle = isCustom ? customSpotTitle.trim() : resolvedSpot.title;
+      const spotAddress = isCustom ? (customSpotAddress.trim() || 'Nairobi Area') : (resolvedSpot.address || resolvedSpot.neighborhood || '');
+      const spotCategory = isCustom ? customSpotCategory : resolvedSpot.category;
       const spotImage = isCustom
         ? (customSpotImage.trim() || getCategoryFallbackImage(customSpotCategory))
-        : (selectedSpot.img || selectedSpot.images?.[0] || getCategoryFallbackImage(selectedSpot.category));
+        : (resolvedSpot.img || resolvedSpot.images?.[0] || getCategoryFallbackImage(resolvedSpot.category));
 
       const newPlan: OutingPlan = {
         id: `out-${Date.now()}`,
@@ -874,7 +906,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
         hostAvatar: currentUserProfile.avatar || '',
         hostHandle: currentUserProfile.handle || '@host',
         isHostVerified: currentUserProfile.is_verified === true, // RADA-approved only; the database re-checks this on save
-        spotId: isCustom ? undefined : selectedSpot.id,
+        spotId: isCustom ? undefined : resolvedSpot.id,
         spotTitle,
         spotAddress,
         spotImage,
@@ -898,6 +930,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
       setCustomSpotTitle('');
       setCustomSpotAddress('');
       setCustomSpotImage('');
+      setSelectedOutsideSpot(null);
       setVenueMode('catalog');
     } catch (err: any) {
       showToast(err?.message || 'Could not publish outing plan');
@@ -1377,37 +1410,97 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                       </div>
 
                       <div className="flex gap-2.5 overflow-x-auto hide-scrollbar -mx-5 px-5 py-1 snap-x">
-                        {filteredSpotsForHosting.map((spot) => {
-                          const isSelected = selectedSpotId === spot.id;
+                        {combinedHostSpots.map((spot) => {
+                          const isSelected = !selectedOutsideSpot && selectedSpotId === spot.id;
                           return (
                             <button
                               type="button"
                               key={spot.id}
-                              onClick={() => setSelectedSpotId(spot.id)}
+                              onClick={() => {
+                                setSelectedOutsideSpot(null);
+                                setSelectedSpotId(spot.id);
+                              }}
                               className={`w-40 shrink-0 snap-start text-left rounded-2xl overflow-hidden border transition active:scale-[0.98] cursor-pointer ${
                                 isSelected
                                   ? 'border-[#E0533C] ring-2 ring-[#E0533C]/30 bg-[#E0533C]/[0.06]'
                                   : 'border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.04]'
                               }`}
                             >
-                              <div
-                                className="h-20 bg-cover bg-center bg-slate-100 dark:bg-white/[0.06] relative"
-                                style={{ backgroundImage: `url('${optimizedUrl(spot.img || '', 320)}')` }}
-                              >
-                                {isSelected && (
-                                  <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#E0533C] text-white flex items-center justify-center shadow-sm">
-                                    <Check className="w-3 h-3 stroke-[3]" />
-                                  </span>
-                                )}
-                              </div>
+                              {spot.img ? (
+                                <div
+                                  className="h-20 bg-cover bg-center bg-slate-100 dark:bg-white/[0.06] relative"
+                                  style={{ backgroundImage: `url('${optimizedUrl(spot.img, 320)}')` }}
+                                >
+                                  {isSelected && (
+                                    <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#E0533C] text-white flex items-center justify-center shadow-sm">
+                                      <Check className="w-3 h-3 stroke-[3]" />
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <SpotCategoryPlaceholder category={getSpotCategoryIds(spot)[0] || spot.category} compact className="h-20 relative">
+                                  {isSelected && (
+                                    <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#E0533C] text-white flex items-center justify-center shadow-sm">
+                                      <Check className="w-3 h-3 stroke-[3]" />
+                                    </span>
+                                  )}
+                                </SpotCategoryPlaceholder>
+                              )}
                               <div className="p-2.5">
                                 <h4 className="font-extrabold text-[12px] truncate">{spot.title}</h4>
-                                <p className="text-[11px] text-slate-500 truncate">{spot.neighborhood}</p>
+                                <p className="text-[11px] text-slate-500 truncate">{spot.neighborhood || spot.address}</p>
                               </div>
                             </button>
                           );
                         })}
                       </div>
+
+                      {spotSearchQuery.trim().length >= 2 && combinedHostSpots.length < 5 && (loadingHostOutside || hostOutsideSpots.length > 0) && (
+                        <div className="space-y-2 pt-1">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                              More places
+                            </span>
+                            {loadingHostOutside && hostOutsideSpots.length === 0 && (
+                              <span className="text-[10px] font-bold text-slate-400">Searching...</span>
+                            )}
+                          </div>
+                          {hostOutsideSpots.length > 0 && (
+                            <div className="flex gap-2.5 overflow-x-auto hide-scrollbar -mx-5 px-5 py-1 snap-x">
+                              {hostOutsideSpots.map((spot) => {
+                                const isSelected = selectedOutsideSpot?.id === spot.id;
+                                return (
+                                  <button
+                                    type="button"
+                                    key={spot.id}
+                                    onClick={() => setSelectedOutsideSpot(spot)}
+                                    className={`w-40 shrink-0 snap-start text-left rounded-2xl overflow-hidden border transition active:scale-[0.98] cursor-pointer ${
+                                      isSelected
+                                        ? 'border-[#E0533C] ring-2 ring-[#E0533C]/30 bg-[#E0533C]/[0.06]'
+                                        : 'border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.04]'
+                                    }`}
+                                  >
+                                    <SpotCategoryPlaceholder category={getSpotCategoryIds(spot)[0] || spot.category} compact className="h-20 relative">
+                                      <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-black/70 text-white text-[8px] font-black">
+                                        Not on RADA yet
+                                      </span>
+                                      {isSelected && (
+                                        <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#E0533C] text-white flex items-center justify-center shadow-sm">
+                                          <Check className="w-3 h-3 stroke-[3]" />
+                                        </span>
+                                      )}
+                                    </SpotCategoryPlaceholder>
+                                    <div className="p-2.5">
+                                      <h4 className="font-extrabold text-[12px] truncate">{spot.title}</h4>
+                                      <p className="text-[11px] text-slate-500 truncate">{spot.address || spot.neighborhood || spot.category}</p>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       <div className="flex items-center justify-between gap-3">
                         <p className="text-[12px] text-slate-500 dark:text-slate-400 min-w-0 truncate">

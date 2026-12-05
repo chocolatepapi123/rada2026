@@ -16,6 +16,8 @@ import { pickSessionTopTen, getCurrentWeekRangeLabel } from '../lib/topTen.ts';
 import { SingleSlideCarousel } from './SingleSlideCarousel.tsx';
 import { SpotCategoryBadge, SpotCategoryTile } from './SpotCategoryBadge.tsx';
 import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
+import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
+import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 
 interface SpotsExplorerProps {
   categoryKey?: string | null;
@@ -160,7 +162,7 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
   // Top 10 reflects category + search (independent of budget filter placed below Top 10)
   const categoryMatchedSpots = useMemo(() => {
     const result = spots.filter(s => {
-      if (isStockSpotImage(s.img)) return false;
+      if (isStockSpotImage(s.img) && !s.isSavedOutsideSpot) return false;
       if (effectiveCat && !isAllKey(effectiveCat) && effectiveCat !== 'spots') {
         if (!spotInCategory(s, effectiveCat)) return false;
       }
@@ -180,6 +182,24 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
     if (selectedBudget === 'all') return categoryMatchedSpots;
     return categoryMatchedSpots.filter(s => resolveSpotBudget(s) === selectedBudget);
   }, [categoryMatchedSpots, selectedBudget]);
+
+  const { dbExtraSpots, outsideSpots, loadingOutside } = useOutsidePlacesFallback({
+    query,
+    ourMatchedSpots: filteredSpots,
+    enabled: query.trim().length >= 2,
+  });
+
+  const combinedSpots = useMemo(() => {
+    if (dbExtraSpots.length === 0) return filteredSpots;
+    const extras = dbExtraSpots.filter(s => {
+      if (effectiveCat && !isAllKey(effectiveCat) && effectiveCat !== 'spots') {
+        if (!spotInCategory(s, effectiveCat)) return false;
+      }
+      if (selectedBudget !== 'all' && resolveSpotBudget(s) !== selectedBudget) return false;
+      return true;
+    });
+    return extras.length > 0 ? [...filteredSpots, ...extras] : filteredSpots;
+  }, [filteredSpots, dbExtraSpots, effectiveCat, selectedBudget]);
 
   const weekLabel = useMemo(() => getCurrentWeekRangeLabel(), []);
   const topTenSpots = useMemo(() => {
@@ -406,7 +426,7 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
       </div>
 
       {/* 2-Column Spots Catalogue with small relevant info */}
-      {filteredSpots.length === 0 ? (
+      {combinedSpots.length === 0 && outsideSpots.length === 0 && !loadingOutside ? (
         <div className="bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-dashed border-slate-300 dark:border-slate-800 rounded-3xl p-8 text-center space-y-3">
           <Compass className="w-8 h-8 mx-auto" style={{ color: screenAccent.color }} />
           <h4 className="font-extrabold text-sm text-slate-900 dark:text-slate-100">No spots found matching your search</h4>
@@ -425,9 +445,9 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
             Show All Places
           </button>
         </div>
-      ) : (
+      ) : combinedSpots.length > 0 ? (
         <div className="grid grid-cols-2 gap-2.5">
-          {filteredSpots.slice(0, visibleCount).map((spot) => {
+          {combinedSpots.slice(0, visibleCount).map((spot) => {
             const saved = isSaved(spot.id);
             const reviewCount = spot.reviews?.length ?? (spot.reviewCount || 0);
             const hasReviews = reviewCount > 0 && Boolean(spot.rating);
@@ -448,9 +468,12 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
                 <div>
                   <div
                     className="h-28 rounded-xl mb-2 bg-cover bg-center relative overflow-hidden bg-slate-200 dark:bg-slate-800"
-                    style={{ backgroundImage: `url('${spot.img}')` }}
+                    style={spot.img ? { backgroundImage: `url('${spot.img}')` } : undefined}
                   >
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/10" />
+                    {!spot.img && (
+                      <SpotCategoryPlaceholder category={primaryCatId} compact className="w-full h-full" />
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/10 pointer-events-none" />
 
                     {/* Admin Delete shortcut */}
                     {isAdmin && (
@@ -555,10 +578,10 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
             );
           })}
         </div>
-      )}
+      ) : null}
 
       {/* Load More Button */}
-      {visibleCount < filteredSpots.length && (
+      {visibleCount < combinedSpots.length && (
         <div className="pt-2 text-center">
           <button
             type="button"
@@ -568,6 +591,19 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
             Load more
           </button>
         </div>
+      )}
+
+      {/* Outside places fallback when fewer than 5 RADAA spots match */}
+      {query.trim().length >= 2 && combinedSpots.length < 5 && (
+        <OutsidePlacesSection
+          places={outsideSpots}
+          loading={loadingOutside}
+          savedItems={savedItems}
+          onToggleSave={onToggleSave}
+          onOpenSpot={onOpenSpot}
+          layout="grid"
+          ctaLabel={forDate ? 'Pick venue' : 'View Details'}
+        />
       )}
     </div>
   );

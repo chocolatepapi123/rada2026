@@ -22,9 +22,9 @@ const POLICY: Record<string, string> = {
 };
 
 export const SpotDetailSections: React.FC<{ spot: any }> = ({ spot }) => {
-  const row = useSpotDetails(spot?.id);
+  const row = useSpotDetails(spot?.isOutsidePlace ? null : spot?.id);
   const [showAllMenu, setShowAllMenu] = useState(false);
-  if (!row) return null;
+  if (!row || spot?.isOutsidePlace) return null;
   const cat = spot?.category;
 
   const menuItems = arr(row.menu_items).filter(m => m?.name);

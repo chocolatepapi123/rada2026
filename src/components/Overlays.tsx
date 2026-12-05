@@ -50,7 +50,8 @@ import {
   Video,
   Copy,
   Pencil,
-  Ticket
+  Ticket,
+  Camera
 } from 'lucide-react';
 import { 
   SpotItem, 
@@ -83,6 +84,9 @@ import { deduplicateAndLimitPhotos, readFilesAsDataUrls } from '../utils/mediaUt
 import { AdminConfirmModal } from './AdminConfirmModal.tsx';
 import { ReviewReplyBlock } from './RetentionBits';
 import { SpotCategoryBadge } from './SpotCategoryBadge.tsx';
+import { safeExternalWebsite } from '../lib/outsideSpots.ts';
+import { getSpotCategoryIds } from '../lib/spotCategories.ts';
+import { SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 
 interface OverlaysProps {
   // Overlays state
@@ -101,8 +105,10 @@ interface OverlaysProps {
   selectedSpot: SpotItem | null;
   onCloseSpotModal: () => void;
   onPlanDateFromSpot: (spot: SpotItem) => void;
-  onPostReview: (spotId: number, review: Review) => void;
-  onAddSpotImage: (spotId: number, imgUrl: string) => void;
+  onPostReview: (spotId: number | string, review: Review, spotHint?: SpotItem) => void;
+  onAddSpotImage: (spotId: number | string, imgUrl: string, spotHint?: SpotItem) => void;
+  onAddSpotImages?: (spotId: number | string, imgUrls: string[], spotHint?: SpotItem) => void;
+  onRequireAuth?: (actionName: string, actionCallback: () => void) => void;
 
   // Event View Modal
   selectedEvent: EventItem | null;
@@ -190,6 +196,8 @@ export const Overlays: React.FC<OverlaysProps> = ({
   onPlanDateFromSpot,
   onPostReview,
   onAddSpotImage,
+  onAddSpotImages,
+  onRequireAuth,
   selectedEvent,
   onCloseEventModal,
   onToggleGoing,
@@ -233,14 +241,74 @@ export const Overlays: React.FC<OverlaysProps> = ({
   const [planEvent, setPlanEvent] = useState<EventItem | null>(null);
   const [isLegalHelpOpen, setIsLegalHelpOpen] = useState(false);
 
-  // Spot Active Photo Index
+  // Spot Active Photo Index & direct photo upload
   const [activeSpotImgIndex, setActiveSpotImgIndex] = useState(0);
+  const spotPhotoInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Review Submission State with Deduplication Guard & 5-photo limit
   const [showReviewForm, setShowReviewForm] = useState(false);
   const [newReviewRating, setNewReviewRating] = useState(5);
   const [newReviewText, setNewReviewText] = useState('');
   const [reviewPhotos, setReviewPhotos] = useState<string[]>([]);
+
+  useEffect(() => {
+    setActiveSpotImgIndex(0);
+    setShowReviewForm(false);
+    setNewReviewText('');
+    setReviewPhotos([]);
+  }, [selectedSpot?.id]);
+
+  const handleDirectSpotPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0 || !selectedSpot) {
+      e.target.value = '';
+      return;
+    }
+    try {
+      const dataUrls = await readFilesAsDataUrls(files);
+      const existing = (selectedSpot.images && selectedSpot.images.length > 0)
+        ? selectedSpot.images
+        : [selectedSpot.img].filter(Boolean);
+      const result = deduplicateAndLimitPhotos(existing, dataUrls, 10);
+      const added = dataUrls.filter((u) => !existing.includes(u)).slice(0, result.addedCount || dataUrls.length);
+      if (added.length === 0) {
+        showToast(result.exceededLimit ? 'Maximum 10 photos reached for this spot.' : 'Photo already added.');
+        return;
+      }
+      if (onAddSpotImages) {
+        onAddSpotImages(selectedSpot.id, added, selectedSpot);
+      } else {
+        added.forEach((url) => onAddSpotImage(selectedSpot.id, url, selectedSpot));
+      }
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const triggerSpotAddPhotos = () => {
+    if (!selectedSpot) return;
+    const openPicker = () => spotPhotoInputRef.current?.click();
+    if (onRequireAuth) {
+      onRequireAuth('add spot photos', openPicker);
+    } else {
+      openPicker();
+    }
+  };
+
+  const triggerOpenReviewForm = (nextOpen?: boolean) => {
+    if (!selectedSpot) return;
+    const targetOpen = nextOpen ?? !showReviewForm;
+    if (!targetOpen) {
+      setShowReviewForm(false);
+      return;
+    }
+    const openForm = () => setShowReviewForm(true);
+    if (onRequireAuth) {
+      onRequireAuth('leave a review', openForm);
+    } else {
+      openForm();
+    }
+  };
 
   const handleReviewPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -281,10 +349,12 @@ export const Overlays: React.FC<OverlaysProps> = ({
     [offers, activePromos]
   );
 
-  // Spot analytics: one view per spot per session.
+  // Spot analytics: one view per spot per session (skip DB writes for outside places).
   useEffect(() => {
-    if (selectedSpot?.id !== undefined && selectedSpot?.id !== null) track('view', 'spot', selectedSpot.id);
-  }, [selectedSpot?.id]);
+    if (selectedSpot?.id !== undefined && selectedSpot?.id !== null && !selectedSpot.isOutsidePlace) {
+      track('view', 'spot', selectedSpot.id);
+    }
+  }, [selectedSpot?.id, selectedSpot?.isOutsidePlace]);
 
   const handleSubmitReview = (e: React.FormEvent) => {
     e.preventDefault();
@@ -305,7 +375,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
       images: reviewPhotos.length > 0 ? reviewPhotos : undefined
     };
 
-    onPostReview(selectedSpot.id, review);
+    onPostReview(selectedSpot.id, review, selectedSpot);
     setNewReviewText('');
     setReviewPhotos([]);
     setShowReviewForm(false);
@@ -492,7 +562,17 @@ export const Overlays: React.FC<OverlaysProps> = ({
           </div>
 
           <div className="max-w-lg mx-auto w-full p-4 space-y-5 flex-1 text-xs pb-20">
-            {/* Multi-Photo Carousel Hero */}
+            {/* Hidden input for Spot Hub "Add photos" action */}
+            <input
+              ref={spotPhotoInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={handleDirectSpotPhotoUpload}
+            />
+
+            {/* Multi-Photo Carousel Hero (or category-coloured placeholder when no photos) */}
             {(() => {
               const rawImages = (selectedSpot.images && selectedSpot.images.length > 0)
                 ? selectedSpot.images
@@ -501,53 +581,89 @@ export const Overlays: React.FC<OverlaysProps> = ({
               const safeIndex = allImages.length > 0 ? activeSpotImgIndex % allImages.length : 0;
               const currentHeroImg = allImages[safeIndex] || selectedSpot.img || '';
               const isSpotSaved = savedItems.some(s => String(s.id) === String(selectedSpot.id) && s.kind === 'spot');
+              const primaryCatId = getSpotCategoryIds(selectedSpot)[0] || selectedSpot.category;
 
-              return (
-                <div className="space-y-2">
-                  <div
-                    className="h-64 rounded-3xl bg-cover bg-center relative shadow-md transition-all duration-300"
-                    style={{ backgroundImage: `url('${currentHeroImg}')` }}
+              const heroOverlays = (
+                <>
+                  {/* Top Save Icon on Spot Image */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleSave?.(selectedSpot, 'spot');
+                    }}
+                    className={`absolute top-3 left-3 z-10 w-9 h-9 rounded-full flex items-center justify-center backdrop-blur-md transition shadow-md cursor-pointer ${
+                      isSpotSaved
+                        ? 'bg-[#E0533C] text-white ring-2 ring-white/50'
+                        : 'bg-black/60 hover:bg-black/85 text-white'
+                    }`}
+                    title={isSpotSaved ? 'Manage Saved Collection' : 'Save to Collection'}
                   >
-                    {/* Top Save Icon on Spot Image */}
+                    <Bookmark className={`w-4 h-4 ${isSpotSaved ? 'fill-white' : ''}`} />
+                  </button>
+
+                  {selectedSpot.isOutsidePlace && (
+                    <span className="absolute top-3 right-3 z-10 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md text-white text-[10px] font-black tracking-tight shadow-xs">
+                      Not on RADA yet
+                    </span>
+                  )}
+
+                  {!selectedSpot.isOutsidePlace && selectedSpot.price && (
+                    <span className="absolute top-3 right-3 bg-black/75 backdrop-blur-md text-white text-[10px] font-black px-2.5 py-1 rounded-lg">
+                      {selectedSpot.price}
+                    </span>
+                  )}
+
+                  {(() => {
+                    const revCount = (selectedSpot.reviews && selectedSpot.reviews.length > 0)
+                      ? selectedSpot.reviews.length
+                      : (selectedSpot.reviewCount || 0);
+                    const hasReviews = revCount > 0;
+                    return (
+                      <span className="absolute bottom-3 left-3 z-10 bg-white/90 dark:bg-black/90 backdrop-blur-md text-slate-900 dark:text-white text-[10px] font-black px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-xs">
+                        <Star className={`w-3.5 h-3.5 ${hasReviews ? 'fill-amber-400 text-amber-400' : 'text-slate-400'}`} />
+                        <span>{hasReviews ? `${selectedSpot.rating} (${revCount} ${revCount === 1 ? 'review' : 'reviews'})` : 'No reviews yet'}</span>
+                      </span>
+                    );
+                  })()}
+
+                  {allImages.length > 1 ? (
+                    <span className="absolute bottom-3 right-3 bg-black/60 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-md">
+                      {safeIndex + 1} / {allImages.length} photos
+                    </span>
+                  ) : (
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onToggleSave?.(selectedSpot, 'spot');
+                        triggerSpotAddPhotos();
                       }}
-                      className={`absolute top-3 left-3 z-10 w-9 h-9 rounded-full flex items-center justify-center backdrop-blur-md transition shadow-md cursor-pointer ${
-                        isSpotSaved
-                          ? 'bg-[#E0533C] text-white ring-2 ring-white/50'
-                          : 'bg-black/60 hover:bg-black/85 text-white'
-                      }`}
-                      title={isSpotSaved ? 'Manage Saved Collection' : 'Save to Collection'}
+                      className="absolute bottom-3 right-3 z-10 bg-black/65 hover:bg-black/85 backdrop-blur-md text-white text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 transition cursor-pointer shadow-xs"
                     >
-                      <Bookmark className={`w-4 h-4 ${isSpotSaved ? 'fill-white' : ''}`} />
+                      <Camera className="w-3 h-3" />
+                      <span>Add photos</span>
                     </button>
+                  )}
+                </>
+              );
 
-                    {selectedSpot.price && (
-                      <span className="absolute top-3 right-3 bg-black/75 backdrop-blur-md text-white text-[10px] font-black px-2.5 py-1 rounded-lg">
-                        {selectedSpot.price}
-                      </span>
-                    )}
-                    {(() => {
-                      const revCount = (selectedSpot.reviews && selectedSpot.reviews.length > 0)
-                        ? selectedSpot.reviews.length
-                        : (selectedSpot.reviewCount || 0);
-                      const hasReviews = revCount > 0;
-                      return (
-                        <span className="absolute bottom-3 left-3 bg-white/90 dark:bg-black/90 backdrop-blur-md text-slate-900 dark:text-white text-[10px] font-black px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-xs">
-                          <Star className={`w-3.5 h-3.5 ${hasReviews ? 'fill-amber-400 text-amber-400' : 'text-slate-400'}`} />
-                          <span>{hasReviews ? `${selectedSpot.rating} (${revCount} ${revCount === 1 ? 'review' : 'reviews'})` : 'No reviews yet'}</span>
-                        </span>
-                      );
-                    })()}
-                    {allImages.length > 1 && (
-                      <span className="absolute bottom-3 right-3 bg-black/60 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-md">
-                        {safeIndex + 1} / {allImages.length} photos
-                      </span>
-                    )}
-                  </div>
+              return (
+                <div className="space-y-2">
+                  {allImages.length > 0 ? (
+                    <div
+                      className="h-64 rounded-3xl bg-cover bg-center relative shadow-md transition-all duration-300"
+                      style={{ backgroundImage: `url('${currentHeroImg}')` }}
+                    >
+                      {heroOverlays}
+                    </div>
+                  ) : (
+                    <SpotCategoryPlaceholder
+                      category={primaryCatId}
+                      className="h-64 rounded-3xl relative shadow-md"
+                    >
+                      {heroOverlays}
+                    </SpotCategoryPlaceholder>
+                  )}
 
                   {/* Thumbnail Row if Multiple Images */}
                   {allImages.length > 1 && (
@@ -575,6 +691,11 @@ export const Overlays: React.FC<OverlaysProps> = ({
                   {selectedSpot.title}
                 </h2>
                 <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                  {selectedSpot.isOutsidePlace && (
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-900 text-white dark:bg-white/15 dark:text-slate-100">
+                      Not on RADA yet
+                    </span>
+                  )}
                   {selectedSpot.hasPendingClaim ? (
                     <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-800">
                       Proof Under Review
@@ -583,23 +704,31 @@ export const Overlays: React.FC<OverlaysProps> = ({
                   <SpotCategoryBadge category={selectedSpot.category} size="sm" />
                 </div>
               </div>
-              <p className="text-xs text-slate-500 flex items-center gap-1">
-                <MapPin className="w-3.5 h-3.5 text-[#E0533C]" />
-                <span>{selectedSpot.address}</span>
-              </p>
+              {selectedSpot.address?.trim() && (
+                <p className="text-xs text-slate-500 flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-[#E0533C]" />
+                  <span>{selectedSpot.address}</span>
+                </p>
+              )}
               {selectedSpot.exactLocationTag && (
                 <p className="text-xs text-[#E0533C] font-semibold flex items-center gap-1">
                   <span>Tag: {selectedSpot.exactLocationTag}</span>
                   {selectedSpot.landmark && <span className="text-slate-400">• Near {selectedSpot.landmark}</span>}
                 </p>
               )}
-              {selectedSpot.openingHours && (
-                <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Hours: {typeof selectedSpot.openingHours === 'string' ? selectedSpot.openingHours : (formatOpeningHours(selectedSpot.openingHours) || 'Open Daily')}</span>
-                </p>
-              )}
-              {selectedSpot.description && (
+              {(() => {
+                const hoursText = typeof selectedSpot.openingHours === 'string'
+                  ? selectedSpot.openingHours.trim()
+                  : formatOpeningHours(selectedSpot.openingHours);
+                if (!hoursText) return null;
+                return (
+                  <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Hours: {hoursText}</span>
+                  </p>
+                );
+              })()}
+              {selectedSpot.description?.trim() && (
                 <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed pt-1">
                   {selectedSpot.description}
                 </p>
@@ -618,7 +747,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
                   type="button"
                   onClick={() => {
                     showToast(`Opening Uber to ${selectedSpot.title}...`);
-                    window.open(`https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff[formatted_address]=${encodeURIComponent(selectedSpot.address)}`, '_blank');
+                    window.open(`https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff[formatted_address]=${encodeURIComponent(selectedSpot.address || selectedSpot.title)}`, '_blank');
                   }}
                   className="py-3 bg-black text-white hover:bg-slate-800 font-black rounded-2xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
                 >
@@ -716,47 +845,53 @@ export const Overlays: React.FC<OverlaysProps> = ({
             </div>
 
             {/* Direct Contact & Social Links Bar */}
-            {(selectedSpot.phone || selectedSpot.website || selectedSpot.instagram || selectedSpot.socialLinks?.website || selectedSpot.socialLinks?.instagram) && (
-              <div className="p-3 bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-2xl flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">Contact & Links</span>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {selectedSpot.phone && (
-                    <a
-                      href={`tel:${selectedSpot.phone}`}
-                      onClick={() => track('call', 'spot', selectedSpot.id)}
-                      className="px-2.5 py-1 rounded-xl bg-white dark:bg-[#121113] border border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-200 hover:text-[#E0533C] flex items-center gap-1.5 transition"
-                    >
-                      <Phone className="w-3 h-3 text-[#E0533C]" />
-                      <span>{selectedSpot.phone}</span>
-                    </a>
-                  )}
-                  {(selectedSpot.website || selectedSpot.socialLinks?.website) && (
-                    <a
-                      href={selectedSpot.website || selectedSpot.socialLinks?.website}
-                      onClick={() => track('website', 'spot', selectedSpot.id)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-2.5 py-1 rounded-xl bg-white dark:bg-[#121113] border border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-200 hover:text-[#E0533C] flex items-center gap-1.5 transition"
-                    >
-                      <Globe className="w-3 h-3 text-blue-500" />
-                      <span>Website</span>
-                    </a>
-                  )}
-                  {(selectedSpot.instagram || selectedSpot.socialLinks?.instagram) && (
-                    <a
-                      href={`https://instagram.com/${(selectedSpot.instagram || selectedSpot.socialLinks?.instagram || '').replace('@', '')}`}
-                      onClick={() => track('website', 'spot', selectedSpot.id)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-2.5 py-1 rounded-xl bg-white dark:bg-[#121113] border border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-200 hover:text-pink-600 flex items-center gap-1.5 transition"
-                    >
-                      <Instagram className="w-3 h-3 text-pink-500" />
-                      <span>{selectedSpot.instagram || selectedSpot.socialLinks?.instagram}</span>
-                    </a>
-                  )}
+            {(() => {
+              const phone = selectedSpot.phone?.trim() || '';
+              const safeWebsite = safeExternalWebsite(selectedSpot.website || selectedSpot.socialLinks?.website);
+              const instagram = (selectedSpot.instagram || selectedSpot.socialLinks?.instagram || '').trim();
+              if (!phone && !safeWebsite && !instagram) return null;
+              return (
+                <div className="p-3 bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-2xl flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">Contact & Links</span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {phone && (
+                      <a
+                        href={`tel:${phone}`}
+                        onClick={() => { if (!selectedSpot.isOutsidePlace) track('call', 'spot', selectedSpot.id); }}
+                        className="px-2.5 py-1 rounded-xl bg-white dark:bg-[#121113] border border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-200 hover:text-[#E0533C] flex items-center gap-1.5 transition"
+                      >
+                        <Phone className="w-3 h-3 text-[#E0533C]" />
+                        <span>{phone}</span>
+                      </a>
+                    )}
+                    {safeWebsite && (
+                      <a
+                        href={safeWebsite}
+                        onClick={() => { if (!selectedSpot.isOutsidePlace) track('website', 'spot', selectedSpot.id); }}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-xl bg-white dark:bg-[#121113] border border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-200 hover:text-[#E0533C] flex items-center gap-1.5 transition"
+                      >
+                        <Globe className="w-3 h-3 text-blue-500" />
+                        <span>Website</span>
+                      </a>
+                    )}
+                    {instagram && (
+                      <a
+                        href={`https://instagram.com/${instagram.replace('@', '')}`}
+                        onClick={() => { if (!selectedSpot.isOutsidePlace) track('website', 'spot', selectedSpot.id); }}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-xl bg-white dark:bg-[#121113] border border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-200 hover:text-pink-600 flex items-center gap-1.5 transition"
+                      >
+                        <Instagram className="w-3 h-3 text-pink-500" />
+                        <span>{instagram}</span>
+                      </a>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Menu, Prices & Book (from spot_details; each part shows only when it has data) */}
             <SpotDetailSections spot={selectedSpot} />
@@ -1096,8 +1231,34 @@ export const Overlays: React.FC<OverlaysProps> = ({
               </div>
             )}
 
+            {(selectedSpot.isOutsidePlace || (!selectedSpot.img && !(selectedSpot.images && selectedSpot.images.length > 0))) && (
+              <div className="p-3.5 bg-[#E0533C]/[0.07] dark:bg-[#E0533C]/10 border border-[#E0533C]/25 rounded-2xl space-y-2.5">
+                <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                  Help build this spot: add photos and a review
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={triggerSpotAddPhotos}
+                    className="px-3 py-1.5 bg-white dark:bg-[#121113] border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-bold rounded-xl text-xs hover:border-[#E0533C] transition inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#E0533C]" />
+                    <span>Add photos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triggerOpenReviewForm(true)}
+                    className="px-3 py-1.5 bg-[#E0533C] text-white font-bold rounded-xl text-xs hover:bg-orange-700 transition inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Star className="w-3.5 h-3.5" />
+                    <span>Write review</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <h4 className="font-black text-slate-900 dark:text-slate-100 uppercase text-[11px] tracking-wider flex items-center gap-1.5">
                     <MessageSquare className="w-3.5 h-3.5 text-[#E0533C]" />
@@ -1106,14 +1267,14 @@ export const Overlays: React.FC<OverlaysProps> = ({
                   <p className="text-[10px] text-slate-400">
                     {(selectedSpot.reviews && selectedSpot.reviews.length > 0)
                       ? 'Community ratings with photo upload'
-                      : 'No ratings yet — be the first to share your experience'}
+                      : 'No reviews yet — be the first to review'}
                   </p>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => setShowReviewForm(!showReviewForm)}
-                  className="px-3 py-1.5 bg-[#E0533C] text-white font-bold rounded-xl text-xs hover:bg-orange-700 transition cursor-pointer"
+                  onClick={() => triggerOpenReviewForm()}
+                  className="px-3 py-1.5 bg-[#E0533C] text-white font-bold rounded-xl text-xs hover:bg-orange-700 transition cursor-pointer shrink-0"
                 >
                   {showReviewForm ? 'Cancel Review' : '+ Write Review'}
                 </button>
@@ -1268,17 +1429,27 @@ export const Overlays: React.FC<OverlaysProps> = ({
                         No reviews yet
                       </h5>
                       <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
-                        Be the first to review this spot! Share your experience, rating, and photos with the RADAA community.
+                        Help build this spot: add photos and a review for the RADAA community.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowReviewForm(true)}
-                      className="mt-1 px-4 py-2 bg-[#E0533C] text-white font-bold rounded-xl text-xs hover:bg-orange-700 transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Be the first to review this spot!</span>
-                    </button>
+                    <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
+                      <button
+                        type="button"
+                        onClick={triggerSpotAddPhotos}
+                        className="px-3.5 py-2 bg-white dark:bg-[#121113] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold rounded-xl text-xs hover:border-[#E0533C] transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-[#E0533C]" />
+                        <span>Add photos</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => triggerOpenReviewForm(true)}
+                        className="px-4 py-2 bg-[#E0533C] text-white font-bold rounded-xl text-xs hover:bg-orange-700 transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Be the first to review</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1777,13 +1948,21 @@ export const Overlays: React.FC<OverlaysProps> = ({
             </div>
             <div className="py-4 space-y-4 flex-1 text-xs">
               <div className="bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 p-3.5 rounded-2xl flex items-center gap-3">
-                <div
-                  className="w-14 h-14 rounded-xl bg-cover bg-center shrink-0"
-                  style={{ backgroundImage: `url('${datePlanningSpot.img}')` }}
-                />
+                {datePlanningSpot.img ? (
+                  <div
+                    className="w-14 h-14 rounded-xl bg-cover bg-center shrink-0"
+                    style={{ backgroundImage: `url('${datePlanningSpot.img}')` }}
+                  />
+                ) : (
+                  <SpotCategoryPlaceholder
+                    category={getSpotCategoryIds(datePlanningSpot)[0] || datePlanningSpot.category}
+                    compact
+                    className="w-14 h-14 rounded-xl shrink-0"
+                  />
+                )}
                 <div>
                   <h4 className="font-black text-sm text-[#E0533C]">{datePlanningSpot.title}</h4>
-                  <p className="text-[11px] text-slate-500">{datePlanningSpot.address}</p>
+                  <p className="text-[11px] text-slate-500">{datePlanningSpot.address || datePlanningSpot.neighborhood}</p>
                 </div>
               </div>
 

@@ -14,6 +14,8 @@ import { CinemaMovieSheet } from './CinemaExplorer.tsx';
 import { cleanMovieTitle } from '../lib/cinemaProviders.ts';
 import { localPosterFor } from '../lib/localPosters.ts';
 import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
+import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
+import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 import React, { useState, useMemo, useEffect } from 'react';
 import { getStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
 import { supabase } from '../lib/supabase';
@@ -475,11 +477,38 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   }, [selectedHomeCategory]);
 
   // Category rows data: all 17 RADA categories (category + extra_categories); Home only renders a few of them
+  const isHomeSpotSearchEnabled =
+    searchQuery.trim().length >= 2 &&
+    (selectedHomeSection === 'all' || selectedHomeSection === 'spots');
+
+  const { dbExtraSpots, outsideSpots, loadingOutside } = useOutsidePlacesFallback({
+    query: searchQuery,
+    ourMatchedSpots: homeFilteredSpots,
+    enabled: isHomeSpotSearchEnabled,
+    knownOrigin: near.status === 'ready' ? near.origin : null,
+  });
+
+  const combinedHomeSpots = useMemo(() => {
+    if (dbExtraSpots.length === 0) return homeFilteredSpots;
+    const filteredExtra = dbExtraSpots.filter(sp => {
+      if (selectedHomeCategory !== 'all' && !spotInCategory(sp, selectedHomeCategory)) return false;
+      if (selectedHomeArea !== 'all') {
+        const areaLower = selectedHomeArea.toLowerCase();
+        const neigh = (sp.neighborhood || '').toLowerCase();
+        const addr = (sp.address || '').toLowerCase();
+        if (!neigh.includes(areaLower) && !addr.includes(areaLower)) return false;
+      }
+      if (selectedHomeBudget !== 'all' && resolveSpotBudget(sp) !== selectedHomeBudget) return false;
+      return true;
+    });
+    return [...homeFilteredSpots, ...filteredExtra];
+  }, [homeFilteredSpots, dbExtraSpots, selectedHomeCategory, selectedHomeArea, selectedHomeBudget]);
+
   const spotsByCat = useMemo(() => {
     const out: Record<string, SpotItem[]> = {};
-    for (const c of SPOT_CATEGORIES) out[c.id] = homeFilteredSpots.filter(sp => spotInCategory(sp, c.id)).slice(0, HOME_MAX_PER_CATEGORY) as SpotItem[];
+    for (const c of SPOT_CATEGORIES) out[c.id] = combinedHomeSpots.filter(sp => spotInCategory(sp, c.id)).slice(0, HOME_MAX_PER_CATEGORY) as SpotItem[];
     return out;
-  }, [homeFilteredSpots]);
+  }, [combinedHomeSpots]);
 
   const handleVisitSpot = (offer: BusinessOffer) => {
     const offerBiz = (offer.businessName || '').toLowerCase().trim();
@@ -1245,7 +1274,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       </div>
 
       {/* Empty Search Result State for Home Tab */}
-      {filteredEvents.length === 0 && filteredCinemaMovies.length === 0 && offersBeforeChip.length === 0 && (
+      {filteredEvents.length === 0 && filteredCinemaMovies.length === 0 && offersBeforeChip.length === 0 && (!isHomeSpotSearchEnabled || (combinedHomeSpots.length === 0 && outsideSpots.length === 0 && !loadingOutside)) && (
         <div className="bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-dashed border-slate-300 dark:border-slate-800 rounded-3xl p-6 text-center space-y-3 shadow-xs">
           <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-950/60 text-[#E0533C] mx-auto flex items-center justify-center font-black">
             <Calendar className="w-6 h-6" />
@@ -1865,10 +1894,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 >
                   <div>
                     <div className="h-44 rounded-2xl relative overflow-hidden mb-3 bg-slate-100 dark:bg-slate-800">
-                      <div
-                        className="w-full h-full bg-cover bg-center group-hover:scale-105 transition-all duration-300"
-                        style={{ backgroundImage: `url('${spot.img}')` }}
-                      />
+                      {spot.img ? (
+                        <div
+                          className="w-full h-full bg-cover bg-center group-hover:scale-105 transition-all duration-300"
+                          style={{ backgroundImage: `url('${spot.img}')` }}
+                        />
+                      ) : (
+                        <SpotCategoryPlaceholder category={getSpotCategoryIds(spot)[0] || spot.category} compact className="w-full h-full" />
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1998,10 +2031,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                     >
                       <div>
                         <div className="h-44 rounded-2xl relative overflow-hidden mb-3 bg-slate-100 dark:bg-slate-800">
-                          <div
-                            className="w-full h-full bg-cover bg-center group-hover:scale-105 transition-all duration-300"
-                            style={{ backgroundImage: `url('${spot.img}')` }}
-                          />
+                          {spot.img ? (
+                            <div
+                              className="w-full h-full bg-cover bg-center group-hover:scale-105 transition-all duration-300"
+                              style={{ backgroundImage: `url('${spot.img}')` }}
+                            />
+                          ) : (
+                            <SpotCategoryPlaceholder category={catKey} compact className="w-full h-full" />
+                          )}
                           <button
                             type="button"
                             onClick={(e) => {
@@ -2098,6 +2135,17 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               const acc = getSpotCategoryAccent(id);
               return renderCategoryRow(id, acc.label, id, acc.Icon, spotsByCat[id] || [], acc.color, acc.label);
             })}
+            {isHomeSpotSearchEnabled && combinedHomeSpots.length < 5 && (
+              <OutsidePlacesSection
+                places={outsideSpots}
+                loading={loadingOutside}
+                savedItems={savedItems}
+                onToggleSave={onToggleSave}
+                onOpenSpot={(spot) => onOpenSpotDetails?.(spot)}
+                layout="carousel"
+                ctaLabel="Explore"
+              />
+            )}
           </>
         );
       })()}

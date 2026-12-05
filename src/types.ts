@@ -197,9 +197,19 @@ export interface ActivityItem {
 }
 
 export interface SpotItem {
-  id: number;
+  id: number | string;
   title: string;
   category: SpotCategory;
+  /** true when returned from external fallback search and not yet saved to RADAA's database. */
+  isOutsidePlace?: boolean;
+  /** true when saved from outside search and currently has no photos yet. */
+  isSavedOutsideSpot?: boolean;
+  /** true when spot has a genuine cover photo. */
+  hasRealPhoto?: boolean;
+  /** true when spot originates from unclaimedspots catalog. */
+  isUnclaimedImport?: boolean;
+  outsideSource?: string;
+  outsideSourceId?: string;
   /** Additional categories the spot also belongs to (Supabase `extra_categories`). */
   extra_categories?: string[];
   /** Set by rankSpots(): premium score and (with Near You) distance in km. */
