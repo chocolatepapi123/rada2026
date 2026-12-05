@@ -13,6 +13,7 @@ import { fetchTrendingSpotsRpc, type TrendingSpotsResponse, type TrendingSpotIte
 import { fetchYourNextMoveRpc, type YnmResponse, type YnmCollection, type YnmSpotSummary } from '../lib/yourNextMove.ts';
 import { BRAND_LOGO_TRANSPARENT } from '../lib/brand.ts';
 import { CinemaMovieSheet } from './CinemaExplorer.tsx';
+import { SpotsExplorer } from './SpotsExplorer.tsx';
 import { cleanMovieTitle } from '../lib/cinemaProviders.ts';
 import { localPosterFor } from '../lib/localPosters.ts';
 import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
@@ -2035,7 +2036,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                         onClick={() => setActiveYnmCollection(col)}
                         className="text-[11px] font-bold text-[#E0533C] hover:underline cursor-pointer shrink-0 pt-0.5"
                       >
-                        See All
+                        View All
                       </button>
                     )}
                   </div>
@@ -2216,139 +2217,59 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         </div>
       )}
 
-      {/* YOUR NEXT MOVE — COLLECTION "SEE ALL" MODAL */}
+      {/* YOUR NEXT MOVE — COLLECTION "VIEW ALL" EXPLORER (matches View All for Spots) */}
       {activeYnmCollection && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[75] bg-white dark:bg-[#121113] flex flex-col overflow-y-auto animate-in fade-in duration-150"
+          className="fixed inset-0 z-[70] bg-white dark:bg-[#121113] flex flex-col p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-200"
         >
-          <div className="sticky top-0 z-20 bg-white/95 dark:bg-[#121113]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-            <div className="max-w-4xl mx-auto w-full px-4 py-3 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[10px] font-black uppercase tracking-wider text-[#FD5701]">Your Next Move</p>
-                <h3 className="font-black text-base text-slate-900 dark:text-slate-100 truncate">
+          <div className="max-w-4xl mx-auto w-full flex-1 flex flex-col">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <Compass className="w-5 h-5 text-[#E0533C] shrink-0" />
+                <h3 className="font-black text-sm uppercase tracking-wider truncate">
                   {activeYnmCollection.title}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveYnmCollection(null)}
-                className="w-9 h-9 rounded-full bg-[#F8F8F6] dark:bg-[#1C1A1E] flex items-center justify-center text-slate-600 dark:text-slate-200 hover:text-slate-900 cursor-pointer shrink-0"
+                className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer shrink-0"
                 aria-label="Close collection"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-          </div>
 
-          <div className="max-w-4xl mx-auto w-full p-4 sm:p-6 space-y-5 flex-1">
-            {(activeYnmCollection.image || activeYnmCollection.description || activeYnmCollection.categories.length > 0) && (
-              <div className="rounded-3xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 overflow-hidden">
-                {activeYnmCollection.image && (
-                  <div
-                    className="h-40 sm:h-48 w-full bg-cover bg-center"
-                    style={{ backgroundImage: `url('${activeYnmCollection.image}')` }}
-                  />
+            <div className="py-4 space-y-3 flex-1 text-xs">
+              <SpotsExplorer
+                key={activeYnmCollection.id || `ynm-${activeYnmCollection.position}`}
+                categoryKey="all"
+                categoryTitle={activeYnmCollection.title}
+                collectionDescription={activeYnmCollection.description}
+                preserveOrder
+                spots={activeYnmCollection.spots.map((sp: YnmSpotSummary) =>
+                  resolveRpcSpotToItem({
+                    id: sp.id,
+                    name: sp.name,
+                    category: sp.category,
+                    neighborhood: sp.neighborhood,
+                    address: sp.address,
+                    thumbnail: sp.thumbnail,
+                    rating: sp.rating,
+                    reviews_count: sp.reviews_count,
+                  })
                 )}
-                <div className="p-4 space-y-2">
-                  {activeYnmCollection.description && (
-                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                      {activeYnmCollection.description}
-                    </p>
-                  )}
-                  {activeYnmCollection.categories.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {activeYnmCollection.categories.map((cat) => (
-                        <span
-                          key={cat}
-                          className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white dark:bg-[#121113] border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-                        >
-                          {cat}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pb-12">
-              {activeYnmCollection.spots.map((sp: YnmSpotSummary) => {
-                const spotItem = resolveRpcSpotToItem({
-                  id: sp.id,
-                  name: sp.name,
-                  category: sp.category,
-                  neighborhood: sp.neighborhood,
-                  address: sp.address,
-                  thumbnail: sp.thumbnail,
-                  rating: sp.rating,
-                  reviews_count: sp.reviews_count,
-                });
-                const saved = isSaved(spotItem.id, 'spot');
-                const primaryCat = getSpotCategoryIds(spotItem)[0] || sp.category;
-                const showRating = sp.rating != null && sp.rating > 0 && sp.reviews_count > 0;
-                return (
-                  <div
-                    key={sp.id}
-                    onClick={() => {
-                      setActiveYnmCollection(null);
-                      onOpenSpotDetails && onOpenSpotDetails(spotItem);
-                    }}
-                    className="bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shadow-sm flex flex-col justify-between cursor-pointer hover:border-[#E0533C]/60 transition group"
-                  >
-                    <div>
-                      <div className="h-44 rounded-2xl relative overflow-hidden mb-2.5 bg-slate-100 dark:bg-slate-800">
-                        {sp.thumbnail ? (
-                          <div
-                            className="w-full h-full bg-cover bg-center group-hover:scale-105 transition-all duration-300"
-                            style={{ backgroundImage: `url('${sp.thumbnail}')` }}
-                          />
-                        ) : (
-                          <SpotCategoryPlaceholder category={primaryCat} compact className="w-full h-full" />
-                        )}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleSave?.(spotItem, 'spot');
-                          }}
-                          className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer shadow-xs z-10 ${
-                            saved ? 'bg-[#E0533C] text-white' : 'bg-black/60 text-white hover:bg-black/80'
-                          }`}
-                          title={saved ? 'Remove from saved' : 'Save spot'}
-                        >
-                          <Bookmark className={`w-3.5 h-3.5 ${saved ? 'fill-white' : ''}`} />
-                        </button>
-                        {showRating && (
-                          <span className="absolute bottom-2.5 left-2.5 bg-white/95 dark:bg-black/85 text-slate-900 dark:text-white text-[10px] font-black px-2 py-0.5 rounded-lg flex items-center gap-1 shadow-xs">
-                            <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                            <span>{Number(sp.rating).toFixed(1)}</span>
-                          </span>
-                        )}
-                      </div>
-                      <h4 className="font-black text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-[#E0533C] transition">
-                        {sp.name}
-                      </h4>
-                      <p className="text-[11px] text-[#475569] dark:text-slate-300 flex items-center gap-1 truncate mt-0.5">
-                        <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
-                        <span className="truncate">{sp.neighborhood || sp.address || 'Nairobi'}</span>
-                      </p>
-                      {sp.category && (
-                        <span className="inline-block text-[10px] font-bold text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                          {sp.category}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end">
-                      <span className="text-[11px] font-bold text-[#E0533C] flex items-center gap-1">
-                        <span>{t.explore}</span>
-                        <ArrowRight className="w-3 h-3" />
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+                savedItems={savedItems}
+                onToggleSave={onToggleSave ? (item, kind) => onToggleSave(item, kind) : undefined}
+                onOpenSpot={(spot) => {
+                  setActiveYnmCollection(null);
+                  onOpenSpotDetails?.(spot);
+                }}
+                userCoords={near.origin || feedOrigin}
+                isAdmin={isAdmin}
+              />
             </div>
           </div>
         </div>

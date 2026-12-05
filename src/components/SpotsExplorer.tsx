@@ -31,6 +31,10 @@ interface SpotsExplorerProps {
   onDeleteSpot?: (spot: SpotItem) => void;
   /** Kept for backwards compatibility; every explorer now uses the same compact 2-column layout. */
   variant?: 'default' | 'picker';
+  /** Optional subtitle shown under the header strip (used for curated collections like Your Next Move). */
+  collectionDescription?: string | null;
+  /** When true, preserves incoming spot order, disables Top 10 banner, and keeps all supplied spots. */
+  preserveOrder?: boolean;
 }
 
 interface PillOption { id: string; label: string; icon?: LucideIcon; color?: string; categoryId?: string }
@@ -138,6 +142,8 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
   onOpenSpot,
   isAdmin = false,
   onDeleteSpot,
+  collectionDescription = null,
+  preserveOrder = false,
 }) => {
   const forDate = categoryTitle === 'Select Venue for Date';
   const [query, setQuery] = useState('');
@@ -146,6 +152,16 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
   useEffect(() => { setPickedCat(isAllKey(categoryKey) ? 'all' : (resolveSpotCategory(categoryKey) || 'all')); }, [categoryKey]);
   const showCategoryDropdown = isAllKey(categoryKey);
   const categorySlotPromos = useActivePromotions('spots_category');
+
+  const categoryOptions = useMemo(() => {
+    if (!preserveOrder) return CATEGORY_OPTIONS;
+    const present = new Set<string>();
+    spots.forEach(s => {
+      getSpotCategoryIds(s).forEach(id => present.add(id));
+    });
+    const matched = CATEGORY_OPTIONS.filter(o => o.id === 'all' || present.has(o.id));
+    return matched.length > 2 ? matched : [];
+  }, [preserveOrder, spots]);
 
   const screenAccent = isAllKey(categoryKey) ? getSpotCategoryAccent(null) : getSpotCategoryAccent(categoryKey);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -162,7 +178,7 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
   // Top 10 reflects category + search (independent of budget filter placed below Top 10)
   const categoryMatchedSpots = useMemo(() => {
     const result = spots.filter(s => {
-      if (isStockSpotImage(s.img) && !s.isSavedOutsideSpot) return false;
+      if (!preserveOrder && isStockSpotImage(s.img) && !s.isSavedOutsideSpot) return false;
       if (effectiveCat && !isAllKey(effectiveCat) && effectiveCat !== 'spots') {
         if (!spotInCategory(s, effectiveCat)) return false;
       }
@@ -171,12 +187,13 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
       }
       return true;
     });
+    if (preserveOrder) return result;
     const featured = rankSpots(result);
     if (effectiveCat && !isAllKey(effectiveCat) && effectiveCat !== 'spots') {
       return sortSpotsByCategoryPromotion(featured, effectiveCat, categorySlotPromos);
     }
     return featured;
-  }, [spots, categorySlotPromos, effectiveCat, query]);
+  }, [spots, categorySlotPromos, effectiveCat, query, preserveOrder]);
 
   const filteredSpots = useMemo(() => {
     if (selectedBudget === 'all') return categoryMatchedSpots;
@@ -186,7 +203,7 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
   const { dbExtraSpots, outsideSpots, loadingOutside } = useOutsidePlacesFallback({
     query,
     ourMatchedSpots: filteredSpots,
-    enabled: query.trim().length >= 2,
+    enabled: !preserveOrder && query.trim().length >= 2,
   });
 
   const combinedSpots = useMemo(() => {
@@ -203,16 +220,21 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
 
   const weekLabel = useMemo(() => getCurrentWeekRangeLabel(), []);
   const topTenSpots = useMemo(() => {
-    if (forDate || categoryMatchedSpots.length === 0) return [];
+    if (forDate || preserveOrder || categoryMatchedSpots.length === 0) return [];
     const scopeKey = effectiveCat && !isAllKey(effectiveCat) ? effectiveCat : 'all';
     return pickSessionTopTen(`spots-cat-${scopeKey}`, categoryMatchedSpots, (s) => String(s.id), 10);
-  }, [forDate, effectiveCat, categoryMatchedSpots]);
+  }, [forDate, preserveOrder, effectiveCat, categoryMatchedSpots]);
 
   return (
     <div className="space-y-4">
-      {/* Category accent strip (single-category screens) */}
-      {!isAllKey(categoryKey) && (
+      {/* Category / Collection accent strip */}
+      {(!isAllKey(categoryKey) || preserveOrder) && (
         <div className="h-1 rounded-full" style={{ background: screenAccent.gradient }} />
+      )}
+      {collectionDescription && (
+        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+          {collectionDescription}
+        </p>
       )}
 
       {/* Search Input with hidden in-app tag matching */}
@@ -399,8 +421,8 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
 
       {/* Budget Filter placed AFTER RADA TOP 10 */}
       <div className="flex items-center gap-2 flex-wrap text-xs pt-0.5">
-        {showCategoryDropdown && (
-          <PillDropdown value={pickedCat} options={CATEGORY_OPTIONS} onChange={setPickedCat} menuWidthClass="w-64" />
+        {showCategoryDropdown && categoryOptions.length > 0 && (
+          <PillDropdown value={pickedCat} options={categoryOptions} onChange={setPickedCat} menuWidthClass="w-64" />
         )}
         <PillDropdown
           value={selectedBudget}
