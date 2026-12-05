@@ -8,8 +8,10 @@ import { getSpotCategoryAccent, accentPillStyle, accentVars } from '../lib/spotA
 import { rankSpots, useNearYou } from '../lib/spotRanking.ts';
 import { useProgressiveCount } from '../lib/useProgressive.ts';
 import { NearYouControl } from './NearYouControl.tsx';
-import { TonightSection } from './TonightSection.tsx';
-import { pickTrendingSpots, isHomeSpot } from '../lib/trendingSpots.ts';
+import { isHomeSpot } from '../lib/trendingSpots.ts';
+import { fetchTrendingSpotsRpc, type TrendingSpotsResponse, type TrendingSpotItem } from '../lib/trendingRpc.ts';
+import { fetchYourNextMoveRpc, type YnmResponse, type YnmCollection, type YnmSpotSummary } from '../lib/yourNextMove.ts';
+import { BRAND_LOGO_TRANSPARENT } from '../lib/brand.ts';
 import { CinemaMovieSheet } from './CinemaExplorer.tsx';
 import { cleanMovieTitle } from '../lib/cinemaProviders.ts';
 import { localPosterFor } from '../lib/localPosters.ts';
@@ -18,7 +20,7 @@ import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
 import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 import { OfferPoster } from './OfferPoster.tsx';
 import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl } from '../lib/offers.ts';
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { getStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
 import { supabase } from '../lib/supabase';
 import { 
@@ -60,7 +62,7 @@ const getDisplayHours = (hours: any, fallback = 'Open Daily'): string => {
   return fallback;
 };
 import { searchSpots } from '../lib/searchTags.ts';
-import { recordInterest, categoriesForQuery, personalCategoryOrder } from '../lib/interests.ts';
+import { recordInterest, categoriesForQuery } from '../lib/interests.ts';
 import { AdminConfirmModal, AdminActionType, AdminTargetAccount } from './AdminConfirmModal.tsx';
 import { deleteAccountAdmin, setUserSuspension, revokeBusinessStatus, fetchAdminUsers } from '../lib/cloudSync';
 import { getCategoryBadgeStyle } from '../utils/calendarUtils.ts';
@@ -397,14 +399,88 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     return rankSpots(enriched, { nearYou: near.active, origin: near.origin, radiusKm: near.radiusKm });
   }, [spots, dbSpots, unclaimedFeed, liveReviews, near.active, near.origin, near.radiusKm]);
 
-  // Home only shows representable spots: a real photo, complete info and solid ratings.
-  // Imported (unclaimed) spots need a real cover, 3+ photos, 4.0+ rating, 20+ reviews and an address.
-  // Merchant-created spots only need a real photo. displaySpots is already ranked, so order is kept.
   const HOME_MAX_PER_CATEGORY = 30;
   const homeSpots = useMemo(() => displaySpots.filter(isHomeSpot), [displaySpots]);
 
-  // "Trending Spots" rail: max 30 near the user, nearest -> farthest (shared with the View All page).
-  const trendingSpots = useMemo(() => pickTrendingSpots(displaySpots, feedOrigin), [displaySpots, feedOrigin]);
+  // Live backend RPCs: Trending on RADAA (yesterday's views) & Your Next Move (5 daily Nairobi collections)
+  const [trendingData, setTrendingData] = useState<TrendingSpotsResponse | null>(null);
+  const [ynmData, setYnmData] = useState<YnmResponse | null>(null);
+  const [ynmLoading, setYnmLoading] = useState<boolean>(true);
+  const [activeYnmCollection, setActiveYnmCollection] = useState<YnmCollection | null>(null);
+  const [homeRpcRefreshTick, setHomeRpcRefreshTick] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setYnmLoading(true);
+    Promise.all([fetchTrendingSpotsRpc(), fetchYourNextMoveRpc()])
+      .then(([trendingRes, ynmRes]) => {
+        if (cancelled) return;
+        setTrendingData(trendingRes);
+        setYnmData(ynmRes);
+      })
+      .finally(() => {
+        if (!cancelled) setYnmLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [homeRpcRefreshTick]);
+
+  const resolveRpcSpotToItem = useCallback((raw: {
+    id?: string;
+    spot_id?: string;
+    name: string;
+    category?: string;
+    neighborhood?: string;
+    address?: string;
+    thumbnail?: string;
+    rating?: number | null;
+    reviews_count?: number;
+  }): SpotItem => {
+    const rawId = String(raw.spot_id || raw.id || '').trim();
+    const cleanUuid = rawId.replace(/^unclaimed-/i, '');
+    const matched = displaySpots.find(
+      (sp) => String(sp.id).replace(/^unclaimed-/i, '') === cleanUuid
+    );
+    if (matched) return matched as SpotItem;
+
+    return {
+      id: rawId.startsWith('unclaimed-') ? rawId : `unclaimed-${rawId}`,
+      title: raw.name || 'Spot',
+      category: (raw.category || 'Hangouts & Leisure') as any,
+      neighborhood: raw.neighborhood || '',
+      address: raw.address || '',
+      description: '',
+      price: 'KES $$',
+      lat: -1.2921,
+      lng: 36.8219,
+      hasCoords: false,
+      rating: raw.rating != null && raw.rating > 0 ? String(raw.rating) : '',
+      reviewCount: raw.reviews_count || 0,
+      verified: false,
+      img: raw.thumbnail || '',
+      images: raw.thumbnail ? [raw.thumbnail] : [],
+      hasRealPhoto: Boolean(raw.thumbnail),
+      isUnclaimedImport: true,
+      is_claimed: false,
+      status: 'approved',
+      reviews: [],
+    } as SpotItem;
+  }, [displaySpots]);
+
+  const formatRankingDay = (iso: string | null): string => {
+    if (!iso) return '';
+    try {
+      const [y, m, d] = iso.split('-').map(Number);
+      return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-KE', {
+        day: 'numeric',
+        month: 'short',
+        timeZone: 'UTC',
+      });
+    } catch {
+      return '';
+    }
+  };
 
   // Filtered spots for Home Tab based on active Home filters
   const homeFilteredSpots = useMemo(() => {
@@ -725,6 +801,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             onClick={async () => {
               setIsRefreshing(true);
               try {
+                setHomeRpcRefreshTick((t) => t + 1);
                 if (onRefreshFeed) {
                   await onRefreshFeed();
                 } else {
@@ -1254,17 +1331,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         </div>
       )}
 
-      {selectedHomeSection === 'all' && !searchQuery.trim() && (
-        <TonightSection
-          events={events}
-          outings={outings}
-          onOpenEvent={(e) => onOpenEventDetails?.(e)}
-          onOpenOutings={() => onGoToOutings?.()}
-        />
-      )}
-
       {/* ========================================================
-          RUNNING OFFERS & PROMOTIONS FEED (SPEC 4)
+          1. OFFERS & PROMOTIONS (hidden completely when none active)
           ======================================================== */}
       {(selectedHomeSection === 'all' || selectedHomeSection === 'offers') && offersBeforeChip.length > 0 && (
         <div className="space-y-3">
@@ -1811,127 +1879,109 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       )}
 
       {/* ========================================================
-          4A. SPOTS NEAR YOU / TRENDING (LIVE SUPABASE DATABASE)
+          4. TRENDING ON RADAA (get_trending_spots() — yesterday's views, up to 10)
           ======================================================== */}
-      {(selectedHomeSection === 'all' || selectedHomeSection === 'spots') && trendingSpots.length > 0 && (
+      {(selectedHomeSection === 'all' || selectedHomeSection === 'spots') &&
+        trendingData &&
+        trendingData.spots.length > 0 && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded-full bg-orange-500/10 text-[#E0533C] flex items-center justify-center shadow-xs">
-                <Compass className="w-3.5 h-3.5" />
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h2 className="text-xs font-black tracking-wider uppercase text-slate-900 dark:text-slate-100">
-                  Trending Spots
-                </h2>
-              </div>
+          <div className="flex items-end justify-between gap-2">
+            <div className="space-y-0.5">
+              <h2 className="text-sm font-black tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
+                <span>Trending on</span>
+                <span className="inline-flex items-center dark:bg-white/95 dark:px-1.5 dark:py-0.5 dark:rounded-lg">
+                  <img
+                    src={BRAND_LOGO_TRANSPARENT}
+                    alt="RADAA"
+                    className="h-5 w-auto object-contain"
+                    draggable={false}
+                  />
+                </span>
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {trendingData.ranking_day
+                  ? `Yesterday's top viewed spots · ${formatRankingDay(trendingData.ranking_day)}`
+                  : "Based on yesterday's views"}
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onOpenDedicatedViewAll('Trending Spots', 'spots')}
-              className="text-[11px] font-bold text-[#E0533C] hover:underline cursor-pointer"
-            >
-              View All
-            </button>
           </div>
 
           <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
-            {trendingSpots.map((spot) => {
-              const saved = isSaved(spot.id, 'spot');
-              const reviewCount = spot.reviews?.length ?? (spot.reviewCount || 0);
-              const hasReviews = reviewCount > 0;
-              const spotAccent = getSpotCategoryAccent(getSpotCategoryIds(spot)[0] || spot.category);
+            {trendingData.spots.slice(0, 10).map((tSpot: TrendingSpotItem) => {
+              const spotItem = resolveRpcSpotToItem({
+                spot_id: tSpot.spot_id,
+                name: tSpot.name,
+                category: tSpot.category,
+                neighborhood: tSpot.neighborhood,
+                address: tSpot.address,
+                thumbnail: tSpot.thumbnail,
+                rating: tSpot.rating,
+                reviews_count: tSpot.reviews_count,
+              });
+              const saved = isSaved(spotItem.id, 'spot');
+              const primaryCat = getSpotCategoryIds(spotItem)[0] || tSpot.category;
+              const spotAccent = getSpotCategoryAccent(primaryCat);
+              const showRating = tSpot.rating != null && tSpot.rating > 0 && tSpot.reviews_count > 0;
               return (
                 <div
-                  key={spot.id}
-                  onClick={() => onOpenSpotDetails && onOpenSpotDetails(spot)}
+                  key={tSpot.spot_id}
+                  onClick={() => onOpenSpotDetails && onOpenSpotDetails(spotItem)}
                   style={accentVars(spotAccent)}
-                  className="w-72 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer transition group"
+                  className="w-64 sm:w-72 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer hover:border-[#FD5701]/60 transition group"
                 >
                   <div>
                     <div className="h-44 rounded-2xl relative overflow-hidden mb-3 bg-slate-100 dark:bg-slate-800">
-                      {spot.img ? (
+                      {tSpot.thumbnail ? (
                         <div
                           className="w-full h-full bg-cover bg-center group-hover:scale-105 transition-all duration-300"
-                          style={{ backgroundImage: `url('${spot.img}')` }}
+                          style={{ backgroundImage: `url('${tSpot.thumbnail}')` }}
                         />
                       ) : (
-                        <SpotCategoryPlaceholder category={getSpotCategoryIds(spot)[0] || spot.category} compact className="w-full h-full" />
+                        <SpotCategoryPlaceholder category={primaryCat} compact className="w-full h-full" />
                       )}
+                      <span
+                        className={`absolute top-2.5 left-2.5 px-2.5 py-1 rounded-xl text-xs font-black shadow-md z-10 tabular-nums ${
+                          tSpot.rank <= 3
+                            ? 'bg-[#FD5701] text-white'
+                            : 'bg-black/75 backdrop-blur-md text-white'
+                        }`}
+                      >
+                        #{tSpot.rank}
+                      </span>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onToggleSave?.(spot, 'spot');
+                          onToggleSave?.(spotItem, 'spot');
                         }}
                         className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer shadow-xs z-10 ${
                           saved ? 'bg-[#E0533C] text-white' : 'bg-black/60 text-white hover:bg-black/80'
                         }`}
-                        title={saved ? 'Remove from saved' : 'Save experience'}
+                        title={saved ? 'Remove from saved' : 'Save spot'}
                       >
                         <Bookmark className={`w-3.5 h-3.5 ${saved ? 'fill-white' : ''}`} />
                       </button>
-                      <span className="absolute bottom-2.5 right-2.5 bg-black/75 text-white text-[10px] font-black px-2.5 py-1 rounded-lg">
-                        {budgetBadge(resolveSpotBudget(spot)) || spot.price}
-                      </span>
+                      {showRating && (
+                        <span className="absolute bottom-2.5 left-2.5 bg-white/95 dark:bg-black/85 text-slate-900 dark:text-white text-[10px] font-black px-2 py-0.5 rounded-lg flex items-center gap-1 shadow-xs">
+                          <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                          <span>{Number(tSpot.rating).toFixed(1)}</span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <h4 className="font-black text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-[#E0533C] transition">
-                          {spot.title}
-                        </h4>
-                        {hasReviews && (
-                          <div className="flex items-center gap-1 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200 font-black px-2 py-0.5 rounded-lg text-[10px] shrink-0">
-                            <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
-                            <span>{spot.rating}</span>
-                          </div>
-                        )}
-                      </div>
-
+                      <h4 className="font-black text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-[#FD5701] transition">
+                        {tSpot.name}
+                      </h4>
                       <p className="text-[11px] text-[#475569] dark:text-slate-300 flex items-center gap-1 truncate">
-                        <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
-                        <span className="truncate">{spot.address || spot.neighborhood}</span>
+                        <MapPin className="w-3 h-3 text-[#FD5701] shrink-0" />
+                        <span className="truncate">{tSpot.neighborhood || tSpot.address || 'Nairobi'}</span>
                       </p>
-
-                      <p className="text-[11px] text-[#475569] dark:text-slate-300 line-clamp-2 mt-1 leading-relaxed font-medium">
-                        {spot.description}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                    <span className="text-[10px] text-[#E0533C] font-bold">
-                      {getDisplayHours(spot.openingHours, 'Open Daily')}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleAdminTriggerAction('delete_spot', {
-                              id: String(spot.id),
-                              name: spot.title,
-                            });
-                          }}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition cursor-pointer"
-                          title="Admin: Delete Spot"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      {tSpot.category && (
+                        <span className="inline-block text-[10px] font-bold text-slate-500 dark:text-slate-400 truncate">
+                          {tSpot.category}
+                        </span>
                       )}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenSpotDetails && onOpenSpotDetails(spot);
-                        }}
-                        className="px-3 py-1.5 bg-[var(--accent)] dark:bg-[var(--accent-deep)] text-[color:var(--accent-on)] dark:text-[color:var(--accent-ink)] border border-transparent dark:border-[color:var(--accent-line)] hover:opacity-90 rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1 cursor-pointer"
-                      >
-                        <span>Explore</span>
-                        <ArrowRight className="w-3 h-3" />
-                      </button>
                     </div>
                   </div>
                 </div>
@@ -1942,169 +1992,367 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       )}
 
       {/* ========================================================
-          4B & 4C & 4D. DAY/NIGHT DYNAMIC CATEGORIES
-          Nighttime (8pm-7am): Restaurants and dinner, clubs and lounges, then the rest
-          Daytime (7am-8pm): Action and sports, Nature trails, Tech and gaming, Creative & leisure, Restaurants, Cafés, Clubs
+          5. YOUR NEXT MOVE (get_your_next_move() — 5 daily Nairobi collections)
           ======================================================== */}
-      {(() => {
-        const renderCategoryRow = (
-          key: string,
-          title: string,
-          catKey: string,
-          IconComp: any,
-          spotsList: SpotItem[],
-          accentColor: string,
-          _badgeText?: string
-        ) => {
-          if ((selectedHomeSection !== 'all' && selectedHomeSection !== 'spots') || spotsList.length === 0) return null;
-          return (
-            <div key={key} className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <SpotCategoryTile category={catKey} size="sm" />
-                  <h2 className="text-xs font-black tracking-wider uppercase text-slate-900 dark:text-slate-100">
-                    {title}
+      {(selectedHomeSection === 'all' || selectedHomeSection === 'spots') && (
+        <div className="space-y-5">
+          {ynmLoading && !ynmData ? (
+            <div className="space-y-3">
+              <div className="h-4 w-40 rounded-lg bg-slate-200 dark:bg-slate-800 animate-pulse" />
+              <div className="flex gap-3 overflow-hidden">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="w-64 h-56 rounded-3xl bg-slate-100 dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 shrink-0 animate-pulse" />
+                ))}
+              </div>
+            </div>
+          ) : ynmData && ynmData.collections.length > 0 ? (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-black tracking-wider uppercase text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <Compass className="w-4 h-4 text-[#FD5701]" />
+                    <span>Your Next Move</span>
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenDedicatedViewAll(title, catKey)}
-                  className="text-[11px] font-bold text-[#E0533C] hover:underline cursor-pointer"
-                >
-                  {t.viewAll}
-                </button>
               </div>
 
-              <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
-                {spotsList.map((spot) => {
-                  const saved = isSaved(spot.id, 'spot');
-                  return (
-                    <div
-                      key={spot.id}
-                      onClick={() => onOpenSpotDetails && onOpenSpotDetails(spot)}
-                      style={accentVars({ color: accentColor })}
-                      className="w-72 bg-white dark:bg-[#151319] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer transition group"
-                    >
-                      <div>
-                        <div className="h-44 rounded-2xl relative overflow-hidden mb-3 bg-slate-100 dark:bg-slate-800">
-                          {spot.img ? (
-                            <div
-                              className="w-full h-full bg-cover bg-center group-hover:scale-105 transition-all duration-300"
-                              style={{ backgroundImage: `url('${spot.img}')` }}
-                            />
-                          ) : (
-                            <SpotCategoryPlaceholder category={catKey} compact className="w-full h-full" />
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleSave?.(spot, 'spot');
-                            }}
-                            className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer shadow-xs z-10 ${
-                              saved ? 'bg-[#E0533C] text-white' : 'bg-black/60 text-white hover:bg-black/80'
-                            }`}
-                            title={saved ? 'Remove from saved' : 'Save experience'}
+              {ynmData.collections.slice(0, 5).map((col: YnmCollection) => (
+                <div key={col.id || `ynm-pos-${col.position}`} className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 truncate">
+                        {col.title}
+                      </h3>
+                      {col.description && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5 leading-snug">
+                          {col.description}
+                        </p>
+                      )}
+                    </div>
+                    {col.spots.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveYnmCollection(col)}
+                        className="text-[11px] font-bold text-[#E0533C] hover:underline cursor-pointer shrink-0 pt-0.5"
+                      >
+                        See All
+                      </button>
+                    )}
+                  </div>
+
+                  {col.spots.length > 0 && (
+                    <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
+                      {col.spots.map((sp: YnmSpotSummary) => {
+                        const spotItem = resolveRpcSpotToItem({
+                          id: sp.id,
+                          name: sp.name,
+                          category: sp.category,
+                          neighborhood: sp.neighborhood,
+                          address: sp.address,
+                          thumbnail: sp.thumbnail,
+                          rating: sp.rating,
+                          reviews_count: sp.reviews_count,
+                        });
+                        const saved = isSaved(spotItem.id, 'spot');
+                        const primaryCat = getSpotCategoryIds(spotItem)[0] || sp.category;
+                        const spotAccent = getSpotCategoryAccent(primaryCat);
+                        const showRating = sp.rating != null && sp.rating > 0 && sp.reviews_count > 0;
+                        return (
+                          <div
+                            key={`${col.position}-${sp.id}`}
+                            onClick={() => onOpenSpotDetails && onOpenSpotDetails(spotItem)}
+                            style={accentVars(spotAccent)}
+                            className="w-64 sm:w-72 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer hover:border-[#E0533C]/60 transition group"
                           >
-                            <Bookmark className={`w-3.5 h-3.5 ${saved ? 'fill-white' : ''}`} />
-                          </button>
-                          <span className="absolute bottom-2.5 right-2.5 bg-black/75 text-white text-[10px] font-black px-2.5 py-1 rounded-lg">
-                            {budgetBadge(resolveSpotBudget(spot)) || spot.price}
-                          </span>
-                        </div>
-
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between">
-                            <h4 className="font-black text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-[#E0533C] transition">
-                              {spot.title}
-                            </h4>
-                            {Number(spot.rating) > 0 && (
-                              <div className="flex items-center gap-1 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200 font-black px-2 py-0.5 rounded-lg text-[10px] shrink-0">
-                                <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
-                                <span>{spot.rating}</span>
+                            <div>
+                              <div className="h-40 rounded-2xl relative overflow-hidden mb-2.5 bg-slate-100 dark:bg-slate-800">
+                                {sp.thumbnail ? (
+                                  <div
+                                    className="w-full h-full bg-cover bg-center group-hover:scale-105 transition-all duration-300"
+                                    style={{ backgroundImage: `url('${sp.thumbnail}')` }}
+                                  />
+                                ) : (
+                                  <SpotCategoryPlaceholder category={primaryCat} compact className="w-full h-full" />
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleSave?.(spotItem, 'spot');
+                                  }}
+                                  className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer shadow-xs z-10 ${
+                                    saved ? 'bg-[#E0533C] text-white' : 'bg-black/60 text-white hover:bg-black/80'
+                                  }`}
+                                  title={saved ? 'Remove from saved' : 'Save spot'}
+                                >
+                                  <Bookmark className={`w-3.5 h-3.5 ${saved ? 'fill-white' : ''}`} />
+                                </button>
+                                {showRating && (
+                                  <span className="absolute bottom-2.5 left-2.5 bg-white/95 dark:bg-black/85 text-slate-900 dark:text-white text-[10px] font-black px-2 py-0.5 rounded-lg flex items-center gap-1 shadow-xs">
+                                    <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                                    <span>{Number(sp.rating).toFixed(1)}</span>
+                                  </span>
+                                )}
                               </div>
-                            )}
+
+                              <div className="space-y-1">
+                                <h4 className="font-black text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-[#E0533C] transition">
+                                  {sp.name}
+                                </h4>
+                                <p className="text-[11px] text-[#475569] dark:text-slate-300 flex items-center gap-1 truncate">
+                                  <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
+                                  <span className="truncate">{sp.neighborhood || sp.address || 'Nairobi'}</span>
+                                </p>
+                                {sp.category && (
+                                  <span className="inline-block text-[10px] font-bold text-slate-500 dark:text-slate-400 truncate">
+                                    {sp.category}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end">
+                              <span className="text-[11px] font-bold text-[#E0533C] flex items-center gap-1">
+                                <span>{t.explore}</span>
+                                <ArrowRight className="w-3 h-3" />
+                              </span>
+                            </div>
                           </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </>
+          ) : null}
+        </div>
+      )}
 
-                          <p className="text-[11px] text-[#475569] dark:text-slate-300 flex items-center gap-1 truncate">
-                            <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
-                            <span className="truncate">{spot.address || spot.neighborhood}</span>
-                          </p>
+      {/* Search / Filter Spot Matches (only shown when user actively searches or applies spot filters) */}
+      {(isHomeSpotSearchEnabled || selectedHomeCategory !== 'all' || selectedHomeArea !== 'all' || selectedHomeBudget !== 'all' || near.active) &&
+        (selectedHomeSection === 'all' || selectedHomeSection === 'spots') && (
+        <div className="space-y-3 pt-2 border-t border-slate-200/70 dark:border-slate-800/70">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-black tracking-wider uppercase text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <Search className="w-3.5 h-3.5 text-[#E0533C]" />
+              <span>Matching Spots ({combinedHomeSpots.length})</span>
+            </h2>
+            <NearYouControl />
+          </div>
 
-                          <p className="text-[11px] text-[#475569] dark:text-slate-300 line-clamp-2 mt-1 leading-relaxed font-medium">
-                            {spot.description}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                        <span className="text-[10px] font-bold text-[color:var(--accent-text)] dark:text-[color:var(--accent-ink)]">
-                          {getDisplayHours(spot.openingHours, 'Open Daily')}
-                        </span>
+          {combinedHomeSpots.length > 0 && (
+            <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
+              {combinedHomeSpots.slice(0, HOME_MAX_PER_CATEGORY).map((spot) => {
+                const saved = isSaved(spot.id, 'spot');
+                const catKey = getSpotCategoryIds(spot)[0] || spot.category;
+                const acc = getSpotCategoryAccent(catKey);
+                return (
+                  <div
+                    key={spot.id}
+                    onClick={() => onOpenSpotDetails && onOpenSpotDetails(spot)}
+                    style={accentVars({ color: acc.color })}
+                    className="w-72 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer transition group"
+                  >
+                    <div>
+                      <div className="h-40 rounded-2xl relative overflow-hidden mb-2.5 bg-slate-100 dark:bg-slate-800">
+                        {spot.img ? (
+                          <div
+                            className="w-full h-full bg-cover bg-center group-hover:scale-105 transition-all duration-300"
+                            style={{ backgroundImage: `url('${spot.img}')` }}
+                          />
+                        ) : (
+                          <SpotCategoryPlaceholder category={catKey} compact className="w-full h-full" />
+                        )}
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onOpenSpotDetails && onOpenSpotDetails(spot);
+                            onToggleSave?.(spot, 'spot');
                           }}
-                          className="px-3 py-1.5 bg-[var(--accent)] dark:bg-[var(--accent-deep)] text-[color:var(--accent-on)] dark:text-[color:var(--accent-ink)] border border-transparent dark:border-[color:var(--accent-line)] hover:opacity-90 rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1 cursor-pointer"
+                          className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer shadow-xs z-10 ${
+                            saved ? 'bg-[#E0533C] text-white' : 'bg-black/60 text-white hover:bg-black/80'
+                          }`}
+                          title={saved ? 'Remove from saved' : 'Save spot'}
                         >
-                          <span>{t.explore}</span>
-                          <ArrowRight className="w-3 h-3" />
+                          <Bookmark className={`w-3.5 h-3.5 ${saved ? 'fill-white' : ''}`} />
                         </button>
                       </div>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="font-black text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-[#E0533C] transition">
+                            {spot.title}
+                          </h4>
+                          {Number(spot.rating) > 0 && (
+                            <div className="flex items-center gap-1 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200 font-black px-2 py-0.5 rounded-lg text-[10px] shrink-0">
+                              <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
+                              <span>{spot.rating}</span>
+                            </div>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#475569] dark:text-slate-300 flex items-center gap-1 truncate">
+                          <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
+                          <span className="truncate">{spot.neighborhood || spot.address}</span>
+                        </p>
+                      </div>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                );
+              })}
             </div>
-          );
-        };
+          )}
 
-        const NIGHT_ORDER = ['restaurants', 'nyama_choma', 'clubs_lounges', 'bars_chill', 'rooftops', 'date_spots', 'desserts', 'fast_food', 'hangouts_leisure', 'gaming_arcades', 'arts_culture', 'cafes_bakeries', 'hotels_stays', 'getaways_resorts', 'sports_adventure', 'outdoors_nature', 'garden_hangouts'];
-        const DAY_ORDER = ['sports_adventure', 'outdoors_nature', 'garden_hangouts', 'gaming_arcades', 'arts_culture', 'cafes_bakeries', 'restaurants', 'nyama_choma', 'fast_food', 'desserts', 'hangouts_leisure', 'getaways_resorts', 'hotels_stays', 'rooftops', 'date_spots', 'bars_chill', 'clubs_lounges'];
-        const order = !isDayTime ? NIGHT_ORDER : DAY_ORDER;
-        const allIds = [...order, ...SPOT_CATEGORIES.map(c => c.id).filter(id => !order.includes(id))];
-        // Streamlined Home: only the first few categories (time-of-day order) that actually have spots.
-        // A category picked in the Home filter always shows; the full list lives in the Spots tab.
-        const HOME_CATEGORY_ROWS = 6;
-        // After Trending: this person's own categories first (spots they open, search, filter and save),
-        // then the usual time-of-day order. Same number of rows as before.
-        const savedSpotList = savedItems
-          .filter(si => si.kind === 'spot')
-          .map(si => displaySpots.find(sp => String(sp.id) === String(si.id)))
-          .filter(Boolean);
-        const ids = selectedHomeCategory !== 'all'
-          ? [selectedHomeCategory]
-          : personalCategoryOrder({
-              usualOrder: allIds,
-              available: (id) => (spotsByCat[id] || []).length > 0,
-              max: HOME_CATEGORY_ROWS,
-              savedSpots: savedSpotList,
-            });
+          {isHomeSpotSearchEnabled && combinedHomeSpots.length < 5 && (
+            <OutsidePlacesSection
+              places={outsideSpots}
+              loading={loadingOutside}
+              savedItems={savedItems}
+              onToggleSave={onToggleSave}
+              onOpenSpot={(spot) => onOpenSpotDetails?.(spot)}
+              layout="carousel"
+              ctaLabel="Explore"
+            />
+          )}
+        </div>
+      )}
 
-        return (
-          <>
-            {/* Near You (device geolocation) */}
-            {(selectedHomeSection === 'all' || selectedHomeSection === 'spots') && <NearYouControl />}
-            {ids.map(id => {
-              const acc = getSpotCategoryAccent(id);
-              return renderCategoryRow(id, acc.label, id, acc.Icon, spotsByCat[id] || [], acc.color, acc.label);
-            })}
-            {isHomeSpotSearchEnabled && combinedHomeSpots.length < 5 && (
-              <OutsidePlacesSection
-                places={outsideSpots}
-                loading={loadingOutside}
-                savedItems={savedItems}
-                onToggleSave={onToggleSave}
-                onOpenSpot={(spot) => onOpenSpotDetails?.(spot)}
-                layout="carousel"
-                ctaLabel="Explore"
-              />
+      {/* YOUR NEXT MOVE — COLLECTION "SEE ALL" MODAL */}
+      {activeYnmCollection && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[75] bg-white dark:bg-[#121113] flex flex-col overflow-y-auto animate-in fade-in duration-150"
+        >
+          <div className="sticky top-0 z-20 bg-white/95 dark:bg-[#121113]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+            <div className="max-w-4xl mx-auto w-full px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[10px] font-black uppercase tracking-wider text-[#FD5701]">Your Next Move</p>
+                <h3 className="font-black text-base text-slate-900 dark:text-slate-100 truncate">
+                  {activeYnmCollection.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveYnmCollection(null)}
+                className="w-9 h-9 rounded-full bg-[#F8F8F6] dark:bg-[#1C1A1E] flex items-center justify-center text-slate-600 dark:text-slate-200 hover:text-slate-900 cursor-pointer shrink-0"
+                aria-label="Close collection"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="max-w-4xl mx-auto w-full p-4 sm:p-6 space-y-5 flex-1">
+            {(activeYnmCollection.image || activeYnmCollection.description || activeYnmCollection.categories.length > 0) && (
+              <div className="rounded-3xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 overflow-hidden">
+                {activeYnmCollection.image && (
+                  <div
+                    className="h-40 sm:h-48 w-full bg-cover bg-center"
+                    style={{ backgroundImage: `url('${activeYnmCollection.image}')` }}
+                  />
+                )}
+                <div className="p-4 space-y-2">
+                  {activeYnmCollection.description && (
+                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                      {activeYnmCollection.description}
+                    </p>
+                  )}
+                  {activeYnmCollection.categories.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeYnmCollection.categories.map((cat) => (
+                        <span
+                          key={cat}
+                          className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white dark:bg-[#121113] border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                        >
+                          {cat}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
-          </>
-        );
-      })()}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pb-12">
+              {activeYnmCollection.spots.map((sp: YnmSpotSummary) => {
+                const spotItem = resolveRpcSpotToItem({
+                  id: sp.id,
+                  name: sp.name,
+                  category: sp.category,
+                  neighborhood: sp.neighborhood,
+                  address: sp.address,
+                  thumbnail: sp.thumbnail,
+                  rating: sp.rating,
+                  reviews_count: sp.reviews_count,
+                });
+                const saved = isSaved(spotItem.id, 'spot');
+                const primaryCat = getSpotCategoryIds(spotItem)[0] || sp.category;
+                const showRating = sp.rating != null && sp.rating > 0 && sp.reviews_count > 0;
+                return (
+                  <div
+                    key={sp.id}
+                    onClick={() => {
+                      setActiveYnmCollection(null);
+                      onOpenSpotDetails && onOpenSpotDetails(spotItem);
+                    }}
+                    className="bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shadow-sm flex flex-col justify-between cursor-pointer hover:border-[#E0533C]/60 transition group"
+                  >
+                    <div>
+                      <div className="h-44 rounded-2xl relative overflow-hidden mb-2.5 bg-slate-100 dark:bg-slate-800">
+                        {sp.thumbnail ? (
+                          <div
+                            className="w-full h-full bg-cover bg-center group-hover:scale-105 transition-all duration-300"
+                            style={{ backgroundImage: `url('${sp.thumbnail}')` }}
+                          />
+                        ) : (
+                          <SpotCategoryPlaceholder category={primaryCat} compact className="w-full h-full" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleSave?.(spotItem, 'spot');
+                          }}
+                          className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition cursor-pointer shadow-xs z-10 ${
+                            saved ? 'bg-[#E0533C] text-white' : 'bg-black/60 text-white hover:bg-black/80'
+                          }`}
+                          title={saved ? 'Remove from saved' : 'Save spot'}
+                        >
+                          <Bookmark className={`w-3.5 h-3.5 ${saved ? 'fill-white' : ''}`} />
+                        </button>
+                        {showRating && (
+                          <span className="absolute bottom-2.5 left-2.5 bg-white/95 dark:bg-black/85 text-slate-900 dark:text-white text-[10px] font-black px-2 py-0.5 rounded-lg flex items-center gap-1 shadow-xs">
+                            <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                            <span>{Number(sp.rating).toFixed(1)}</span>
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="font-black text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-[#E0533C] transition">
+                        {sp.name}
+                      </h4>
+                      <p className="text-[11px] text-[#475569] dark:text-slate-300 flex items-center gap-1 truncate mt-0.5">
+                        <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
+                        <span className="truncate">{sp.neighborhood || sp.address || 'Nairobi'}</span>
+                      </p>
+                      {sp.category && (
+                        <span className="inline-block text-[10px] font-bold text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                          {sp.category}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end">
+                      <span className="text-[11px] font-bold text-[#E0533C] flex items-center gap-1">
+                        <span>{t.explore}</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {sheetMovie && (
         <CinemaMovieSheet

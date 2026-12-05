@@ -7,6 +7,8 @@ import { RadaDatePicker, RadaSelect, RadaTimePicker } from './RadaPickers.tsx';
 import { track } from '../lib/tracking';
 import { WeatherChip } from './WeatherChip';
 import { SpotDetailSections } from './SpotDetailSections';
+import { SpotHangoutsModal } from './SpotHangoutsModal.tsx';
+import { isRadaaSpotId } from '../lib/spotHangouts.ts';
 import { useActivePromotions, offerRankMap, offerPromoKey, sortByPromotion } from '../lib/promotions';
 import { OfferPoster } from './OfferPoster.tsx';
 import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl } from '../lib/offers.ts';
@@ -64,7 +66,8 @@ import {
   Review,
   UserProfile,
   SavedItem,
-  BusinessOffer
+  BusinessOffer,
+  OutingPlan
 } from '../types.ts';
 import { BusinessBadge } from './BusinessBadge.tsx';
 import { shareContent } from '../utils/shareUtils.ts';
@@ -171,6 +174,12 @@ interface OverlaysProps {
   /** Opens the venue map for a live event (coordinates are looked up on demand) */
   onOpenEventMap?: (event: EventItem) => void;
   currentUserId?: string | null;
+  isUserSignedIn?: boolean;
+  onViewUserProfile?: (profile: UserProfile) => void;
+  onUpdateAttendeeStatus?: (outingId: string, attendeeId: string, status: 'approved' | 'declined') => Promise<void>;
+  onOpenOutingChat?: (outing: OutingPlan) => Promise<void>;
+  onRefreshOutings?: () => void;
+  onEnsureOutsideSpotSaved?: (spot: SpotItem) => Promise<SpotItem | null>;
   onEditEvent?: (event: EventItem) => void;
   isAdmin?: boolean;
   onDeleteSpot?: (spot: SpotItem) => Promise<void> | void;
@@ -234,12 +243,19 @@ export const Overlays: React.FC<OverlaysProps> = ({
   onOpenAccountSettings,
   savedCount,
   currentUserId = null,
+  isUserSignedIn = false,
+  onViewUserProfile,
+  onUpdateAttendeeStatus,
+  onOpenOutingChat,
+  onRefreshOutings,
+  onEnsureOutsideSpotSaved,
   onEditEvent,
   isAdmin = false,
   onDeleteSpot
 }) => {
   // Admin Spot Deletion state
   const [spotToDelete, setSpotToDelete] = useState<SpotItem | null>(null);
+  const [hangoutsSpot, setHangoutsSpot] = useState<SpotItem | null>(null);
   const [planEvent, setPlanEvent] = useState<EventItem | null>(null);
   const [isLegalHelpOpen, setIsLegalHelpOpen] = useState(false);
 
@@ -258,6 +274,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
     setShowReviewForm(false);
     setNewReviewText('');
     setReviewPhotos([]);
+    setHangoutsSpot(null);
   }, [selectedSpot?.id]);
 
   const handleDirectSpotPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -843,6 +860,46 @@ export const Overlays: React.FC<OverlaysProps> = ({
                   </div>
                 );
               })()}
+
+              {(isRadaaSpotId(selectedSpot.id) || (selectedSpot.isOutsidePlace && onEnsureOutsideSpotSaved)) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedSpot.isOutsidePlace && onEnsureOutsideSpotSaved) {
+                      const run = async () => {
+                        const saved = await onEnsureOutsideSpotSaved(selectedSpot);
+                        if (saved && isRadaaSpotId(saved.id)) {
+                          setHangoutsSpot(saved);
+                        } else {
+                          showToast('Hangouts are available once this spot is saved on RADAA.', { type: 'info' });
+                        }
+                      };
+                      if (onRequireAuth) onRequireAuth('open spot hangouts', () => { void run(); });
+                      else void run();
+                      return;
+                    }
+                    if (isRadaaSpotId(selectedSpot.id)) {
+                      setHangoutsSpot(selectedSpot);
+                    }
+                  }}
+                  className="w-full p-3.5 rounded-2xl border border-orange-200 dark:border-orange-900/50 bg-gradient-to-r from-orange-50 to-amber-50/70 dark:from-orange-950/30 dark:to-amber-950/20 hover:border-[#E0533C] transition flex items-center justify-between gap-3 text-left cursor-pointer shadow-2xs"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-[#E0533C] text-white flex items-center justify-center shrink-0 shadow-xs">
+                      <Users className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <span>Hangouts at This Spot</span>
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                        Browse group plans here, join in, or host your own
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#E0533C] shrink-0" />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -2765,6 +2822,36 @@ export const Overlays: React.FC<OverlaysProps> = ({
             }
             setSpotToDelete(null);
           }}
+        />
+      )}
+
+      {/* Spot-Specific Hangouts Modal */}
+      {hangoutsSpot && (
+        <SpotHangoutsModal
+          spot={hangoutsSpot}
+          onClose={() => setHangoutsSpot(null)}
+          currentUserId={currentUserId}
+          isUserSignedIn={Boolean(isUserSignedIn)}
+          onRequireAuth={(actionName, cb) => {
+            if (onRequireAuth) onRequireAuth(actionName, cb);
+            else cb();
+          }}
+          onViewUserProfile={(profile) => {
+            onViewUserProfile?.(profile);
+          }}
+          onUpdateAttendeeStatus={async (outingId, attendeeId, status) => {
+            if (onUpdateAttendeeStatus) {
+              await onUpdateAttendeeStatus(outingId, attendeeId, status);
+            }
+          }}
+          onOpenOutingChat={async (outing) => {
+            setHangoutsSpot(null);
+            if (onOpenOutingChat) {
+              await onOpenOutingChat(outing);
+            }
+          }}
+          showToast={showToast}
+          onRefreshOutings={onRefreshOutings}
         />
       )}
     </>

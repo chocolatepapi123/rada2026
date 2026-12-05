@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>RADAA Admin · Your Next Move</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--ink:#1b1b1a;--muted:#6b6b66;--line:#e3e3de;--accent:#c2410c;--accent-ink:#fff;--ok:#15803d;--bad:#b91c1c;--warn:#a16207;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1f1f1d;--ink:#f1f1ee;--muted:#9a9a93;--line:#34342f;--accent:#fb923c;--accent-ink:#1b1b1a;--ok:#4ade80;--bad:#f87171;--warn:#fbbf24;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header.top{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+main{max-width:980px;margin:0 auto;padding:16px}
+h1,h2,h3{margin:0}h1{font-size:20px}h2{font-size:17px}h3{font-size:15px}
+.muted{color:var(--muted);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.login{max-width:380px;margin:12vh auto;display:flex;flex-direction:column;gap:10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1;min-width:0}
+input,select,textarea,button{font:inherit;color:inherit}
+input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+textarea{resize:vertical;min-height:60px}
+button{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}
+button:hover{border-color:var(--muted)}button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.danger{color:var(--bad)}
+.badge{padding:2px 8px;border-radius:99px;font-size:12px;border:1px solid var(--line)}
+.badge.published{color:var(--ok);border-color:var(--ok)}.badge.draft,.badge.none{color:var(--warn);border-color:var(--warn)}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px}
+.tabs button{white-space:nowrap}.tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.slot{display:flex;gap:12px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:var(--card)}
+.slot.empty{border-style:dashed;justify-content:space-between}.slot.off{opacity:.6}
+.slot img,.ph{width:64px;height:64px;border-radius:8px;object-fit:cover;background:var(--line);flex:none}
+.pos{font-weight:700;color:var(--muted);width:26px;flex:none}
+.acts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.chips{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
+.chip{padding:2px 8px;border-radius:99px;background:var(--bg);border:1px solid var(--line);font-size:12px;cursor:default}
+.chip.pick{cursor:pointer}.chip.sel{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.problems li{color:var(--bad)}.warnings li{color:var(--warn)}ul{margin:6px 0;padding-left:20px}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);width:min(720px,94vw);max-height:92vh;padding:16px}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+.spotrow{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.spotrow img{width:36px;height:36px;border-radius:6px;object-fit:cover;background:var(--line)}
+.list{max-height:200px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:0 8px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);padding:10px 14px;border-radius:10px;background:var(--ink);color:var(--bg);z-index:99;max-width:90vw}
+#toast.bad{background:var(--bad);color:#fff}
+.pcol{margin-bottom:14px}.pcol img{width:100%;max-height:140px;object-fit:cover;border-radius:10px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast" hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+// Publishable (browser-safe) key only. Never put a service-role key in this file.
+const SUPABASE_URL = 'https://pvgfazctvxwlapalugdr.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_b930sTyCgKSSI8BaMuBkKw_UuRAd2pk';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+
+const DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+const S = { overview: null, week: null, data: null, day: 1, cats: [] };
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else if (k === 'checked') e.checked = !!v;
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const c of kids.flat(Infinity)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return e;
+}
+let toastTimer;
+function toast(msg, bad) { const t = document.getElementById('toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, bad ? 6000 : 2500); }
+async function rpc(name, args) { const { data, error } = await sb.rpc(name, args || {}); if (error) throw new Error(error.message); return data; }
+const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+const fmt = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
+
+/* ---------- login ---------- */
+function loginView() {
+  const email = h('input', { type: 'email', placeholder: 'Admin email', autocomplete: 'username' });
+  const pw = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
+  const msg = h('p', { class: 'muted' });
+  const signIn = async () => { const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pw.value }); if (error) msg.textContent = error.message; };
+  const link = async () => { const { error } = await sb.auth.signInWithOtp({ email: email.value.trim(), options: { shouldCreateUser: false, emailRedirectTo: location.href.split('#')[0] } }); msg.textContent = error ? error.message : 'Check your email for the sign-in link.'; };
+  pw.addEventListener('keydown', e => { if (e.key === 'Enter') signIn(); });
+  return h('div', { class: 'card login' }, h('h1', {}, 'RADAA Admin'), h('p', { class: 'muted' }, 'Your Next Move · weekly content'),
+    email, pw, h('div', { class: 'row' }, h('button', { class: 'primary', onclick: signIn }, 'Sign in'), h('button', { onclick: link }, 'Email me a link')), msg);
+}
+
+/* ---------- app ---------- */
+async function boot() {
+  const { data } = await sb.auth.getSession();
+  data.session ? await enter() : show(loginView());
+}
+sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_IN') enter(); if (ev === 'SIGNED_OUT') show(loginView()); });
+function show(node) { const a = document.getElementById('app'); a.replaceChildren(node); }
+
+let entering = false;
+async function enter() {
+  if (entering) return; entering = true;
+  try {
+    S.overview = await rpc('admin_ynm_overview');
+    S.cats = await rpc('admin_ynm_categories');
+    S.week = S.week || S.overview.current_week_start;
+    S.day = isoDow(S.overview.today);
+    await loadWeek();
+  } catch (e) {
+    toast(e.message, true);
+    await sb.auth.signOut();
+    show(h('div', { class: 'card login' }, h('h1', {}, 'Access denied'), h('p', { class: 'muted' }, 'This account is not a RADAA admin. ' + e.message), h('button', { onclick: () => location.reload() }, 'Back')));
+  } finally { entering = false; }
+}
+const isoDow = iso => { const [y, m, d] = iso.split('-').map(Number); const w = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); return w === 0 ? 7 : w; };
+
+async function loadWeek() { S.data = await rpc('admin_ynm_get_week', { p_week: S.week }); S.overview = await rpc('admin_ynm_overview'); render(); }
+
+function render() {
+  const d = S.data, v = d.validation, status = d.status;
+  const published = status === 'published';
+  const others = S.overview.weeks.filter(w => w.week_start !== S.week && w.collections > 0);
+  const copySel = h('select', { onchange: guard(async e => {
+      const from = e.target.value; if (!from) return;
+      const hasContent = d.days.some(x => x.collections.length);
+      if (published) { toast('Unpublish this week before copying into it', true); e.target.value = ''; return; }
+      if (hasContent && !confirm('This week already has content. Replace it with the copy?')) { e.target.value = ''; return; }
+      await rpc('admin_ynm_copy_week', { p_from: from, p_to: S.week, p_overwrite: hasContent });
+      toast('Copied as draft'); await loadWeek();
+    }) }, h('option', { value: '' }, 'Copy from…'), others.map(w => h('option', { value: w.week_start }, 'Week of ' + fmt(w.week_start) + ' (' + w.status + ')')));
+  const header = h('header', { class: 'top' },
+    h('div', { class: 'row' }, h('h1', {}, 'Your Next Move'), h('span', { class: 'badge ' + status }, status === 'none' ? 'not started' : status)),
+    h('div', { class: 'row' }, h('button', { onclick: () => preview() }, 'Preview'),
+      h('button', { onclick: guard(async () => { await sb.auth.signOut(); }) }, 'Sign out')));
+  const weekBar = h('div', { class: 'card row' },
+    h('button', { onclick: guard(async () => { S.week = addDays(S.week, -7); await loadWeek(); }) }, '‹'),
+    h('div', { class: 'grow' }, h('strong', {}, 'Week of ' + fmt(S.week)), h('div', { class: 'muted' }, 'Mon ' + fmt(S.week) + ' – Sun ' + fmt(addDays(S.week, 6)) + (S.week === S.overview.current_week_start ? ' · current week' : S.week > S.overview.current_week_start ? ' · upcoming' : ' · past'))),
+    h('button', { onclick: guard(async () => { S.week = addDays(S.week, 7); await loadWeek(); }) }, '›'),
+    h('button', { onclick: guard(async () => { S.week = S.overview.current_week_start; await loadWeek(); }) }, 'This week'),
+    h('button', { onclick: guard(async () => { S.week = addDays(S.overview.current_week_start, 7); await loadWeek(); }) }, 'Next week'),
+    copySel);
+  const pubBar = h('div', { class: 'card' },
+    h('div', { class: 'row' },
+      published
+        ? h('button', { class: 'danger', onclick: guard(async () => { if (!confirm('Unpublish this week? Users will see the previous published week or defaults.')) return; await rpc('admin_ynm_unpublish_week', { p_week: S.week }); toast('Unpublished'); await loadWeek(); }) }, 'Unpublish')
+        : h('button', { class: 'primary', disabled: !v.ok, onclick: guard(async () => { if (!confirm('Publish week of ' + fmt(S.week) + '? It goes live for that week.')) return; const r = await rpc('admin_ynm_publish_week', { p_week: S.week }); toast('Published'); await loadWeek(); }) }, 'Publish week'),
+      h('span', { class: 'muted' }, published ? 'Live. Edits below go live immediately.' : 'Draft: invisible to users until published.')),
+    v.problems.length ? h('ul', { class: 'problems' }, v.problems.map(p => h('li', {}, p))) : null,
+    v.warnings.length ? h('ul', { class: 'warnings' }, v.warnings.map(p => h('li', {}, p))) : null);
+  const tabs = h('div', { class: 'tabs' }, DAYS.map((n, i) => {
+    const c = d.days[i].collections.length;
+    return h('button', { class: S.day === i + 1 ? 'on' : '', onclick: () => { S.day = i + 1; render(); } }, n.slice(0, 3) + ' ' + c + '/5');
+  }));
+  const day = d.days[S.day - 1].collections;
+  const slots = [1, 2, 3, 4, 5].map(pos => slotCard(S.day, pos, day.find(c => c.position === pos), day));
+  const hint = h('p', { class: 'muted' }, 'Dates follow Africa/Nairobi. Every user sees the same five collections for the day. Manual spots show first, in the order you set, then spots from the chosen categories (best rated first).');
+  show(h('div', {}, header, h('main', {}, weekBar, pubBar, tabs, h('h2', { style: 'margin:4px 0 10px' }, DAYS[S.day - 1]), slots, hint)));
+}
+
+function slotCard(dow, pos, col, day) {
+  if (!col) return h('div', { class: 'slot empty' }, h('div', { class: 'pos' }, '#' + pos), h('span', { class: 'muted grow' }, 'Empty slot'), h('button', { onclick: () => openEditor(dow, pos, null) }, '+ Add collection'));
+  const order = day.slice().sort((a, b) => a.position - b.position).map(c => c.id);
+  const idx = order.indexOf(col.id);
+  const move = delta => guard(async () => { const o = order.slice(); const j = idx + delta; if (j < 0 || j >= o.length) return; [o[idx], o[j]] = [o[j], o[idx]]; await rpc('admin_ynm_reorder_day', { p_week: S.week, p_dow: dow, p_ids: o }); await loadWeek(); });
+  return h('div', { class: 'slot' + (col.is_active ? '' : ' off') },
+    h('div', { class: 'pos' }, '#' + pos),
+    col.image ? h('img', { src: col.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'ph' }),
+    h('div', { class: 'grow' }, h('strong', {}, col.title), h('div', { class: 'muted' }, col.description || '—'),
+      h('div', { class: 'chips' }, col.categories.map(c => h('span', { class: 'chip' }, c))),
+      h('div', { class: 'muted' }, col.manual_spots.length + ' manual · ' + col.spots.length + ' showing' + (col.is_active ? '' : ' · inactive'))),
+    h('div', { class: 'acts' },
+      h('button', { disabled: idx === 0, onclick: move(-1), title: 'Move up' }, '↑'),
+      h('button', { disabled: idx === order.length - 1, onclick: move(1), title: 'Move down' }, '↓'),
+      h('button', { onclick: () => openEditor(dow, pos, col) }, 'Edit'),
+      h('button', { class: 'danger', onclick: guard(async () => { if (!confirm('Delete "' + col.title + '"?')) return; await rpc('admin_ynm_delete_collection', { p_id: col.id }); await loadWeek(); }) }, 'Delete')));
+}
+
+/* ---------- editor ---------- */
+function openEditor(dow, pos, col) {
+  const E = { cats: new Set(col ? col.categories : []), spots: col ? col.manual_spots.map(s => ({ id: s.id, name: s.name, category: s.category, thumbnail: s.thumbnail, active: s.active })) : [] };
+  const title = h('input', { value: col ? col.title : '', maxlength: 60, placeholder: 'e.g. Date Night Spots' });
+  const desc = h('textarea', { maxlength: 200, placeholder: 'Short description (max 200)' }); desc.value = col && col.description || '';
+  const cover = h('input', { value: col && col.cover_image || '', placeholder: 'https://… (optional; defaults to first spot photo)' });
+  const active = h('input', { type: 'checkbox', checked: col ? col.is_active : true });
+  const auto = h('input', { type: 'checkbox', checked: col ? col.auto_fill : true });
+  const max = h('input', { type: 'number', min: 1, max: 24, value: col ? col.max_spots : 12 });
+  const catBox = h('div', { class: 'chips' });
+  const drawCats = () => catBox.replaceChildren(...S.cats.map(c => h('span', { class: 'chip pick' + (E.cats.has(c.category) ? ' sel' : ''), onclick: () => { E.cats.has(c.category) ? E.cats.delete(c.category) : E.cats.add(c.category); drawCats(); } }, c.category + ' (' + c.spots + ')')));
+  drawCats();
+  const picked = h('div', { class: 'list' });
+  const drawPicked = () => picked.replaceChildren(...(E.spots.length ? E.spots.map((s, i) => h('div', { class: 'spotrow' },
+    s.thumbnail ? h('img', { src: s.thumbnail, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'ph', style: 'width:36px;height:36px' }),
+    h('div', { class: 'grow' }, h('div', {}, (i + 1) + '. ' + s.name), h('div', { class: 'muted' }, s.category + (s.active === false ? ' · inactive (hidden)' : ''))),
+    h('button', { onclick: () => { if (i > 0) { [E.spots[i - 1], E.spots[i]] = [E.spots[i], E.spots[i - 1]]; drawPicked(); } } }, '↑'),
+    h('button', { onclick: () => { if (i < E.spots.length - 1) { [E.spots[i + 1], E.spots[i]] = [E.spots[i], E.spots[i + 1]]; drawPicked(); } } }, '↓'),
+    h('button', { class: 'danger', onclick: () => { E.spots.splice(i, 1); drawPicked(); } }, '✕'))) : [h('p', { class: 'muted' }, 'No manual spots. Category spots will fill the collection.')]));
+  drawPicked();
+  const results = h('div', { class: 'list', hidden: true });
+  let timer;
+  const search = h('input', { placeholder: 'Search spots by name to add…' });
+  search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(guard(async () => {
+    const q = search.value.trim(); if (q.length < 2) { results.hidden = true; return; }
+    const rows = await rpc('admin_ynm_search_spots', { p_q: q, p_category: null, p_limit: 20 });
+    results.hidden = false;
+    results.replaceChildren(...(rows.length ? rows.map(s => h('div', { class: 'spotrow' },
+      s.thumbnail ? h('img', { src: s.thumbnail, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'ph', style: 'width:36px;height:36px' }),
+      h('div', { class: 'grow' }, h('div', {}, s.name), h('div', { class: 'muted' }, (s.category || '') + (s.neighborhood ? ' · ' + s.neighborhood : ''))),
+      h('button', { onclick: () => { if (E.spots.some(x => x.id === s.id)) return toast('Already added', true); if (E.spots.length >= 24) return toast('Max 24 manual spots', true); E.spots.push({ id: s.id, name: s.name, category: s.category, thumbnail: s.thumbnail, active: true }); drawPicked(); } }, 'Add'))) : [h('p', { class: 'muted' }, 'No matches')]));
+  }), 250); });
+  const dlg = h('dialog', {},
+    h('h2', {}, (col ? 'Edit' : 'New') + ' collection · ' + DAYS[dow - 1] + ' #' + pos),
+    h('label', {}, 'Title'), title, h('label', {}, 'Short description'), desc,
+    h('label', {}, 'Cover image URL'), cover,
+    h('label', {}, 'Relevant categories'), catBox,
+    h('label', {}, 'Manually selected spots (shown first, in this order)'), picked, h('div', { style: 'height:8px' }), search, results,
+    h('div', { class: 'row', style: 'margin-top:12px' },
+      h('label', { style: 'margin:0;display:flex;gap:6px;align-items:center' }, active, 'Active'),
+      h('label', { style: 'margin:0;display:flex;gap:6px;align-items:center' }, auto, 'Fill remaining slots from categories'),
+      h('label', { style: 'margin:0;display:flex;gap:6px;align-items:center' }, 'Max spots', h('span', { style: 'width:70px' }, max))),
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:16px' },
+      h('button', { onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { class: 'primary', onclick: guard(async () => {
+        if (!title.value.trim()) return toast('Title is required', true);
+        await rpc('admin_ynm_upsert_collection', { p_id: col ? col.id : null, p_week: S.week, p_dow: dow, p_position: pos, p_title: title.value, p_description: desc.value,
+          p_categories: [...E.cats], p_cover_image: cover.value, p_is_active: active.checked, p_auto_fill: auto.checked, p_max_spots: Number(max.value) || 12, p_spot_ids: E.spots.map(s => s.id) });
+        dlg.close(); toast('Saved'); await loadWeek();
+      }) }, 'Save')));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg); dlg.showModal();
+}
+
+/* ---------- preview ---------- */
+function preview() {
+  const date = h('input', { type: 'date', value: S.overview.today });
+  const out = h('div');
+  const load = guard(async () => {
+    const r = await rpc('admin_ynm_preview', { p_date: date.value });
+    out.replaceChildren(h('p', { class: 'muted' }, 'Source: ' + r.source + (r.is_fallback ? ' (fallback)' : '') + ' · week of ' + fmt(r.week_start) + ' · includes drafts'),
+      ...r.collections.map(c => h('div', { class: 'pcol card' }, c.image ? h('img', { src: c.image, alt: '', referrerpolicy: 'no-referrer' }) : null,
+        h('h3', { style: 'margin-top:8px' }, c.position + '. ' + c.title), h('div', { class: 'muted' }, c.description || ''),
+        h('div', { class: 'chips' }, c.spots.map(s => h('span', { class: 'chip' }, s.name + (s.source === 'manual' ? ' ★' : '')))))));
+  });
+  date.addEventListener('change', load);
+  const dlg = h('dialog', {}, h('h2', {}, 'Preview what users see'), h('label', {}, 'Date (Nairobi)'), date, h('p', { class: 'muted' }, '★ = manually selected'), out,
+    h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { onclick: () => dlg.close() }, 'Close')));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg); dlg.showModal(); load();
+}
+
+boot();
+</script>
+</body>
+</html>

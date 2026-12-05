@@ -4,6 +4,8 @@
  */
 
 import { recordSpotView } from './lib/interests';
+import { recordSpotViewRpc } from './lib/trendingRpc.ts';
+import { isRadaaSpotId, extractSpotUuid } from './lib/spotHangouts.ts';
 import { AlertTriangle as WarnIcon, X as CloseIcon, Ban as BanIcon } from 'lucide-react';
 import { rememberSession, forgetAccount } from './lib/accounts';
 import { track } from './lib/tracking';
@@ -889,10 +891,65 @@ export default function App() {
   // Overlays state
   const [activeOverlay, setActiveOverlay] = useState<string | null>(null);
   const [selectedSpotModal, setSelectedSpotModal] = useState<SpotItem | null>(null);
-  // Learn which kinds of places this person opens (kept on this phone, used to tailor Home).
+  // Learn which kinds of places this person opens (kept on this phone, used to tailor Home)
+  // AND record unique daily view on the RADAA backend for Trending rankings.
   useEffect(() => {
-    if (selectedSpotModal && !selectedSpotModal.isOutsidePlace) {
-      try { recordSpotView(selectedSpotModal); } catch { /* never block opening a spot */ }
+    if (!selectedSpotModal || selectedSpotModal.isOutsidePlace) return;
+    try { recordSpotView(selectedSpotModal); } catch { /* never block opening a spot */ }
+    void recordSpotViewRpc(selectedSpotModal.id);
+
+    // If opened from a slim RPC summary card (Trending / Your Next Move) that isn't in local spots yet,
+    // enrich gallery, hours, phone, coords, and description from unclaimedspots in the background.
+    const currentId = String(selectedSpotModal.id);
+    if (
+      supabase &&
+      isSupabaseConfigured &&
+      isRadaaSpotId(currentId) &&
+      (!selectedSpotModal.images || selectedSpotModal.images.length <= 1) &&
+      !selectedSpotModal.openingHours &&
+      !selectedSpotModal.phone
+    ) {
+      const uuid = extractSpotUuid(currentId);
+      const cached = allMergedSpots.find(
+        (s) => String(s.id) === currentId || extractSpotUuid(s.id) === uuid
+      );
+      if (cached && (cached.images?.length || cached.openingHours || cached.phone || cached.description)) {
+        setSelectedSpotModal((prev) =>
+          prev && String(prev.id) === currentId ? { ...cached, ...prev, images: cached.images?.length ? cached.images : prev.images, openingHours: prev.openingHours || cached.openingHours, phone: prev.phone || cached.phone, website: prev.website || cached.website, description: prev.description || cached.description, lat: prev.lat ?? cached.lat, lng: prev.lng ?? cached.lng } : prev
+        );
+      } else {
+        let cancelled = false;
+        void (async () => {
+          try {
+            const { data } = await supabase
+              .from('unclaimedspots')
+              .select('*')
+              .eq('id', uuid)
+              .maybeSingle();
+            if (cancelled || !data) return;
+            const enriched = unclaimedRowToSpot(data) as unknown as Partial<SpotItem>;
+            setSelectedSpotModal((prev) =>
+              prev && String(prev.id) === currentId
+                ? {
+                    ...enriched,
+                    ...prev,
+                    images: enriched.images?.length ? enriched.images : prev.images,
+                    openingHours: prev.openingHours || enriched.openingHours,
+                    phone: prev.phone || enriched.phone,
+                    website: prev.website || enriched.website,
+                    instagram: prev.instagram || enriched.instagram,
+                    description: prev.description || enriched.description,
+                    lat: prev.lat ?? enriched.lat,
+                    lng: prev.lng ?? enriched.lng,
+                  }
+                : prev
+            );
+          } catch {
+            // ignore background spot enrichment failure
+          }
+        })();
+        return () => { cancelled = true; };
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSpotModal?.id, selectedSpotModal?.isOutsidePlace]);
@@ -3310,6 +3367,19 @@ export default function App() {
               onToggleSave={handleToggleSave}
               onNavigateToCalendar={handleNavigateToCalendar}
               currentUserId={demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined)}
+              isUserSignedIn={Boolean(session?.user?.id && !isGuestMode) || isDemoMode()}
+              onViewUserProfile={(profile) => setViewingProfile(profile)}
+              onUpdateAttendeeStatus={handleUpdateAttendeeStatus}
+              onOpenOutingChat={async (outing) => {
+                setSelectedSpotModal(null);
+                await handleOpenOutingChat(outing);
+              }}
+              onRefreshOutings={() => {
+                cloud.fetchOutings().then((res) => {
+                  if (res && res.length > 0) setOutings(res);
+                }).catch(() => {});
+              }}
+              onEnsureOutsideSpotSaved={ensureOutsideSpotSaved}
               onEditEvent={(ev) => {
                 setSelectedEventModal(null);
                 setEditingEvent(ev);
