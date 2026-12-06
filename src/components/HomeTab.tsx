@@ -74,7 +74,6 @@ import {
   getEventPriceLabel,
   getSourceLabel,
   sortEvents,
-  isHappeningToday,
   isUpcoming,
   isOnlineEvent,
   matchesDateFilter,
@@ -1619,7 +1618,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           {filteredEvents.length > 0 ? (
             <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
               {sortedEvents.slice(0, 12).map((evt) => {
-                const isToday = isHappeningToday(evt);
                 const online = isOnlineEvent(evt);
                 const badgeStyle = getCategoryBadgeStyle(evt.category, evt.genre);
 
@@ -1642,12 +1640,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                           <span className="bg-sky-600/95 text-white text-[9px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 shadow-xs">
                             <Globe className="w-2.5 h-2.5 shrink-0" />
                             <span>Online</span>
-                          </span>
-                        )}
-                        {isToday && (
-                          <span className="bg-emerald-600/90 text-white text-[9px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 shadow-xs">
-                            <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0" />
-                            <span>Happening Today</span>
                           </span>
                         )}
                       </div>
