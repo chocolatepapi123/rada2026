@@ -49,6 +49,12 @@ export function friendlyAuthError(err: unknown): string {
   const m = raw.toLowerCase();
 
   if (!raw) return 'Something went wrong. Please try again.';
+  if (m.includes('access_denied') || m.includes('user denied') || m.includes('canceled') || m.includes('cancelled')) {
+    return 'Google sign-in was canceled. Please try again.';
+  }
+  if (m.includes('provider is not enabled') || m.includes('unsupported provider')) {
+    return 'Google sign-in is unavailable right now. Please sign in with email instead.';
+  }
   if (m.includes('already registered') || m.includes('already been registered') || m.includes('user already exists') || m.includes('database error saving new user') || m.includes('duplicate key')) return MSG_EXISTS;
   if (m.includes('signups not allowed') || m.includes('user not found')) return MSG_NO_ACCOUNT;
   if (m.includes('invalid login credentials')) return 'Incorrect email or password.';
@@ -58,7 +64,60 @@ export function friendlyAuthError(err: unknown): string {
   if (m.includes('same password') || m.includes('different from the old')) return 'Choose a password you have not used before.';
   if (m.includes('password') && m.includes('characters')) return `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`;
   if (m.includes('failed to fetch') || m.includes('network')) return 'No connection. Check your internet and try again.';
+  if (m.includes('oauth') || m.includes('exchange') || m.includes('bad_oauth_state')) {
+    return 'Could not complete Google sign-in. Please try again.';
+  }
   return raw;
+}
+
+/** Starts Google OAuth sign-in/sign-up and returns to the app origin. */
+export async function signInWithGoogle(): Promise<void> {
+  const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo,
+    },
+  });
+  if (error) throw error;
+}
+
+/** True when the current URL carries an OAuth PKCE code or implicit access token. */
+export function hasOAuthCallbackInUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const search = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash);
+    return Boolean(search.get('code') || hash.get('access_token') || hash.get('refresh_token'));
+  } catch {
+    return false;
+  }
+}
+
+/** Extracts and clears any OAuth redirect error parameters from the current URL. */
+export function consumeOAuthUrlError(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const search = new URLSearchParams(window.location.search);
+    const hashRaw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash;
+    const hash = new URLSearchParams(hashRaw);
+    const desc = search.get('error_description') || hash.get('error_description');
+    const code = search.get('error') || hash.get('error');
+    if (!desc && !code) return null;
+
+    for (const k of ['error', 'error_code', 'error_description']) {
+      search.delete(k);
+      hash.delete(k);
+    }
+    const qs = search.toString();
+    const hs = hash.toString();
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${hs ? `#${hs}` : ''}`;
+    window.history.replaceState({}, document.title, nextUrl);
+
+    return friendlyAuthError(new Error(desc || code || 'Google sign-in failed.'));
+  } catch {
+    return null;
+  }
 }
 
 /**

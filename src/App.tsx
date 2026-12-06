@@ -14,7 +14,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspens
 import { DEFAULT_APP_COLOR, applyAppColor } from './lib/appTheme';
 import { useTabSwipe } from './lib/useTabSwipe';
 import { useIntents } from './lib/userIntent';
-import { supabase, isSupabaseConfigured } from './lib/supabase';
+import { supabase, isSupabaseConfigured, consumeOAuthUrlError, hasOAuthCallbackInUrl } from './lib/supabase';
 import * as cloud from './lib/cloudSync';
 import { fetchExternalEvents } from './lib/externalEvents';
 import { BusinessesProvider } from './components/BusinessBadge.tsx';
@@ -329,6 +329,7 @@ export default function App() {
   setDemoGuest(!session?.user?.id || isGuestMode); // guests get the pitch demo (see demoMode.ts)
   useIntents(session?.user?.id);
   const [authModalMessage, setAuthModalMessage] = useState<string>('');
+  const [authModalError, setAuthModalError] = useState<string>('');
   const [showSplash, setShowSplash] = useState<boolean>(true);
   const [userRole, setUserRole] = useState<'user' | 'merchant' | 'admin'>('user');
   const [isAdminOpen, setIsAdminOpen] = useState(false);
@@ -380,16 +381,28 @@ export default function App() {
   // Safe Supabase Session Listener & Onboarding Gate
   useEffect(() => {
     let mounted = true;
+    const oauthUrlError = consumeOAuthUrlError();
+    const isOAuthReturn = hasOAuthCallbackInUrl();
+    if (oauthUrlError) {
+      setAuthModalError(oauthUrlError);
+      setIsAuthModalOpen(true);
+    }
+
     const timeout = setTimeout(() => {
       if (mounted) setAuthLoading(false);
-    }, 600);
+    }, isOAuthReturn ? 4000 : 600);
 
     if (isSupabaseConfigured && supabase && supabase.auth) {
       supabase.auth.getSession().then(async ({ data: { session } }) => {
         if (mounted) {
           // Show the app right away; the suspension check runs next and signs a suspended account out.
           setSession(session);
-          if (session) rememberSession(session);
+          if (session) {
+            rememberSession(session);
+            setIsGuestMode(false);
+            setIsAuthModalOpen(false);
+            setAuthModalError('');
+          }
           setAuthLoading(false);
           if (!session) {
             setIsAuthModalOpen(true);
@@ -420,6 +433,8 @@ export default function App() {
               rememberSession(session);
               setIsGuestMode(false);
               setIsAuthModalOpen(false);
+              setAuthModalMessage('');
+              setAuthModalError('');
             }
           } catch (err) {
             console.warn('[RADA Auth] onAuthStateChange caught exception:', err);
@@ -2367,6 +2382,12 @@ export default function App() {
     (async () => {
       const remote = await cloud.fetchUserData(uid);
       if (cancelled) return;
+      const isFirstSession = !remote?.profile;
+      const ensured = await cloud.ensureProfileForAuthUser(session.user, { isFirstSession });
+      if (cancelled) return;
+      if (ensured.created) {
+        logPlatformEvent('signup');
+      }
       // Brand-new account: name defaults to new_user_(random 2 numbers) and blank avatar
       const freshProfile = (): UserProfile => {
         const u = generateNewUserName();
@@ -3604,10 +3625,11 @@ export default function App() {
             <ErrorBoundary overlay fallbackTitle="Sign in unavailable" onReset={() => setIsAuthModalOpen(false)}>
               <AuthModal
                 isOpen={isAuthModalOpen}
-                onClose={() => { setIsAuthModalOpen(false); setIsGuestMode(true); }}
-                onSuccess={() => { setIsAuthModalOpen(false); setIsGuestMode(false); setAuthModalMessage(''); }}
-                onContinueAsGuest={() => { setIsGuestMode(true); setIsAuthModalOpen(false); setAuthModalMessage(''); }}
+                onClose={() => { setIsAuthModalOpen(false); setIsGuestMode(true); setAuthModalError(''); }}
+                onSuccess={() => { setIsAuthModalOpen(false); setIsGuestMode(false); setAuthModalMessage(''); setAuthModalError(''); }}
+                onContinueAsGuest={() => { setIsGuestMode(true); setIsAuthModalOpen(false); setAuthModalMessage(''); setAuthModalError(''); }}
                 customMessage={authModalMessage}
+                initialError={authModalError}
               />
             </ErrorBoundary>
           )}

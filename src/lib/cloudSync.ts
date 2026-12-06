@@ -1089,16 +1089,18 @@ export async function fetchProfileIdentity(uid: string): Promise<ProfileIdentity
   } catch {}
 
   const meta: ProfileIdentity = {};
-  if (!rowHasName || !row.username) {
+  if (!rowHasName || !row.username || !row.avatarUrl) {
     try {
       const { data: auth } = await supabase.auth.getUser();
       const m: any = auth?.user?.user_metadata || {};
-      if (!rowHasName && (m.display_name || m.full_name)) meta.name = cleanDisplayName(m.display_name || m.full_name);
+      const metaName = m.display_name || m.full_name || m.name;
+      const metaAvatar = m.avatar_url || m.picture;
+      if (!rowHasName && metaName) meta.name = cleanDisplayName(metaName);
       if (!row.username && m.username) {
         const u = normalizeUsername(String(m.username));
         meta.username = isLegacyWayneName(u) ? (meta.name || generateNewUserName()) : u;
       }
-      if (m.avatar_url) meta.avatarUrl = cleanAvatarUrl(m.avatar_url);
+      if (!row.avatarUrl && metaAvatar) meta.avatarUrl = cleanAvatarUrl(metaAvatar);
     } catch {}
   }
 
@@ -1111,6 +1113,178 @@ export async function fetchProfileIdentity(uid: string): Promise<ProfileIdentity
   if (Object.keys(merged).length === 0) return null;
   cacheIdentity(uid, merged);
   return merged;
+}
+
+const isAutoPlaceholderName = (value?: unknown): boolean => {
+  const s = typeof value === 'string' ? value.trim() : '';
+  return !s || isLegacyWayneName(s) || /^new_user_\d+$/i.test(s);
+};
+
+export function slugifyUsernameSeed(rawName?: string | null): string {
+  const cleaned = String(rawName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^[_-]+|[_-]+$/g, '')
+    .replace(/_+/g, '_');
+  return cleaned.slice(0, USERNAME_MAX);
+}
+
+export function extractAuthUserProfileDefaults(user: {
+  id?: string;
+  email?: string | null;
+  user_metadata?: Record<string, any> | null;
+} | null | undefined): { displayName: string; avatarUrl: string; usernameSeed: string } {
+  const m = user?.user_metadata || {};
+  const rawName = [m.display_name, m.full_name, m.name]
+    .find((v) => typeof v === 'string' && v.trim() && !isLegacyWayneName(v));
+  const displayName = rawName ? String(rawName).trim().slice(0, NAME_MAX) : '';
+  const rawAvatar = [m.avatar_url, m.picture].find((v) => typeof v === 'string' && v.trim());
+  const avatarUrl = rawAvatar ? cleanAvatarUrl(rawAvatar) : '';
+  const explicitUsername = typeof m.username === 'string' ? normalizeUsername(m.username) : '';
+  const usernameSeed = USERNAME_REGEX.test(explicitUsername)
+    ? explicitUsername
+    : slugifyUsernameSeed(displayName);
+  return { displayName, avatarUrl, usernameSeed };
+}
+
+async function pickUniqueUsername(seed: string, uid: string): Promise<string> {
+  const candidates: string[] = [];
+  if (USERNAME_REGEX.test(seed)) {
+    candidates.push(seed);
+    const suffix = String(Math.floor(10 + Math.random() * 90));
+    const trimmed = seed.slice(0, Math.max(1, USERNAME_MAX - suffix.length - 1)).replace(/[_-]+$/, '');
+    if (trimmed) candidates.push(`${trimmed}_${suffix}`);
+  }
+  candidates.push(generateNewUserName(), generateNewUserName());
+
+  for (const cand of candidates) {
+    if (!USERNAME_REGEX.test(cand)) continue;
+    const chk = await checkUsernameAvailable(cand, uid);
+    if (chk.available) return cand;
+  }
+  return generateNewUserName();
+}
+
+/**
+ * Ensures a signed-in user (including Google OAuth signups) has a `profiles` row populated
+ * with safe default name, handle, and avatar from their auth metadata when missing.
+ */
+export async function ensureProfileForAuthUser(
+  user: { id: string; email?: string | null; user_metadata?: Record<string, any> | null; app_metadata?: Record<string, any> | null } | null | undefined,
+  opts?: { isFirstSession?: boolean }
+): Promise<{ created: boolean }> {
+  const uid = user?.id;
+  if (!uid || !isSupabaseConfigured) return { created: false };
+
+  const { displayName, avatarUrl, usernameSeed } = extractAuthUserProfileDefaults(user);
+  const now = new Date().toISOString();
+
+  try {
+    const { data: existing, error: fetchErr } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', uid)
+      .maybeSingle();
+
+    if (fetchErr) return { created: false };
+
+    if (!existing) {
+      const username = await pickUniqueUsername(usernameSeed, uid);
+      const finalName = displayName || username;
+      const baseRow: Record<string, any> = {
+        id: uid,
+        username,
+        updated_at: now,
+      };
+      if (avatarUrl) baseRow.avatar_url = avatarUrl;
+
+      const attempts: Record<string, any>[] = [
+        { ...baseRow, display_name: finalName, ...(user.email ? { email: user.email } : {}) },
+        { ...baseRow, full_name: finalName, ...(user.email ? { email: user.email } : {}) },
+        { ...baseRow, display_name: finalName },
+        baseRow,
+        { id: uid, username },
+      ];
+
+      let inserted = false;
+      for (const payload of attempts) {
+        const res = await supabase.from('profiles').upsert(payload, { onConflict: 'id' });
+        if (!res.error) {
+          inserted = true;
+          break;
+        }
+        if ((res.error as any).code === '23505' || /duplicate|unique/i.test(res.error.message || '')) {
+          const fallbackUser = generateNewUserName();
+          payload.username = fallbackUser;
+          const retry = await supabase.from('profiles').upsert(payload, { onConflict: 'id' });
+          if (!retry.error) {
+            inserted = true;
+            break;
+          }
+        }
+        if (!isColumnError(res.error.message)) break;
+      }
+
+      if (inserted) {
+        cacheIdentity(uid, {
+          name: finalName,
+          username,
+          ...(avatarUrl ? { avatarUrl } : {}),
+        });
+      }
+      return { created: inserted };
+    }
+
+    // Row already exists (for example created by the DB auth trigger). Fill only blank/placeholder
+    // fields with Google defaults so customized user profiles are never overwritten.
+    const patch: Record<string, any> = {};
+    const existingName =
+      typeof existing.display_name === 'string'
+        ? existing.display_name
+        : typeof existing.full_name === 'string'
+        ? existing.full_name
+        : typeof existing.name === 'string'
+        ? existing.name
+        : '';
+
+    const canFillName =
+      Boolean(displayName) &&
+      (!existingName.trim() ||
+        isLegacyWayneName(existingName) ||
+        (opts?.isFirstSession && isAutoPlaceholderName(existingName)));
+
+    if (canFillName) {
+      if ('display_name' in existing || !('full_name' in existing)) patch.display_name = displayName;
+      else patch.full_name = displayName;
+    }
+
+    if (avatarUrl && !cleanAvatarUrl(existing.avatar_url)) {
+      patch.avatar_url = avatarUrl;
+    }
+
+    if (!existing.username || isLegacyWayneName(existing.username)) {
+      patch.username = await pickUniqueUsername(usernameSeed, uid);
+    }
+
+    if (Object.keys(patch).length > 0) {
+      const { error: updErr } = await supabase
+        .from('profiles')
+        .update({ ...patch, updated_at: now })
+        .eq('id', uid);
+      if (updErr && isColumnError(updErr.message) && patch.display_name) {
+        const { display_name, ...rest } = patch;
+        await supabase
+          .from('profiles')
+          .update({ ...rest, full_name: display_name, updated_at: now })
+          .eq('id', uid);
+      }
+    }
+
+    return { created: false };
+  } catch (err) {
+    console.warn('[RADA Auth] ensureProfileForAuthUser failed:', err);
+    return { created: false };
+  }
 }
 
 let nameColumn: string | null = null;

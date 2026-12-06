@@ -12,6 +12,7 @@ import {
   verifyCode,
   sendPasswordResetCode,
   resetPasswordWithCode,
+  signInWithGoogle,
   type VerifyKind,
 } from '../lib/supabase';
 import { Lock, Mail, User, ArrowRight, ArrowLeft, X, Loader2, KeyRound } from 'lucide-react';
@@ -19,12 +20,34 @@ import { LegalModal, LEGAL_VERSION, type LegalDoc } from './LegalModal';
 import { logPlatformEvent } from '../lib/platformAnalytics';
 import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand';
 
+const GoogleLogoIcon: React.FC<{ className?: string }> = ({ className = 'w-[18px] h-[18px]' }) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+    <path
+      fill="#4285F4"
+      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+    />
+    <path
+      fill="#34A853"
+      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+    />
+    <path
+      fill="#EA4335"
+      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+    />
+  </svg>
+);
+
 interface AuthModalProps {
   isOpen: boolean;
   onSuccess: () => void;
   onClose?: () => void;
   onContinueAsGuest?: () => void;
   customMessage?: string;
+  initialError?: string;
 }
 
 type View = 'form' | 'verify' | 'forgot' | 'reset';
@@ -38,7 +61,7 @@ const primaryBtnCls =
   'w-full mt-2 py-3.5 bg-[#E0533C] hover:bg-[#cf4a35] active:scale-[0.99] font-black text-white rounded-2xl flex items-center justify-center gap-2 transition shadow-lg shadow-[#E0533C]/25 disabled:opacity-50 cursor-pointer text-sm';
 const linkBtnCls = 'text-[#E0533C] font-bold hover:underline cursor-pointer disabled:opacity-50 disabled:no-underline';
 
-export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, customMessage }: AuthModalProps) {
+export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, customMessage, initialError }: AuthModalProps) {
   const [view, setView] = useState<View>('form');
   const [isSignUp, setIsSignUp] = useState(true);
   const [useCode, setUseCode] = useState(false); // email login: code instead of password
@@ -54,12 +77,17 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
   const [cooldown, setCooldown] = useState(0);
 
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState(initialError || '');
 
   // Sign-up consent (18+ and Terms/Privacy). Required before an account can be created.
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null);
+
+  useEffect(() => {
+    if (initialError) setErrorMsg(initialError);
+  }, [initialError]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -109,6 +137,27 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
     setIsSignUp((v) => !v);
     setUseCode(false);
     setErrorMsg('');
+  }
+
+  async function handleGoogleSignIn() {
+    if (loading || googleLoading) return;
+    setGoogleLoading(true);
+    setErrorMsg('');
+
+    if (!isSupabaseConfigured) {
+      setTimeout(() => {
+        setGoogleLoading(false);
+        onSuccess();
+      }, 400);
+      return;
+    }
+
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setErrorMsg(friendlyAuthError(err));
+      setGoogleLoading(false);
+    }
   }
 
   // ---------- form: sign up / log in ----------
@@ -290,6 +339,35 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
         {/* ===== SIGN UP / LOG IN ===== */}
         {view === 'form' && (
           <>
+            {/* Continue with Google — available on both Signup and Login views */}
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={loading || googleLoading}
+              aria-busy={googleLoading}
+              className="w-full py-3.5 px-4 bg-[#FFFBF8] hover:bg-white active:scale-[0.99] text-slate-900 font-bold text-sm rounded-2xl border border-[#E0533C]/20 hover:border-[#E0533C]/45 shadow-sm shadow-[#E0533C]/10 flex items-center justify-center gap-3 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {googleLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-[#E0533C]" />
+                  <span>Connecting to Google...</span>
+                </>
+              ) : (
+                <>
+                  <GoogleLogoIcon />
+                  <span>Continue with Google</span>
+                </>
+              )}
+            </button>
+
+            <div className="relative my-4 flex items-center" role="separator">
+              <div className="flex-1 border-t border-slate-200/80" />
+              <span className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                or with email
+              </span>
+              <div className="flex-1 border-t border-slate-200/80" />
+            </div>
+
             <form onSubmit={handleSubmit} className="space-y-3.5">
               {isSignUp && (
                 <div>
@@ -405,7 +483,7 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
 
               <button
                 type="submit"
-                disabled={loading || (isSignUp && !(ageConfirmed && termsAccepted))}
+                disabled={loading || googleLoading || (isSignUp && !(ageConfirmed && termsAccepted))}
                 className={primaryBtnCls}
               >
                 {loading ? (
