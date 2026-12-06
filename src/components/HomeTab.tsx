@@ -469,20 +469,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     } as SpotItem;
   }, [displaySpots]);
 
-  const formatRankingDay = (iso: string | null): string => {
-    if (!iso) return '';
-    try {
-      const [y, m, d] = iso.split('-').map(Number);
-      return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-KE', {
-        day: 'numeric',
-        month: 'short',
-        timeZone: 'UTC',
-      });
-    } catch {
-      return '';
-    }
-  };
-
   // Filtered spots for Home Tab based on active Home filters
   const homeFilteredSpots = useMemo(() => {
     // Searching looks through every spot; browsing only shows the representable set.
@@ -1893,24 +1879,17 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         trendingData.spots.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-end justify-between gap-2">
-            <div className="space-y-0.5">
-              <h2 className="text-sm font-black tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
-                <span>Trending on</span>
-                <span className="inline-flex items-center dark:bg-white/95 dark:px-1.5 dark:py-0.5 dark:rounded-lg">
-                  <img
-                    src={BRAND_LOGO_TRANSPARENT}
-                    alt="RADAA"
-                    className="h-5 w-auto object-contain"
-                    draggable={false}
-                  />
-                </span>
-              </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {trendingData.ranking_day
-                  ? `Yesterday's top viewed spots · ${formatRankingDay(trendingData.ranking_day)}`
-                  : "Based on yesterday's views"}
-              </p>
-            </div>
+            <h2 className="text-sm font-black tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
+              <span>Trending on</span>
+              <span className="inline-flex items-center dark:bg-white/95 dark:px-1.5 dark:py-0.5 dark:rounded-lg">
+                <img
+                  src={BRAND_LOGO_TRANSPARENT}
+                  alt="RADAA"
+                  className="h-5 w-auto object-contain"
+                  draggable={false}
+                />
+              </span>
+            </h2>
           </div>
 
           <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
