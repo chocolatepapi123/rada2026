@@ -16,8 +16,11 @@ import {
   syncAppBadgeCount,
 } from '../lib/pwaNotifications';
 
+import type { UserProfile } from '../types';
+
 interface Props {
   userId?: string | null;
+  onViewUserProfile?: (profile: UserProfile) => void;
 }
 
 const timeAgo = (iso: string) => {
@@ -28,7 +31,7 @@ const timeAgo = (iso: string) => {
   return `${Math.round(m / 1440)}d`;
 };
 
-export const NotificationBell: React.FC<Props> = ({ userId }) => {
+export const NotificationBell: React.FC<Props> = ({ userId, onViewUserProfile }) => {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<AppNotification[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -226,7 +229,26 @@ export const NotificationBell: React.FC<Props> = ({ userId }) => {
                         <span className="text-[10px] text-slate-400 shrink-0">{timeAgo(n.created_at)}</span>
                       </div>
                       {n.type === 'broadcast' && n.data?.host_handle && (
-                        <p className="text-[10px] font-bold text-[#E0533C] dark:text-[#D17A68]">from {n.data.host_handle}</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!onViewUserProfile || !n.data?.host_handle) return;
+                            const raw = String(n.data.host_handle);
+                            const handle = raw.startsWith('@') ? raw : `@${raw}`;
+                            setOpen(false);
+                            onViewUserProfile({
+                              id: String(n.data.host_id || ''),
+                              name: handle.replace(/^@/, ''),
+                              handle,
+                              avatar: '',
+                              bio: '',
+                              loc: 'Nairobi',
+                            });
+                          }}
+                          className="text-[10px] font-bold text-[#E0533C] dark:text-[#D17A68] hover:underline cursor-pointer text-left"
+                        >
+                          from {n.data.host_handle}
+                        </button>
                       )}
                       {n.body && <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words">{n.body}</p>}
                       <div className="mt-1.5 flex items-center gap-3">

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Play, MapPin, Calendar, CalendarHeart, Bookmark, BookmarkCheck } from 'lucide-react';
 import { Hangout, listHangouts } from '../lib/hangouts';
 import { getCachedBlockedIds, onBlockedChanged, fetchBlockedIds } from '../lib/safety';
+import { buildGoogleMapsUrl } from '../lib/photon';
 
 interface Props {
   viewedId: string;
@@ -130,8 +131,23 @@ export const UserHangouts: React.FC<Props> = ({
             <div className="px-4 mt-3 space-y-3">
               {open.caption && <p className="text-[15px] leading-snug">{open.caption}</p>}
               <div className="flex flex-wrap gap-2 text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                {(open.spotTitle || open.area) && (
-                  <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800"><MapPin className="w-3.5 h-3.5" style={{ color: accent }} />{[open.spotTitle, open.area].filter(Boolean).join(' · ')}</span>
+                {(open.spotTitle || open.placeName || open.area) && (
+                  open.placeLat != null && open.placeLng != null ? (
+                    <a
+                      href={buildGoogleMapsUrl(open.placeLat, open.placeLng)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                    >
+                      <MapPin className="w-3.5 h-3.5" style={{ color: accent }} />
+                      <span>{[open.spotTitle || open.placeName, open.area].filter(Boolean).join(' · ')}</span>
+                    </a>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800">
+                      <MapPin className="w-3.5 h-3.5" style={{ color: accent }} />
+                      <span>{[open.spotTitle || open.placeName, open.area].filter(Boolean).join(' · ')}</span>
+                    </span>
+                  )
                 )}
                 {open.happenedOn && (
                   <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800">

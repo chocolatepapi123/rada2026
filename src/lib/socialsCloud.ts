@@ -2,6 +2,7 @@ import { supabase, isSupabaseConfigured, supabaseUrl, supabaseAnonKey } from './
 import { isDemoMode } from './demoMode';
 import { DEMO_PROFILE_HITS } from '../data/demoData';
 import type { ChatConversation, ChatMessage } from '../types.ts';
+import { normalizeStartDirectChatResult, type StartDirectChatResult } from './chatRequests';
 
 /**
  * Real, shared Socials backend (chats, match requests, search, group chats).
@@ -174,6 +175,8 @@ export async function fetchSnapshot(myId: string): Promise<CloudSnapshot> {
       outingId: c.outing_id || undefined,
       outingTitle: c.outing_title || undefined,
       isTemporary: Boolean(c.is_temporary),
+      requestStatus: c.request_status ?? null,
+      requestFrom: c.request_from ?? null,
     };
     (conv as any).lastMessageAt = c.last_message_at;
     (conv as any).otherUserId = other?.userId;
@@ -431,6 +434,27 @@ export async function respondMatchRequest(
   return { conversationId: (data as string) || null, error: null };
 }
 
+export async function startDirectChat(toUserId: string): Promise<StartDirectChatResult> {
+  if (!isCloudReady()) {
+    return { conversationId: null, status: null, requestFrom: null, error: 'You are offline.' };
+  }
+  const { data, error } = await supabase.rpc('start_direct_chat', { p_to: toUserId });
+  return normalizeStartDirectChatResult(data, error);
+}
+
+export async function respondMessageRequest(
+  conversationId: string,
+  accept: boolean
+): Promise<{ error: string | null }> {
+  if (!isCloudReady()) return { error: 'You are offline.' };
+  const { error } = await supabase.rpc('respond_message_request', {
+    p_conversation: conversationId,
+    p_accept: accept,
+  });
+  if (error) return { error: error.message };
+  return { error: null };
+}
+
 // ---------------------------------------------------------------------------
 // Group chats
 // ---------------------------------------------------------------------------
@@ -471,6 +495,7 @@ export function subscribeSocials(
     onMessage: (row: any) => void;
     onMessageUpdate?: (row: any) => void;
     onMessageDelete?: (oldRow: any) => void;
+    onConversationChange?: (eventType: 'INSERT' | 'UPDATE' | 'DELETE', row: any) => void;
     onStructure: () => void;
   }
 ): () => void {
@@ -492,7 +517,11 @@ export function subscribeSocials(
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, payload =>
         handlers.onMessageDelete?.(payload.old)
       )
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, () => handlers.onStructure())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, payload => {
+        const ev = payload.eventType as 'INSERT' | 'UPDATE' | 'DELETE';
+        handlers.onConversationChange?.(ev, ev === 'DELETE' ? payload.old : payload.new);
+        handlers.onStructure();
+      })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversation_members' }, () =>
         handlers.onStructure()
       )

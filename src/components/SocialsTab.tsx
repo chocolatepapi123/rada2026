@@ -36,8 +36,22 @@ import {
   Bell,
   Mail,
   MailOpen,
-  CheckSquare
+  CheckSquare,
+  User,
+  Info,
+  ChevronDown,
+  ChevronUp,
+  Inbox
 } from 'lucide-react';
+import {
+  isIncomingMessageRequest,
+  isSentMessageRequest,
+  isExcludedFromNormalChats,
+  formatChatSendError,
+  REQUEST_SENT_LABEL,
+  REQUEST_SENT_BANNER,
+  type DirectChatRequestStatus,
+} from '../lib/chatRequests.ts';
 import { DatingProfile, ChatConversation, ChatMessage, UserProfile } from '../types.ts';
 import { EmojiPicker } from './EmojiPicker.tsx';
 import { AudioMessagePlayer } from './AudioMessagePlayer.tsx';
@@ -85,6 +99,13 @@ interface SocialsTabProps {
   onDeleteMessagesForEveryone?: (conversationId: string, messageIds: string[]) => Promise<string | null>;
   onLoadHistory: (conversationId: string) => Promise<void>;
   onRefreshSocials: () => Promise<void>;
+  onOpenDirectChat?: (person: { id: string; handle: string; avatar?: string }) => Promise<{
+    id: string | null;
+    status?: DirectChatRequestStatus | null;
+    requestFrom?: string | null;
+    error: string | null;
+  }>;
+  onRespondMessageRequest?: (conversationId: string, accept: boolean) => Promise<{ error: string | null }>;
   onOpenPlanDateModal: (chatId?: string) => void;
   onOpenCreateGroupModal: () => void;
   onViewUserProfile: (profile: UserProfile) => void;
@@ -106,6 +127,8 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
   onDeleteMessagesForEveryone,
   onLoadHistory,
   onRefreshSocials,
+  onOpenDirectChat,
+  onRespondMessageRequest,
   onOpenPlanDateModal,
   onOpenCreateGroupModal,
   onViewUserProfile,
@@ -153,15 +176,40 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     });
   }, [conversations, chatPrefs.deletedChatsAfter, pinnedSet]);
 
-  // Plain group chats live in the Groups tab; Chats keeps DMs and outing chats
+  // Plain group chats live in the Groups tab; Chats keeps accepted/sent DMs and outing chats.
+  // Incoming pending message requests live in the Requests section at the top of Chats.
   const groupChats = React.useMemo(
     () => visibleConversations.filter((c) => c.type === 'group' && !c.isTemporary),
     [visibleConversations]
   );
-  const chatListItems = React.useMemo(
-    () => visibleConversations.filter((c) => !(c.type === 'group' && !c.isTemporary)),
-    [visibleConversations]
+  const incomingRequests = React.useMemo(
+    () =>
+      visibleConversations.filter(
+        (c) => !(c.type === 'group' && !c.isTemporary) && isIncomingMessageRequest(c, myUserId)
+      ),
+    [visibleConversations, myUserId]
   );
+  const chatListItems = React.useMemo(
+    () =>
+      visibleConversations.filter(
+        (c) =>
+          !(c.type === 'group' && !c.isTemporary) &&
+          !isExcludedFromNormalChats(c, myUserId)
+      ),
+    [visibleConversations, myUserId]
+  );
+  const [requestsExpanded, setRequestsExpanded] = useState(true);
+  const [respondingRequestId, setRespondingRequestId] = useState<string | null>(null);
+  const [startingChatUserId, setStartingChatUserId] = useState<string | null>(null);
+  const [sendErrorBanner, setSendErrorBanner] = useState<string | null>(null);
+
+  // Close an open conversation if it becomes declined
+  useEffect(() => {
+    if (activeChat && activeChat.requestStatus === 'declined') {
+      setActiveChatId(null);
+    }
+  }, [activeChat]);
+
   // load the full history whenever a chat is opened
   React.useEffect(() => {
     if (activeChatId) onLoadHistory(activeChatId);
@@ -259,6 +307,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     setDeleteMsgsDialog(null);
     setForwardMsgs(null);
     setForwardTargetIds([]);
+    setSendErrorBanner(null);
   }, [activeChatId]);
 
   useEffect(() => {
@@ -383,6 +432,10 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
   }, [myUserId]);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (activeChat && isSentMessageRequest(activeChat, myUserId)) {
+      e.target.value = '';
+      return;
+    }
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
@@ -442,8 +495,47 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       ? { id: replyingTo.id, sender: replyingTo.sender === 'me' ? 'You' : activeChat?.name || '', text: replyingTo.text }
       : null;
 
-  const friendlySendError = (err: string) =>
-    /sign in/i.test(err) ? err : "Couldn't send that. Please check your connection and try again.";
+  const friendlySendError = (err: string) => formatChatSendError(err);
+
+  const handleRespondToRequest = async (conversationId: string, accept: boolean) => {
+    if (!onRespondMessageRequest || respondingRequestId === conversationId) return;
+    setRespondingRequestId(conversationId);
+    try {
+      const res = await onRespondMessageRequest(conversationId, accept);
+      if (res.error) {
+        showToast(res.error, { type: 'error' });
+        return;
+      }
+      if (!accept) {
+        setActiveChatId(null);
+        showToast('Message request declined');
+      } else {
+        showToast('Message request accepted');
+      }
+    } finally {
+      setRespondingRequestId(null);
+    }
+  };
+
+  const handleMessageFromSearch = async (person: CloudProfileHit) => {
+    if (!onOpenDirectChat || startingChatUserId === person.id) return;
+    setStartingChatUserId(person.id);
+    try {
+      const res = await onOpenDirectChat({
+        id: person.id,
+        handle: `@${person.username}`,
+        avatar: person.avatar_url || PLACEHOLDER_AVATAR,
+      });
+      if (res.error || !res.id) {
+        showToast(res.error || 'Could not open conversation.', { type: 'error' });
+        return;
+      }
+      setSubtab('chats');
+      setActiveChatId(res.id);
+    } finally {
+      setStartingChatUserId(null);
+    }
+  };
 
   const startEdit = (msg: ChatMessage) => {
     if (!canEditMessage(msg)) return;
@@ -559,6 +651,13 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     }
 
     if ((!chatInputText.trim() && attachedPhotos.length === 0) || !activeChat || !myUserId || isSending) return;
+    if (isIncomingMessageRequest(activeChat, myUserId)) return;
+    const isPendingSender = isSentMessageRequest(activeChat, myUserId);
+    if (isPendingSender && attachedPhotos.length > 0) {
+      setAttachedPhotos([]);
+      showToast(REQUEST_SENT_BANNER, { type: 'error' });
+      return;
+    }
     const chatId = activeChat.id;
     const text = chatInputText.trim();
     const photos = attachedPhotos;
@@ -567,12 +666,15 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     setAttachedPhotos([]);
     setReplyingTo(null);
     setShowEmojiPicker(false);
+    setSendErrorBanner(null);
 
     if (photos.length === 0) {
       const err = await onSendMessage(chatId, { kind: 'text', content: text, replyTo: reply });
       if (err) {
+        const msg = friendlySendError(err);
         setChatInputText(text);
-        showToast(friendlySendError(err), { type: 'error' });
+        setSendErrorBanner(msg);
+        showToast(msg, { type: 'error' });
       }
       return;
     }
@@ -712,6 +814,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     });
 
   const handleStartVoiceRecording = async () => {
+    if (activeChat && isSentMessageRequest(activeChat, myUserId)) return;
     setIsRecordingAudio(true);
     setRecordSeconds(0);
     audioChunksRef.current = [];
@@ -782,6 +885,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
   };
 
   const handleStartVideoNoteRecording = async () => {
+    if (activeChat && isSentMessageRequest(activeChat, myUserId)) return;
     setIsRecordingVideo(true);
     setVideoRecordSeconds(0);
     videoChunksRef.current = [];
@@ -863,7 +967,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
   const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !activeChat) return;
+    if (!file || !activeChat || isSentMessageRequest(activeChat, myUserId)) return;
     if (file.type.startsWith('audio/')) {
       const dur = await getMediaDuration(file, 'audio');
       await sendMedia('audio', file, { duration: dur, content: file.name });
@@ -877,7 +981,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
   const handleAudioFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !activeChat) return;
+    if (!file || !activeChat || isSentMessageRequest(activeChat, myUserId)) return;
     const dur = await getMediaDuration(file, 'audio');
     await sendMedia('audio', file, { duration: dur, content: file.name });
   };
@@ -960,9 +1064,11 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
 
   // If in chat room
   if (activeChat) {
+    const isIncomingReq = isIncomingMessageRequest(activeChat, myUserId);
+    const isSentPending = isSentMessageRequest(activeChat, myUserId);
     const msgs = activeChat.messages.filter(m => !hiddenMsgSet.has(m.id));
-    const selectableMsgs = msgs.filter(m => m.sender !== 'system');
-    const isMsgSelectMode = selectedMsgIds.length > 0;
+    const selectableMsgs = isIncomingReq ? [] : msgs.filter(m => m.sender !== 'system');
+    const isMsgSelectMode = !isIncomingReq && selectedMsgIds.length > 0;
     const selectedMsgSet = new Set(selectedMsgIds);
     const selectedMsgs = selectableMsgs.filter(m => selectedMsgSet.has(m.id));
     const toggleMsgSelection = (msgId: string) => {
@@ -1104,19 +1210,38 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
               {mutedSet.has(activeChat.id) && <BellOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
             </h4>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {activeChat.isTemporary ? 'Outing group chat' : activeChat.type === 'group' ? 'Group chat' : 'Tap to view profile'}
+              {isIncomingReq
+                ? 'Message request'
+                : isSentPending
+                ? REQUEST_SENT_LABEL
+                : activeChat.isTemporary
+                ? 'Outing group chat'
+                : activeChat.type === 'group'
+                ? 'Group chat'
+                : 'Tap to view profile'}
               {activeChat.members ? ` · ${activeChat.members.length} members` : ''}
             </p>
           </div>
           </div>
-          <button
-            onClick={() => onOpenPlanDateModal(activeChat.id)}
-            className="h-9 px-3 bg-[#E0533C] text-white rounded-full text-xs font-extrabold flex items-center gap-1.5 shadow-md shadow-[#E0533C]/25 active:scale-95 transition cursor-pointer shrink-0"
-            aria-label="Plan a date"
-          >
-            <Calendar className="w-4 h-4" />
-            <span className="hidden min-[380px]:inline">Plan a Date</span>
-          </button>
+          {isIncomingReq ? (
+            <button
+              type="button"
+              onClick={() => openChatProfile(activeChat)}
+              className="h-9 px-3.5 bg-slate-100 dark:bg-white/10 text-slate-800 dark:text-slate-100 rounded-full text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition cursor-pointer shrink-0 border border-slate-200/70 dark:border-white/10"
+            >
+              <User className="w-3.5 h-3.5 text-[#E0533C]" />
+              <span>View profile</span>
+            </button>
+          ) : !isSentPending ? (
+            <button
+              onClick={() => onOpenPlanDateModal(activeChat.id)}
+              className="h-9 px-3 bg-[#E0533C] text-white rounded-full text-xs font-extrabold flex items-center gap-1.5 shadow-md shadow-[#E0533C]/25 active:scale-95 transition cursor-pointer shrink-0"
+              aria-label="Plan a date"
+            >
+              <Calendar className="w-4 h-4" />
+              <span className="hidden min-[380px]:inline">Plan a Date</span>
+            </button>
+          ) : null}
         </div>
         )}
 
@@ -1180,15 +1305,17 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
               const flash = flashId !== null && String(flashId) === String(msg.id);
               const dateAccepted = !msg.dateInvite ? parseDateAccepted(msg.text) : null;
               const isSelected = selectedMsgSet.has(msg.id);
-              const msgLongPress = makeLongPressHandlers(() => {
-                if (isMsgSelectMode) {
-                  toggleMsgSelection(msg.id);
-                } else {
-                  setActionSheetMsg(msg);
-                }
-              });
+              const msgLongPress = isIncomingReq
+                ? {}
+                : makeLongPressHandlers(() => {
+                    if (isMsgSelectMode) {
+                      toggleMsgSelection(msg.id);
+                    } else {
+                      setActionSheetMsg(msg);
+                    }
+                  });
 
-              const replyBtn = !isMsgSelectMode ? (
+              const replyBtn = !isMsgSelectMode && !isIncomingReq ? (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1207,7 +1334,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                 <SwipeToReply
                   key={msg.id}
                   onReply={() => startReply(msg)}
-                  disabled={isMsgSelectMode}
+                  disabled={isMsgSelectMode || isIncomingReq}
                   className={sameAsPrev ? 'mt-0.5' : 'mt-2.5'}
                 >
                   <div
@@ -1221,7 +1348,25 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                     } ${isSelected ? 'bg-[#E0533C]/12 dark:bg-[#E0533C]/20 px-1.5 py-1' : ''}`}
                   >
                     {!mine && activeChat.type === 'group' && handle && !sameAsPrev && (
-                      <span className="text-[11px] font-bold text-[#E0533C] mb-0.5 px-2">{handle}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const clean = handle.startsWith('@') ? handle : `@${handle}`;
+                          const sid = (msg as any).senderId as string | undefined;
+                          onViewUserProfile({
+                            id: sid || '',
+                            name: clean.replace(/^@/, ''),
+                            handle: clean,
+                            avatar: '',
+                            bio: '',
+                            loc: 'Nairobi',
+                          });
+                        }}
+                        className="text-[11px] font-bold text-[#E0533C] mb-0.5 px-2 hover:underline cursor-pointer"
+                      >
+                        {handle}
+                      </button>
                     )}
 
                     <div className="flex items-end gap-1.5 max-w-[88%]">
@@ -1249,7 +1394,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                             {msg.dateInvite.date} at {msg.dateInvite.time}
                           </p>
                           <button
-                            disabled={isInviteAccepted(msg) || mine}
+                            disabled={isInviteAccepted(msg) || mine || isIncomingReq}
                             onClick={() => handleAcceptDateInvite(msg)}
                             className={`w-full mt-1 py-2.5 text-xs font-extrabold rounded-full shadow transition ${
                               isInviteAccepted(msg)
@@ -1625,6 +1770,69 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
           </div>
         )}
 
+        {isIncomingReq ? (
+          <div
+            className="max-w-lg mx-auto w-full px-3 pt-3 border-t border-slate-200/70 dark:border-white/10 bg-white/95 dark:bg-[#121113]/95 backdrop-blur-xl space-y-2.5"
+            style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.875rem)' }}
+          >
+            <div className="flex items-center justify-between gap-2 px-1">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-snug">
+                Accept to chat with <span className="font-extrabold text-slate-900 dark:text-slate-100">{activeChat.name}</span>, or decline to ignore.
+              </p>
+              <button
+                type="button"
+                onClick={() => openChatProfile(activeChat)}
+                className="text-xs font-extrabold text-[#E0533C] hover:underline shrink-0 cursor-pointer"
+              >
+                View profile
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={respondingRequestId === activeChat.id}
+                onClick={() => void handleRespondToRequest(activeChat.id, false)}
+                className="min-h-[44px] py-2.5 rounded-2xl bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/15 text-slate-800 dark:text-slate-100 text-sm font-extrabold transition cursor-pointer disabled:opacity-50"
+              >
+                Decline
+              </button>
+              <button
+                type="button"
+                disabled={respondingRequestId === activeChat.id}
+                onClick={() => void handleRespondToRequest(activeChat.id, true)}
+                className="min-h-[44px] py-2.5 rounded-2xl bg-gradient-to-br from-[#E0533C] to-[#EE7A4A] text-white text-sm font-extrabold shadow-lg shadow-[#E0533C]/25 active:scale-[0.98] transition cursor-pointer disabled:opacity-50"
+              >
+                {respondingRequestId === activeChat.id ? 'Updating…' : 'Accept'}
+              </button>
+            </div>
+          </div>
+        ) : (
+        <>
+        {isSentPending && (
+          <div className="max-w-lg mx-auto w-full px-3 pt-2">
+            <div className="px-3.5 py-2.5 rounded-2xl bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/10 flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+              <Info className="w-4 h-4 text-[#E0533C] shrink-0 mt-0.5" />
+              <p className="leading-snug font-semibold">{REQUEST_SENT_BANNER}</p>
+            </div>
+          </div>
+        )}
+
+        {sendErrorBanner && (
+          <div className="max-w-lg mx-auto w-full px-3 pt-2">
+            <div className="px-3.5 py-2 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-900/50 flex items-center justify-between gap-2 text-xs text-red-700 dark:text-red-300">
+              <span className="font-semibold leading-snug">{sendErrorBanner}</span>
+              <button
+                type="button"
+                onClick={() => setSendErrorBanner(null)}
+                className="w-5 h-5 rounded-full hover:bg-red-200/60 dark:hover:bg-red-900/40 flex items-center justify-center shrink-0 cursor-pointer"
+                aria-label="Dismiss error"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Composer */}
         <div
           className="max-w-lg mx-auto w-full px-2.5 pt-2 flex items-end gap-2 border-t border-transparent"
@@ -1648,7 +1856,10 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
               ref={chatTextareaRef}
               rows={1}
               value={chatInputText}
-              onChange={(e) => setChatInputText(e.target.value)}
+              onChange={(e) => {
+                setChatInputText(e.target.value);
+                if (sendErrorBanner) setSendErrorBanner(null);
+              }}
               onKeyDown={(e) => {
                 // Enter sends; Shift+Enter inserts a new line. Ignore Enter while an IME is composing.
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1663,18 +1874,30 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
 
             <button
               type="button"
+              disabled={isSentPending}
               onClick={() => photoFileInputRef.current?.click()}
-              className={`w-8 h-10 flex items-center justify-center shrink-0 transition cursor-pointer ${attachedPhotos.length > 0 ? 'text-[#E0533C]' : 'text-slate-500 hover:text-[#E0533C]'}`}
-              title="Attach photos (up to 5)"
+              className={`w-8 h-10 flex items-center justify-center shrink-0 transition ${
+                isSentPending
+                  ? 'opacity-35 cursor-not-allowed text-slate-400'
+                  : attachedPhotos.length > 0
+                  ? 'text-[#E0533C] cursor-pointer'
+                  : 'text-slate-500 hover:text-[#E0533C] cursor-pointer'
+              }`}
+              title={isSentPending ? 'Media is disabled until they accept' : 'Attach photos (up to 5)'}
               aria-label="Attach photos"
             >
               <Camera className="w-[18px] h-[18px]" />
             </button>
             <button
               type="button"
+              disabled={isSentPending}
               onClick={() => videoFileInputRef.current?.click()}
-              className="w-8 h-10 flex items-center justify-center text-slate-500 hover:text-[#E0533C] shrink-0 transition cursor-pointer"
-              title="Attach video or audio"
+              className={`w-8 h-10 flex items-center justify-center shrink-0 transition ${
+                isSentPending
+                  ? 'opacity-35 cursor-not-allowed text-slate-400'
+                  : 'text-slate-500 hover:text-[#E0533C] cursor-pointer'
+              }`}
+              title={isSentPending ? 'Media is disabled until they accept' : 'Attach video or audio'}
               aria-label="Attach video or audio"
             >
               <Paperclip className="w-[18px] h-[18px]" />
@@ -1696,22 +1919,32 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             <>
               <button
                 type="button"
+                disabled={isSentPending}
                 onClick={() => { if (isRecordingVideo) handleStopVideoNoteRecording(true); else handleStartVideoNoteRecording(); }}
-                title={isRecordingVideo ? 'Send video note' : 'Record a video note'}
+                title={isSentPending ? 'Media is disabled until they accept' : isRecordingVideo ? 'Send video note' : 'Record a video note'}
                 aria-label="Record a video note"
-                className={`w-11 h-11 rounded-full flex items-center justify-center transition shrink-0 cursor-pointer active:scale-95 ${
-                  isRecordingVideo ? 'bg-purple-600 text-white animate-pulse' : 'bg-slate-100 dark:bg-white/[0.07] text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-white/10'
+                className={`w-11 h-11 rounded-full flex items-center justify-center transition shrink-0 ${
+                  isSentPending
+                    ? 'opacity-35 cursor-not-allowed bg-slate-100 dark:bg-white/[0.07] text-slate-400 border border-slate-200/70 dark:border-white/10'
+                    : isRecordingVideo
+                    ? 'bg-purple-600 text-white animate-pulse cursor-pointer active:scale-95'
+                    : 'bg-slate-100 dark:bg-white/[0.07] text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-white/10 cursor-pointer active:scale-95'
                 }`}
               >
                 <Video className="w-5 h-5" />
               </button>
               <button
                 type="button"
+                disabled={isSentPending}
                 onClick={() => { if (isRecordingAudio) handleStopVoiceRecording(true); else handleStartVoiceRecording(); }}
-                title={isRecordingAudio ? 'Send voice note' : 'Record a voice note'}
+                title={isSentPending ? 'Media is disabled until they accept' : isRecordingAudio ? 'Send voice note' : 'Record a voice note'}
                 aria-label="Record a voice note"
-                className={`w-11 h-11 rounded-full flex items-center justify-center transition shrink-0 cursor-pointer active:scale-95 ${
-                  isRecordingAudio ? 'bg-red-600 text-white animate-pulse' : 'bg-gradient-to-br from-[#E0533C] to-[#EE7A4A] text-white shadow-lg shadow-[#E0533C]/30'
+                className={`w-11 h-11 rounded-full flex items-center justify-center transition shrink-0 ${
+                  isSentPending
+                    ? 'opacity-35 cursor-not-allowed bg-slate-100 dark:bg-white/[0.07] text-slate-400 border border-slate-200/70 dark:border-white/10'
+                    : isRecordingAudio
+                    ? 'bg-red-600 text-white animate-pulse cursor-pointer active:scale-95'
+                    : 'bg-gradient-to-br from-[#E0533C] to-[#EE7A4A] text-white shadow-lg shadow-[#E0533C]/30 cursor-pointer active:scale-95'
                 }`}
               >
                 <Mic className="w-5 h-5" />
@@ -1719,6 +1952,8 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             </>
           )}
         </div>
+        </>
+        )}
 
         {viewerPhoto && (
           <div className="fixed inset-0 z-[300] bg-black flex items-center justify-center" onClick={() => setViewerPhoto(null)} role="dialog" aria-modal="true">
@@ -1930,7 +2165,9 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
               </div>
 
               <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
-                {visibleConversations.filter(c => c.id !== activeChat.id).map((conv) => {
+                {visibleConversations
+                  .filter(c => c.id !== activeChat.id && c.requestStatus !== 'pending' && c.requestStatus !== 'declined')
+                  .map((conv) => {
                   const picked = forwardTargetIds.includes(conv.id);
                   return (
                     <button
@@ -1966,7 +2203,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                     </button>
                   );
                 })}
-                {visibleConversations.filter(c => c.id !== activeChat.id).length === 0 && (
+                {visibleConversations.filter(c => c.id !== activeChat.id && c.requestStatus !== 'pending' && c.requestStatus !== 'declined').length === 0 && (
                   <p className="text-xs text-slate-400 text-center py-6">No other chats available to forward to.</p>
                 )}
               </div>
@@ -2013,13 +2250,18 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             }`}
           >
             <span>{tab.label}</span>
+            {tab.id === 'chats' && incomingRequests.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#E0533C] text-white text-[10px] font-black leading-none tabular-nums">
+                {incomingRequests.length}
+              </span>
+            )}
           </button>
         ))}
       </div>
 
       {/* CHATS */}
       {subtab === 'asks' && (
-        <AsksSection signedIn={Boolean(myUserId)} showToast={showToast} spots={spots} events={events} onChatOpened={(chatId) => { void onRefreshSocials(); setSubtab('chats'); if (isDemoMode() && chatId) setActiveChatId(chatId); }} />
+        <AsksSection signedIn={Boolean(myUserId)} showToast={showToast} spots={spots} events={events} onViewUserProfile={onViewUserProfile} onChatOpened={(chatId) => { void onRefreshSocials(); setSubtab('chats'); if (isDemoMode() && chatId) setActiveChatId(chatId); }} />
       )}
       {subtab === 'groups' && (() => {
         const isGroupSelectMode = selectedChatIds.length > 0;
@@ -2316,8 +2558,72 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             </div>
           )}
 
+          {incomingRequests.length > 0 && !isChatSelectMode && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setRequestsExpanded((v) => !v)}
+                className="w-full px-3.5 py-2.5 rounded-2xl bg-[#E0533C]/[0.08] dark:bg-[#E0533C]/15 border border-[#E0533C]/25 flex items-center justify-between gap-2 cursor-pointer transition hover:border-[#E0533C]/45"
+              >
+                <div className="flex items-center gap-2">
+                  <Inbox className="w-4 h-4 text-[#E0533C]" />
+                  <span className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-slate-100">
+                    Requests
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#E0533C] text-white text-[10px] font-black leading-none tabular-nums">
+                    {incomingRequests.length}
+                  </span>
+                </div>
+                <span className="text-[11px] font-bold text-[#E0533C] inline-flex items-center gap-1">
+                  <span>{requestsExpanded ? 'Hide' : 'Show'}</span>
+                  {requestsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </span>
+              </button>
+
+              {requestsExpanded && (
+                <div className="space-y-2">
+                  {incomingRequests.map((reqConv) => (
+                    <div
+                      key={reqConv.id}
+                      onClick={() => setActiveChat(reqConv)}
+                      className={`p-3 ${CARD} rounded-2xl flex items-center justify-between gap-3 shadow-xs transition cursor-pointer hover:border-[#E0533C]/50 active:scale-[0.99]`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className={avatarRing}>
+                          <div
+                            className="w-12 h-12 rounded-full bg-cover bg-center border-2 border-white dark:border-[#1C1A1E]"
+                            style={{ backgroundImage: `url('${reqConv.avatar}')` }}
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <h4 className="font-extrabold text-sm text-slate-900 dark:text-slate-100 truncate">
+                              {reqConv.name}
+                            </h4>
+                            <span className="px-2 py-0.5 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[9px] font-black uppercase tracking-wider shrink-0">
+                              Request
+                            </span>
+                          </div>
+                          <p className="text-xs truncate mt-0.5 font-semibold text-slate-700 dark:text-slate-200">
+                            {reqConv.lastMessage || 'Wants to message you'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-[11px] text-slate-400 block">
+                          {formatChatTime((reqConv as any).lastMessageAt)}
+                        </span>
+                        <span className="w-2 h-2 rounded-full bg-[#E0533C] inline-block mt-1.5" aria-label="Pending request" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="space-y-2">
-            {chatListItems.length === 0 && (
+            {chatListItems.length === 0 && incomingRequests.length === 0 && (
               <div className={`${CARD} border-dashed rounded-3xl py-8 px-5 text-center space-y-2`}>
                 <div className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-white/[0.06] text-slate-400 flex items-center justify-center mx-auto">
                   <MessageSquare className="w-5 h-5" />
@@ -2329,6 +2635,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             )}
             {chatListItems.map((conv) => {
               const unread = isChatUnread(conv);
+              const sentPending = isSentMessageRequest(conv, myUserId);
               const isSelected = selectedChatIds.includes(conv.id);
               const isPinned = pinnedSet.has(conv.id);
               const isMuted = mutedSet.has(conv.id);
@@ -2387,8 +2694,15 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                           Outing
                         </span>
                       )}
+                      {sentPending && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300 text-[9px] font-black uppercase tracking-wider shrink-0">
+                          {REQUEST_SENT_LABEL}
+                        </span>
+                      )}
                     </div>
-                    <p className={`text-xs truncate mt-0.5 ${unread ? 'font-bold text-slate-900 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'}`}>{conv.lastMessage}</p>
+                    <p className={`text-xs truncate mt-0.5 ${unread ? 'font-bold text-slate-900 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                      {sentPending ? (conv.lastMessage || REQUEST_SENT_LABEL) : conv.lastMessage}
+                    </p>
                   </div>
                 </div>
                 <div className="text-right shrink-0">
@@ -2446,7 +2760,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                     loc: 'Nairobi',
                     vibes: []
                   })}
-                  className={`p-3 ${CARD} rounded-2xl flex items-center justify-between cursor-pointer hover:border-[#E0533C]/50 active:scale-[0.99] transition`}
+                  className={`p-3 ${CARD} rounded-2xl flex items-center justify-between gap-3 cursor-pointer hover:border-[#E0533C]/50 active:scale-[0.99] transition`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className={avatarRing}>
@@ -2457,6 +2771,20 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                     </div>
                     <h4 className="font-bold text-[13px] truncate text-slate-900 dark:text-slate-100">@{p.username}</h4>
                   </div>
+                  {p.id !== myUserId && onOpenDirectChat && (
+                    <button
+                      type="button"
+                      disabled={startingChatUserId === p.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleMessageFromSearch(p);
+                      }}
+                      className="px-3.5 py-2 rounded-full bg-[#E0533C] text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm shadow-[#E0533C]/20 active:scale-95 transition cursor-pointer shrink-0 disabled:opacity-60"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>{startingChatUserId === p.id ? 'Opening…' : 'Message'}</span>
+                    </button>
+                  )}
                 </div>
               );
             })}

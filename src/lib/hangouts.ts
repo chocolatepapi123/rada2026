@@ -24,6 +24,10 @@ export interface Hangout {
   caption: string;
   spotId?: string | null;
   spotTitle?: string | null;
+  placeName?: string | null;
+  placeLat?: number | null;
+  placeLng?: number | null;
+  placeOsmId?: string | number | null;
   area?: string | null;
   happenedOn?: string | null; // YYYY-MM-DD
   createdAt: string;
@@ -35,6 +39,10 @@ export interface HangoutDraftInput {
   caption?: string;
   spotId?: string | null;
   spotTitle?: string | null;
+  placeName?: string | null;
+  placeLat?: number | null;
+  placeLng?: number | null;
+  placeOsmId?: string | number | null;
   area?: string | null;
   happenedOn?: string | null;
 }
@@ -217,6 +225,10 @@ const rowToHangout = (r: any): Hangout => ({
   caption: r.caption || '',
   spotId: r.spot_id,
   spotTitle: r.spot_title,
+  placeName: r.place_name ?? null,
+  placeLat: r.place_lat != null ? Number(r.place_lat) : null,
+  placeLng: r.place_lng != null ? Number(r.place_lng) : null,
+  placeOsmId: r.place_osm_id ?? null,
   area: r.area,
   happenedOn: r.happened_on,
   createdAt: r.created_at,
@@ -278,6 +290,10 @@ function createLocalHangoutRecord(userId: string, input: HangoutDraftInput & { s
     caption: (input.caption || '').trim().slice(0, HANGOUT_LIMITS.maxCaption),
     spotId: input.spotId ?? null,
     spotTitle: input.spotTitle ?? null,
+    placeName: input.placeName ?? null,
+    placeLat: input.placeLat ?? null,
+    placeLng: input.placeLng ?? null,
+    placeOsmId: input.placeOsmId ?? null,
     area: input.area ?? null,
     happenedOn: input.happenedOn ?? null,
     createdAt: new Date().toISOString(),
@@ -303,6 +319,10 @@ export async function createHangout(
       caption: (input.caption || '').trim().slice(0, HANGOUT_LIMITS.maxCaption) || null,
       spot_id: input.spotId ?? null,
       spot_title: input.spotTitle ?? null,
+      place_name: input.placeName ?? null,
+      place_lat: input.placeLat ?? null,
+      place_lng: input.placeLng ?? null,
+      place_osm_id: input.placeOsmId ?? null,
       area: input.area ?? null,
       happened_on: input.happenedOn ?? null,
     })
@@ -330,6 +350,10 @@ export async function updateHangout(id: string, input: HangoutDraftInput): Promi
       caption: input.caption !== undefined ? input.caption.trim().slice(0, HANGOUT_LIMITS.maxCaption) : cur.caption,
       spotId: input.spotId !== undefined ? input.spotId : cur.spotId,
       spotTitle: input.spotTitle !== undefined ? input.spotTitle : cur.spotTitle,
+      placeName: input.placeName !== undefined ? input.placeName : cur.placeName,
+      placeLat: input.placeLat !== undefined ? input.placeLat : cur.placeLat,
+      placeLng: input.placeLng !== undefined ? input.placeLng : cur.placeLng,
+      placeOsmId: input.placeOsmId !== undefined ? input.placeOsmId : cur.placeOsmId,
       area: input.area !== undefined ? input.area : cur.area,
       happenedOn: input.happenedOn !== undefined ? input.happenedOn : cur.happenedOn,
     };
@@ -340,6 +364,10 @@ export async function updateHangout(id: string, input: HangoutDraftInput): Promi
   if (input.caption !== undefined) patch.caption = input.caption.trim().slice(0, HANGOUT_LIMITS.maxCaption) || null;
   if (input.spotId !== undefined) patch.spot_id = input.spotId;
   if (input.spotTitle !== undefined) patch.spot_title = input.spotTitle;
+  if (input.placeName !== undefined) patch.place_name = input.placeName;
+  if (input.placeLat !== undefined) patch.place_lat = input.placeLat;
+  if (input.placeLng !== undefined) patch.place_lng = input.placeLng;
+  if (input.placeOsmId !== undefined) patch.place_osm_id = input.placeOsmId;
   if (input.area !== undefined) patch.area = input.area;
   if (input.happenedOn !== undefined) patch.happened_on = input.happenedOn;
   const { error } = await supabase.from('hangouts').update(patch).eq('id', id);

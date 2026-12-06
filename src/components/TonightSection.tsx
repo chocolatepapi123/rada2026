@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Moon, Users, CalendarDays } from 'lucide-react';
-import type { EventItem, OutingPlan } from '../types.ts';
+import type { EventItem, OutingPlan, UserProfile } from '../types.ts';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 interface Props {
@@ -8,6 +8,7 @@ interface Props {
   outings: OutingPlan[];
   onOpenEvent: (e: EventItem) => void;
   onOpenOutings: () => void;
+  onViewUserProfile?: (profile: UserProfile) => void;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -18,7 +19,7 @@ const nowHM = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d
 interface FriendGoing { event_id: string; handle: string | null }
 
 /** "Tonight": events today, outings today with spots left, and which friends are going. */
-export const TonightSection: React.FC<Props> = ({ events, outings, onOpenEvent, onOpenOutings }) => {
+export const TonightSection: React.FC<Props> = ({ events, outings, onOpenEvent, onOpenOutings, onViewUserProfile }) => {
   const today = todayKey();
   const tonightEvents = useMemo(
     () => events.filter((e) => (e.startAt ? localKey(e.startAt) === today : e.date === today)).slice(0, 8),
@@ -64,23 +65,77 @@ export const TonightSection: React.FC<Props> = ({ events, outings, onOpenEvent, 
         <h3 className="font-black text-sm uppercase tracking-wider text-slate-900 dark:text-slate-100">Tonight</h3>
       </div>
       <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 px-4 snap-x">
-        {tonightOutings.map(({ o, left }) => (
-          <button key={o.id} type="button" onClick={onOpenOutings}
-            className="snap-start shrink-0 w-56 text-left rounded-2xl bg-gradient-to-br from-[#E0533C] to-[#EE8A47] text-white p-3.5 shadow-md shadow-[#E0533C]/20 active:scale-[0.98] transition cursor-pointer">
-            <span className="text-[10px] font-black uppercase tracking-wider opacity-90 flex items-center gap-1"><Users className="w-3 h-3" /> Outing · {left} spot{left === 1 ? '' : 's'} left</span>
-            <span className="block font-black text-[15px] leading-tight mt-1 line-clamp-2">{o.spotTitle}</span>
-            <span className="block text-[11px] opacity-90 mt-1">{o.time} · @{String(o.hostHandle || o.hostName || '').replace(/^@/, '')}</span>
-          </button>
-        ))}
-        {tonightEvents.map((e) => (
-          <button key={String(e.id)} type="button" onClick={() => onOpenEvent(e)}
-            className="snap-start shrink-0 w-56 text-left rounded-2xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 p-3.5 active:scale-[0.98] transition cursor-pointer">
-            <span className="text-[10px] font-black uppercase tracking-wider text-[#E0533C] flex items-center gap-1"><CalendarDays className="w-3 h-3" /> Event{e.time ? ` · ${e.time}` : ''}</span>
-            <span className="block font-black text-[15px] leading-tight mt-1 line-clamp-2 text-slate-900 dark:text-slate-100">{e.title}</span>
-            <span className="block text-[11px] text-slate-500 mt-1 truncate">{e.location}</span>
-            {friendLine(String(e.id)) && <span className="block text-[11px] font-bold text-[#2D6A4F] dark:text-emerald-400 mt-1.5">{friendLine(String(e.id))}</span>}
-          </button>
-        ))}
+        {tonightOutings.map(({ o, left }) => {
+          const hostHandle = String(o.hostHandle || o.hostName || '').replace(/^@/, '');
+          return (
+            <div key={o.id} onClick={onOpenOutings} role="button" tabIndex={0}
+              onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onOpenOutings(); } }}
+              className="snap-start shrink-0 w-56 text-left rounded-2xl bg-gradient-to-br from-[#E0533C] to-[#EE8A47] text-white p-3.5 shadow-md shadow-[#E0533C]/20 active:scale-[0.98] transition cursor-pointer">
+              <span className="text-[10px] font-black uppercase tracking-wider opacity-90 flex items-center gap-1"><Users className="w-3 h-3" /> Outing · {left} spot{left === 1 ? '' : 's'} left</span>
+              <span className="block font-black text-[15px] leading-tight mt-1 line-clamp-2">{o.spotTitle}</span>
+              <span className="block text-[11px] opacity-90 mt-1">
+                {o.time} ·{' '}
+                {hostHandle ? (
+                  <button
+                    type="button"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      onViewUserProfile?.({
+                        id: o.hostId || '',
+                        name: o.hostName || hostHandle,
+                        handle: `@${hostHandle}`,
+                        avatar: o.hostAvatar || '',
+                        bio: '',
+                        loc: 'Nairobi',
+                        is_verified: o.isHostVerified,
+                      });
+                    }}
+                    className="hover:underline cursor-pointer font-bold"
+                  >
+                    @{hostHandle}
+                  </button>
+                ) : null}
+              </span>
+            </div>
+          );
+        })}
+        {tonightEvents.map((e) => {
+          const eventFriends = friends[String(e.id)] || [];
+          const firstFriend = eventFriends[0];
+          return (
+            <div key={String(e.id)} onClick={() => onOpenEvent(e)} role="button" tabIndex={0}
+              onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onOpenEvent(e); } }}
+              className="snap-start shrink-0 w-56 text-left rounded-2xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 p-3.5 active:scale-[0.98] transition cursor-pointer">
+              <span className="text-[10px] font-black uppercase tracking-wider text-[#E0533C] flex items-center gap-1"><CalendarDays className="w-3 h-3" /> Event{e.time ? ` · ${e.time}` : ''}</span>
+              <span className="block font-black text-[15px] leading-tight mt-1 line-clamp-2 text-slate-900 dark:text-slate-100">{e.title}</span>
+              <span className="block text-[11px] text-slate-500 mt-1 truncate">{e.location}</span>
+              {firstFriend && (
+                <span className="block text-[11px] font-bold text-[#2D6A4F] dark:text-emerald-400 mt-1.5">
+                  <button
+                    type="button"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      onViewUserProfile?.({
+                        id: '',
+                        name: firstFriend.replace(/^@/, ''),
+                        handle: firstFriend,
+                        avatar: '',
+                        bio: '',
+                        loc: 'Nairobi',
+                      });
+                    }}
+                    className="hover:underline cursor-pointer"
+                  >
+                    {firstFriend}
+                  </button>
+                  {eventFriends.length === 1
+                    ? ' is going'
+                    : ` and ${eventFriends.length - 1} ${eventFriends.length === 2 ? 'friend' : 'friends'} going`}
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

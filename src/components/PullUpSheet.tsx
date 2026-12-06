@@ -1,12 +1,20 @@
 import React, { useState } from 'react';
 import { BadgeCheck, Check, Loader2, MapPin, Reply, Send, ShieldCheck, Ticket, X } from 'lucide-react';
 import { pullUpLineProblem, replyToAsk, timeLeft, type Ask } from '../lib/asks.ts';
+import { buildGoogleMapsUrl } from '../lib/photon.ts';
+import type { UserProfile } from '../types.ts';
 
 /**
  * Reply to a rada: a short line to the person who posted it.
  * If they let you in, a chat opens with this line as the first message.
  */
-export const PullUpSheet: React.FC<{ ask: Ask; onClose: () => void; onSent: (ask: Ask) => void; showToast: (m: string) => void }> = ({ ask, onClose, onSent, showToast }) => {
+export const PullUpSheet: React.FC<{
+  ask: Ask;
+  onClose: () => void;
+  onSent: (ask: Ask) => void;
+  showToast: (m: string) => void;
+  onViewUserProfile?: (profile: UserProfile) => void;
+}> = ({ ask, onClose, onSent, showToast, onViewUserProfile }) => {
   const [line, setLine] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
@@ -38,22 +46,54 @@ export const PullUpSheet: React.FC<{ ask: Ask; onClose: () => void; onSent: (ask
           <div className="p-5 space-y-4">
             <div className="mx-auto w-10 h-1 rounded-full bg-slate-200 dark:bg-white/15 sm:hidden" />
             <div className="flex items-start gap-3">
-              <div className="w-11 h-11 rounded-full bg-cover bg-center bg-slate-200 dark:bg-slate-700 shrink-0 border-2 border-white dark:border-[#1C1A1E] shadow-sm" style={ask.avatar ? { backgroundImage: `url('${ask.avatar}')` } : undefined} />
-              <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#E0533C] flex items-center gap-1"><Reply className="w-3.5 h-3.5" /> Reply to</p>
-                <p className="text-[16px] font-black tracking-tight flex items-center gap-1.5 truncate">
-                  @{handle}
-                  {ask.verified && <BadgeCheck className="w-4 h-4 text-[#2D6A4F] shrink-0" aria-label="Verified" />}
-                  {ask.trusted && <ShieldCheck className="w-4 h-4 text-[#2D6A4F] shrink-0" aria-label="Trusted" />}
-                </p>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!onViewUserProfile) return;
+                  onViewUserProfile({
+                    id: ask.user_id,
+                    name: ask.handle || 'Explorer',
+                    handle: ask.handle ? (ask.handle.startsWith('@') ? ask.handle : `@${ask.handle}`) : '@explorer',
+                    avatar: ask.avatar || '',
+                    bio: '',
+                    loc: ask.area || 'Nairobi',
+                    is_verified: ask.verified,
+                  });
+                }}
+                className="flex items-start gap-3 min-w-0 flex-1 text-left cursor-pointer group"
+              >
+                <div className="w-11 h-11 rounded-full bg-cover bg-center bg-slate-200 dark:bg-slate-700 shrink-0 border-2 border-white dark:border-[#1C1A1E] shadow-sm" style={ask.avatar ? { backgroundImage: `url('${ask.avatar}')` } : undefined} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#E0533C] flex items-center gap-1"><Reply className="w-3.5 h-3.5" /> Reply to</p>
+                  <p className="text-[16px] font-black tracking-tight flex items-center gap-1.5 truncate group-hover:underline">
+                    @{handle}
+                    {ask.verified && <BadgeCheck className="w-4 h-4 text-[#2D6A4F] shrink-0" aria-label="Verified" />}
+                    {ask.trusted && <ShieldCheck className="w-4 h-4 text-[#2D6A4F] shrink-0" aria-label="Trusted" />}
+                  </p>
+                </div>
+              </button>
               <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-center cursor-pointer shrink-0"><X className="w-4 h-4" /></button>
             </div>
 
             <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.05] p-3.5 space-y-1.5">
               {ask.plan_title && <p className="inline-flex items-center gap-1 max-w-full px-2.5 py-1 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[11px] font-extrabold"><Ticket className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{ask.plan_title}</span></p>}
               <p className="text-[14px] font-semibold leading-snug text-slate-800 dark:text-slate-100 line-clamp-3">{ask.body}</p>
-              <p className="text-[11px] font-bold text-slate-400 flex items-center gap-1"><MapPin className="w-3 h-3" />{ask.area} · {timeLeft(ask.expires_at)}</p>
+              <p className="text-[11px] font-bold text-slate-400 flex items-center gap-1 flex-wrap">
+                <MapPin className="w-3 h-3 shrink-0" />
+                {ask.place_lat != null && ask.place_lng != null ? (
+                  <a
+                    href={buildGoogleMapsUrl(ask.place_lat, ask.place_lng)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:underline text-slate-500 dark:text-slate-300"
+                  >
+                    {ask.place_name || ask.area}
+                  </a>
+                ) : (
+                  <span>{ask.place_name || ask.area}</span>
+                )}
+                <span>· {timeLeft(ask.expires_at)}</span>
+              </p>
             </div>
 
             <div className="space-y-2">

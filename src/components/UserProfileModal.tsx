@@ -23,6 +23,7 @@ import {
 import { UserHangouts } from './UserHangouts';
 import { CategoryIcon } from './CategoryIcon';
 import { fetchPublicCollections, type PublicUserCollections } from '../lib/publicCollections';
+import { searchProfiles } from '../lib/socialsCloud';
 import type { ToastOptions } from './Toast.tsx';
 
 interface ProfessionalStats {
@@ -35,7 +36,7 @@ interface UserProfileModalProps {
   /** The single user object. Own profile: user.username, user.name, user.avatar, user.is_creator. */
   user: UserProfile | null;
   onClose: () => void;
-  onSendMessage?: (user: UserProfile) => void;
+  onSendMessage?: (user: UserProfile) => void | boolean | Promise<void | boolean>;
   showToast: (msg: string, options?: ToastOptions) => void;
   onOpenSavedItems?: () => void;
   onOpenAccountSettings?: () => void;
@@ -114,6 +115,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   };
 
   const [reportOpen, setReportOpen] = React.useState(false);
+  const [startingChat, setStartingChat] = React.useState(false);
 
   // Host/creator analytics: someone else opened this profile.
   React.useEffect(() => {
@@ -131,7 +133,37 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     statsFallback: professionalStats,
   });
 
-  const viewedId = !isOwnProfile ? user?.id : undefined;
+  const [resolvedUser, setResolvedUser] = React.useState<UserProfile | null>(null);
+  React.useEffect(() => {
+    let off = false;
+    setResolvedUser(null);
+    if (isOwnProfile || !user) return;
+    const rawHandle = String(user.handle || user.username || user.name || '').replace(/^@+/, '').trim();
+    if (!rawHandle || (user.id && user.bio && user.avatar)) return;
+    searchProfiles(rawHandle, 8)
+      .then((hits) => {
+        if (off || !Array.isArray(hits) || hits.length === 0) return;
+        const match =
+          (user.id ? hits.find((h) => h.id === user.id) : undefined) ||
+          hits.find((h) => h.username.toLowerCase() === rawHandle.toLowerCase()) ||
+          hits[0];
+        if (!match) return;
+        setResolvedUser({
+          ...user,
+          id: user.id || match.id,
+          username: match.username,
+          name: user.name || `@${match.username}`,
+          handle: `@${match.username}`,
+          avatar: user.avatar || match.avatar_url || '',
+          bio: user.bio || match.bio || '',
+        });
+      })
+      .catch(() => {});
+    return () => { off = true; };
+  }, [isOwnProfile, user]);
+
+  const activeUser = (!isOwnProfile && resolvedUser) ? resolvedUser : user;
+  const viewedId = !isOwnProfile ? activeUser?.id : undefined;
 
   // Their public look (colour theme + tags) and public saved collections
   const [look, setLook] = React.useState<ProfileLook | null>(null);
@@ -154,7 +186,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   if (!user) return null;
 
-  const handle = toHandle(user.handle);
+  const displayUser = activeUser || user;
+  const handle = toHandle(displayUser.handle || displayUser.username || displayUser.name);
 
   // ===================== YOUR PROFILE (read-only preview; all editing lives in Account & Security) =====================
   if (isOwnProfile) {
@@ -237,11 +270,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   // ===================== SOMEONE ELSE'S PROFILE =====================
 
-  const handleMessageClick = () => {
-    if (onSendMessage) {
-      onSendMessage(user);
+  const handleMessageClick = async () => {
+    if (!onSendMessage || startingChat) return;
+    setStartingChat(true);
+    try {
+      const result = await onSendMessage(displayUser);
+      if (result !== false) onClose();
+    } finally {
+      setStartingChat(false);
     }
-    onClose();
   };
 
   const accent = themeColor(look?.theme || DEFAULT_THEME);
@@ -269,7 +306,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         <h2 className="flex-1 text-center text-[17px] font-black tracking-tight flex items-center justify-center gap-1.5 min-w-0">
           <span className="truncate">{handle}</span>
         </h2>
-        {user.id ? (
+        {displayUser.id ? (
           <button
             type="button"
             onClick={() => {
@@ -294,8 +331,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             className="w-[88px] h-[88px] rounded-full overflow-hidden shrink-0 flex items-center justify-center text-white text-3xl font-black"
             style={{ background: accent, boxShadow: `0 0 0 3px ${accent}33` }}
           >
-            {user.avatar ? (
-              <img src={user.avatar} alt={handle} className="w-full h-full object-cover" decoding="async" />
+            {displayUser.avatar ? (
+              <img src={displayUser.avatar} alt={handle} className="w-full h-full object-cover" decoding="async" />
             ) : (
               initial
             )}
@@ -306,18 +343,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         </div>
 
         <p className="px-4 mt-3 text-[15px] leading-snug text-slate-800 dark:text-slate-200">
-          {user.bio || 'Exploring Kenyan hangouts, good music, food, and culture.'}
+          {displayUser.bio || 'Exploring Kenyan hangouts, good music, food, and culture.'}
         </p>
 
         {/* Chips: tags & vibes */}
-        {(tags.length > 0 || (user.vibes && user.vibes.length > 0)) && (
+        {(tags.length > 0 || (displayUser.vibes && displayUser.vibes.length > 0)) && (
           <div className="px-4 mt-3 flex flex-wrap gap-2">
             {tags.map((t) => (
               <span key={t} className="text-[12px] font-semibold px-3 py-1.5 rounded-full" style={{ background: `${accent}1F`, color: accent }}>
                 {t}
               </span>
             ))}
-            {(user.vibes || []).map((v, idx) => (
+            {(displayUser.vibes || []).map((v, idx) => (
               <span key={`v${idx}`} className="text-[12px] font-semibold px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                 #{v}
               </span>
@@ -521,18 +558,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       <div className="absolute inset-x-0 bottom-0 px-3 py-3 bg-white/90 dark:bg-[#121113]/90 backdrop-blur-md flex gap-2 border-t border-slate-100 dark:border-slate-800/70" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}>
         <button
           type="button"
-          onClick={handleMessageClick}
-          className="w-full min-h-[44px] py-3 text-white font-black rounded-2xl text-xs shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+          disabled={startingChat}
+          onClick={() => void handleMessageClick()}
+          className="w-full min-h-[44px] py-3 text-white font-black rounded-2xl text-xs shadow-md transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
           style={{ background: accent }}
         >
           <MessageSquare className="w-4 h-4" />
-          <span>Message {handle}</span>
+          <span>{startingChat ? 'Opening chat…' : `Message ${handle}`}</span>
         </button>
       </div>
       <ReportUserModal
         open={reportOpen}
         onClose={() => setReportOpen(false)}
-        targetId={user.id}
+        targetId={displayUser.id}
         targetHandle={handle}
         context="profile"
         onBlocked={onClose}

@@ -219,7 +219,8 @@ import {
   LEGACY_SAMPLE_TICKET_IDS,
   LEGACY_SAMPLE_CONTACT_IDS,
   initialOutings,
-  initialSpotClaims
+  initialSpotClaims,
+  stripUntouchedDefaultFolders
 } from './data/initialData.ts';
 
 import {
@@ -1093,20 +1094,16 @@ export default function App() {
     writeJSONDebounced('rada_saved_items', savedItems);
   }, [savedItems]);
 
-  // Saved Collection Folders State
+  // Saved Collection Folders State (starts empty; no built-in default folders)
   const [savedFolders, setSavedFolders] = useState<CollectionFolder[]>(() => {
     const saved = localStorage.getItem('rada_saved_folders');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return stripUntouchedDefaultFolders(parsed, savedItems);
       } catch (e) {}
     }
-    return [
-      { id: 'f-1', name: 'Weekend Vibes', emoji: 'sun', createdAt: new Date().toISOString() },
-      { id: 'f-2', name: 'Date Ideas', emoji: 'heart', createdAt: new Date().toISOString() },
-      { id: 'f-3', name: 'Outdoor Moves', emoji: 'camp', createdAt: new Date().toISOString() }
-    ];
+    return [];
   });
 
   useEffect(() => {
@@ -1306,11 +1303,14 @@ export default function App() {
   useEffect(() => {
     if (session?.user?.id && isSupabaseConfigured) {
       cloud.fetchSavedPlans(session.user.id).then(res => {
+        const activeItems = (res.savedItems && res.savedItems.length > 0)
+          ? stripLegacyThrift(res.savedItems)
+          : savedItems;
         if (res.savedItems && res.savedItems.length > 0) {
-          setSavedItems(stripLegacyThrift(res.savedItems));
+          setSavedItems(activeItems);
         }
-        if (res.savedFolders && res.savedFolders.length > 0) {
-          setSavedFolders(res.savedFolders);
+        if (Array.isArray(res.savedFolders)) {
+          setSavedFolders(stripUntouchedDefaultFolders(res.savedFolders, activeItems));
         }
       }).catch(err => {
         console.warn('Could not restore saved plans from Supabase:', err);
@@ -3205,6 +3205,8 @@ export default function App() {
                 onDeleteMessagesForEveryone={socials.deleteMessagesForEveryone}
                 onLoadHistory={socials.loadHistory}
                 onRefreshSocials={socials.refresh}
+                onOpenDirectChat={socials.openDirectChat}
+                onRespondMessageRequest={socials.respondToMessageRequest}
                 onOpenPlanDateModal={(chatId) => requireAuth('send messages', () => { setPlanDateChatId(chatId || null); setIsPlanDateModalOpen(true); })}
                 onOpenCreateGroupModal={() => requireAuth('send messages', () => setIsCreateGroupOpen(true))}
                 onViewUserProfile={(profile) => setViewingProfile(profile)}
@@ -3418,22 +3420,27 @@ export default function App() {
                 <UserProfileModal
                   user={viewingProfile}
                   onClose={() => setViewingProfile(null)}
-                  onSendMessage={(u) => {
-                    requireAuth('send messages', async () => {
-                      const res = await socials.openDirectChat({
-                        id: u.id || u.handle,
-                        handle: u.handle,
-                        avatar: u.avatar,
+                  onSendMessage={(u) =>
+                    new Promise<boolean>((resolve) => {
+                      requireAuth('send messages', async () => {
+                        const res = await socials.openDirectChat({
+                          id: u.id || u.handle,
+                          handle: u.handle,
+                          avatar: u.avatar,
+                        });
+                        if (res.error || !res.id) {
+                          showToast(res.error || 'Could not open conversation.', { type: 'error' });
+                          resolve(false);
+                          return;
+                        }
+                        setTargetChatId(res.id);
+                        navigateToTab('socials');
+                        setViewingProfile(null);
+                        resolve(true);
                       });
-                      if (res.error || !res.id) {
-                        showToast(res.error || 'Could not open chat.', { type: 'error' });
-                        return;
-                      }
-                      setTargetChatId(res.id);
-                      navigateToTab('socials');
-                      setViewingProfile(null);
-                    });
-                  }}
+                      if ((!session || isGuestMode) && !isDemoMode()) resolve(false);
+                    })
+                  }
                   showToast={showToast}
                   onOpenSavedItems={() => requireAuth('view saved collections', () => setIsSavedModalOpen(true))}
                   onOpenAccountSettings={() => setIsProfilePageOpen(true)}
@@ -3460,22 +3467,24 @@ export default function App() {
                     const sp = allMergedSpots.find(x => String(x.id) === String(id));
                     if (!sp) return;
                     requireAuth('send messages', async () => {
-                      const existingDm = conversations.find(c => c.type === 'direct' && (c as any).otherUserId === withUserId);
-                      let chatId = existingDm?.id || null;
-                      if (!chatId) {
-                        const res = await socials.openDirectChat({
-                          id: withUserId,
-                          handle: viewingProfile.handle || viewingProfile.username || withUserId,
-                          avatar: viewingProfile.avatar,
-                        });
-                        chatId = res.id;
-                        if (!chatId) {
-                          showToast(res.error || 'Open a chat with them first to plan a date.', { type: 'error' });
-                          return;
-                        }
+                      const res = await socials.openDirectChat({
+                        id: withUserId,
+                        handle: viewingProfile.handle || viewingProfile.username || withUserId,
+                        avatar: viewingProfile.avatar,
+                      });
+                      if (res.error || !res.id) {
+                        showToast(res.error || 'Could not open conversation.', { type: 'error' });
+                        return;
+                      }
+                      if (res.status === 'pending') {
+                        showToast('Request sent. You can plan a date once they accept.', { type: 'error' });
+                        setTargetChatId(res.id);
+                        navigateToTab('socials');
+                        setViewingProfile(null);
+                        return;
                       }
                       setViewingProfile(null);
-                      handlePlanDateFromSpot(sp, chatId);
+                      handlePlanDateFromSpot(sp, res.id);
                     });
                   }}
                 />
@@ -3515,12 +3524,16 @@ export default function App() {
                   savedCount={savedItems.length}
                   onOpenSaved={() => setIsSavedModalOpen(true)}
                   isDarkMode={isDarkMode}
-                  spots={spots.map(s => ({ id: s.id, title: s.title, neighborhood: s.neighborhood }))}
+                  spots={allMergedSpots.map(s => ({ id: s.id, title: s.title, neighborhood: s.neighborhood, lat: s.lat, lng: s.lng, hasCoords: (s as any).hasCoords }))}
                   savedItems={savedItems}
                   savedFolders={savedFolders}
                   allSpots={allMergedSpots}
                   events={allEvents}
                   offers={offers}
+                  onViewUserProfile={(profile: UserProfile) => {
+                    setIsProfilePageOpen(false);
+                    setViewingProfile(profile);
+                  }}
                   onOpenSpot={(sp: SpotItem) => {
                     setIsProfilePageOpen(false);
                     setSelectedSpotModal(sp);

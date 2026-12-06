@@ -558,6 +558,8 @@ export interface ChatConversation {
   outingId?: string;
   outingTitle?: string;
   isTemporary?: boolean;
+  requestStatus?: 'pending' | 'declined' | 'accepted' | null;
+  requestFrom?: string | null;
 }
 
 export interface VaultTicket {

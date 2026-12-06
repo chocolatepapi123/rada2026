@@ -6,15 +6,17 @@ import { NearYouControl } from './NearYouControl.tsx';
 import { acceptReply, blockUser, closeAsk, declineReply, fetchAsks, fetchReplies, getMyArea, likeAsk, passAsk, reportAsk, setMyArea, timeLeft, type Ask, type AskReply } from '../lib/asks.ts';
 import { resolveLocationTextCoords } from '../lib/geo.ts';
 import { formatKm, hasRealCoords, haversineKm, useNearYou } from '../lib/spotRanking.ts';
+import { buildGoogleMapsUrl } from '../lib/photon.ts';
+import type { UserProfile } from '../types.ts';
 
 const CARD = 'bg-white dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10';
 const REPORT_REASONS: [string, string][] = [['spam', 'Spam or selling'], ['harassment', 'Harassment'], ['unsafe_meetup', 'Unsafe plan'], ['inappropriate_content', 'Inappropriate photo or video'], ['fake_profile', 'Fake profile']];
 const THRESHOLD = 110;
 
-interface Props { signedIn: boolean; showToast: (m: string) => void; onNeedSignIn?: () => void; onChatOpened?: (chatId: string) => void; spots?: any[]; events?: any[] }
+interface Props { signedIn: boolean; showToast: (m: string) => void; onNeedSignIn?: () => void; onChatOpened?: (chatId: string) => void; onViewUserProfile?: (profile: UserProfile) => void; spots?: any[]; events?: any[] }
 
 /** One swipeable card. Right = like, left = pass. Reply is a button. */
-const SwipeCard: React.FC<{ ask: Ask; distanceKm?: number | null; top: boolean; depth: number; onSwipe: (dir: 'left' | 'right') => void; onReport: () => void }> = ({ ask, distanceKm, top, depth, onSwipe, onReport }) => {
+const SwipeCard: React.FC<{ ask: Ask; distanceKm?: number | null; mapCoords?: { lat: number; lng: number } | null; top: boolean; depth: number; onSwipe: (dir: 'left' | 'right') => void; onReport: () => void; onOpenProfile?: () => void }> = ({ ask, distanceKm, mapCoords, top, depth, onSwipe, onReport, onOpenProfile }) => {
   const [dx, setDx] = useState(0);
   const [fly, setFly] = useState<null | 'left' | 'right'>(null);
   const start = useRef<number | null>(null);
@@ -49,13 +51,39 @@ const SwipeCard: React.FC<{ ask: Ask; distanceKm?: number | null; top: boolean; 
         {ask.plan_title && <p className="inline-flex items-center gap-1 max-w-full px-2.5 py-1 rounded-full bg-white/20 backdrop-blur text-[11px] font-extrabold"><Calendar className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{ask.plan_title}</span></p>}
         <p className="text-[20px] font-extrabold leading-tight">{ask.body}</p>
         <p className="text-[12px] font-bold flex items-center gap-1.5 flex-wrap text-white/90">
-          <span>@{ask.handle || 'someone'}</span>
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenProfile?.();
+            }}
+            className="pointer-events-auto hover:underline cursor-pointer"
+          >
+            @{ask.handle || 'someone'}
+          </button>
           {ask.verified && <BadgeCheck className="w-4 h-4 text-green-300" aria-label="Verified" />}
           {ask.trusted && <span className="inline-flex items-center gap-0.5 text-green-300"><ShieldCheck className="w-4 h-4" />Trusted</span>}
         </p>
         <p className="text-[12px] font-semibold text-white/80 flex items-center gap-1 flex-wrap">
-          <MapPin className="w-3.5 h-3.5 shrink-0" />
-          <span>{ask.area}</span>
+          {mapCoords ? (
+            <a
+              href={buildGoogleMapsUrl(mapCoords.lat, mapCoords.lng)}
+              target="_blank"
+              rel="noopener noreferrer"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="pointer-events-auto inline-flex items-center gap-1 hover:underline"
+            >
+              <MapPin className="w-3.5 h-3.5 shrink-0" />
+              <span>{ask.place_name || ask.area}</span>
+            </a>
+          ) : (
+            <span className="inline-flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 shrink-0" />
+              <span>{ask.place_name || ask.area}</span>
+            </span>
+          )}
           {distanceKm != null && (
             <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#2D6A4F]/90 text-white text-[10px] font-black">
               <Navigation className="w-2.5 h-2.5" />
@@ -69,7 +97,7 @@ const SwipeCard: React.FC<{ ask: Ask; distanceKm?: number | null; top: boolean; 
   );
 };
 
-const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onChatOpened, spots, events }) => {
+const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onChatOpened, onViewUserProfile, spots, events }) => {
   const [area, setArea] = useState(getMyArea());
   const [asks, setAsks] = useState<Ask[] | null>(null);
   const [showArea, setShowArea] = useState(false);
@@ -99,6 +127,9 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
   const near = useNearYou();
 
   const resolveAskCoords = useCallback((a: Ask) => {
+    if (a.place_lat != null && a.place_lng != null && Number.isFinite(Number(a.place_lat)) && Number.isFinite(Number(a.place_lng))) {
+      return { lat: Number(a.place_lat), lng: Number(a.place_lng) };
+    }
     if (a.plan_kind === 'spot' && a.plan_ref && Array.isArray(spots)) {
       const sp = spots.find((s) => String(s.id) === String(a.plan_ref));
       if (sp && hasRealCoords(sp)) return { lat: Number(sp.lat), lng: Number(sp.lng) };
@@ -107,7 +138,7 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
       const ev = events.find((e) => String(e.id) === String(a.plan_ref));
       if (ev && hasRealCoords(ev)) return { lat: Number(ev.lat), lng: Number(ev.lng) };
     }
-    return resolveLocationTextCoords(`${a.area || ''} ${a.plan_title || ''}`);
+    return resolveLocationTextCoords(`${a.place_name || ''} ${a.area || ''} ${a.plan_title || ''}`);
   }, [spots, events]);
 
   const deckEntries = useMemo(() => {
@@ -194,9 +225,32 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
           <>
             <div className="relative w-full aspect-[4/5] max-h-[62vh] mx-auto">
               {burst > 0 && <Heart key={burst} className="absolute left-1/2 top-1/2 -ml-10 -mt-10 w-20 h-20 text-[#E0533C] fill-[#E0533C] z-20 pointer-events-none animate-ping" aria-hidden="true" />}
-              {deckEntries.slice(0, 3).map(({ ask: a, distanceKm }, i) => ({ a, distanceKm, i })).reverse().map(({ a, distanceKm, i }) => (
-                <SwipeCard key={a.id} ask={a} distanceKm={distanceKm} top={i === 0} depth={i} onSwipe={(d) => swiped(a, d)} onReport={() => setReporting(a)} />
-              ))}
+              {deckEntries.slice(0, 3).map(({ ask: a, distanceKm }, i) => ({ a, distanceKm, i })).reverse().map(({ a, distanceKm, i }) => {
+                const mapCoords = a.place_lat != null && a.place_lng != null
+                  ? { lat: Number(a.place_lat), lng: Number(a.place_lng) }
+                  : resolveAskCoords(a);
+                return (
+                  <SwipeCard
+                    key={a.id}
+                    ask={a}
+                    distanceKm={distanceKm}
+                    mapCoords={mapCoords}
+                    top={i === 0}
+                    depth={i}
+                    onSwipe={(d) => swiped(a, d)}
+                    onReport={() => setReporting(a)}
+                    onOpenProfile={onViewUserProfile ? () => onViewUserProfile({
+                      id: a.user_id,
+                      name: a.handle || 'Explorer',
+                      handle: a.handle ? (a.handle.startsWith('@') ? a.handle : `@${a.handle}`) : '@explorer',
+                      avatar: a.avatar || '',
+                      bio: '',
+                      loc: a.area || 'Nairobi',
+                      is_verified: a.verified,
+                    }) : undefined}
+                  />
+                );
+              })}
             </div>
             <div className="flex items-center justify-center gap-3 pt-1">
               <button onClick={() => buttonSwipe('left')} aria-label="Pass, next" className="w-14 h-14 shrink-0 rounded-full bg-white dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 shadow-md flex items-center justify-center text-slate-500 dark:text-slate-300 cursor-pointer active:scale-90 transition"><X className="w-6 h-6" /></button>
@@ -208,36 +262,73 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
 
       {asks && view === 'mine' && (mine.length === 0
         ? <p className="text-[13px] text-slate-500 text-center py-10">You have no live posts.</p>
-        : mine.map((a) => (
-          <div key={a.id} className={`${CARD} rounded-3xl p-4 space-y-2`}>
-            {a.media_url && (a.media_type === 'video' ? <video src={a.media_url} className="w-full max-h-56 rounded-2xl object-cover" controls playsInline preload="metadata" /> : <img src={a.media_url} alt="" loading="lazy" className="w-full max-h-56 rounded-2xl object-cover" />)}
-            {a.plan_title && <p className="inline-flex items-center gap-1 max-w-full px-2.5 py-1 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[11px] font-extrabold"><Calendar className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{a.plan_title}</span></p>}
-            <p className="text-[14px] font-semibold leading-snug">{a.body}</p>
-            <p className="text-[11px] text-slate-400 font-bold">{a.area} · {timeLeft(a.expires_at)}</p>
-            <div className="flex gap-2">
-              <button onClick={() => setViewing(viewing === a.id ? null : a.id)} className="flex-1 py-2 rounded-full bg-slate-100 dark:bg-white/[0.08] text-xs font-extrabold cursor-pointer inline-flex items-center justify-center gap-1"><Reply className="w-3.5 h-3.5 text-[#E0533C]" />Reply ({a.replies})</button>
-              <button onClick={() => close(a)} className="px-4 py-2 rounded-full text-xs font-extrabold text-slate-500 cursor-pointer">Close</button>
-            </div>
-            {viewing === a.id && (
-              <div className="space-y-2 pt-1">
-                {replies.length === 0 && <p className="text-[12px] text-slate-400">No replies yet.</p>}
-                {replies.map((r) => (
-                  <div key={r.id} className="rounded-2xl bg-slate-50 dark:bg-white/[0.04] px-3 py-2 space-y-1.5">
-                    <p className="text-[12px]"><b>@{r.handle || 'someone'}</b>{r.verified && <BadgeCheck className="inline w-3.5 h-3.5 ml-1 text-[#2D6A4F]" />} {r.message}</p>
-                    {r.status === 'pending' ? (
-                      <div className="flex gap-2">
-                        <button onClick={() => accept(r)} className="px-3 py-1.5 rounded-full bg-[#2D6A4F] text-white text-[11px] font-extrabold cursor-pointer">Chat</button>
-                        <button onClick={() => decline(r)} className="px-3 py-1.5 rounded-full text-slate-500 text-[11px] font-extrabold cursor-pointer">Not now</button>
-                      </div>
-                    ) : <p className="text-[11px] font-bold text-slate-400">{r.status === 'accepted' ? 'In the chat' : 'Not now'}</p>}
-                  </div>
-                ))}
+        : mine.map((a) => {
+          const mapCoords = a.place_lat != null && a.place_lng != null
+            ? { lat: Number(a.place_lat), lng: Number(a.place_lng) }
+            : resolveAskCoords(a);
+          return (
+            <div key={a.id} className={`${CARD} rounded-3xl p-4 space-y-2`}>
+              {a.media_url && (a.media_type === 'video' ? <video src={a.media_url} className="w-full max-h-56 rounded-2xl object-cover" controls playsInline preload="metadata" /> : <img src={a.media_url} alt="" loading="lazy" className="w-full max-h-56 rounded-2xl object-cover" />)}
+              {a.plan_title && <p className="inline-flex items-center gap-1 max-w-full px-2.5 py-1 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[11px] font-extrabold"><Calendar className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{a.plan_title}</span></p>}
+              <p className="text-[14px] font-semibold leading-snug">{a.body}</p>
+              <p className="text-[11px] text-slate-400 font-bold flex items-center gap-1 flex-wrap">
+                {mapCoords ? (
+                  <a
+                    href={buildGoogleMapsUrl(mapCoords.lat, mapCoords.lng)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:underline text-slate-500 dark:text-slate-300"
+                  >
+                    <MapPin className="w-3 h-3 shrink-0 text-[#E0533C]" />
+                    <span>{a.place_name || a.area}</span>
+                  </a>
+                ) : (
+                  <span>{a.place_name || a.area}</span>
+                )}
+                <span>· {timeLeft(a.expires_at)}</span>
+              </p>
+              <div className="flex gap-2">
+                <button onClick={() => setViewing(viewing === a.id ? null : a.id)} className="flex-1 py-2 rounded-full bg-slate-100 dark:bg-white/[0.08] text-xs font-extrabold cursor-pointer inline-flex items-center justify-center gap-1"><Reply className="w-3.5 h-3.5 text-[#E0533C]" />Reply ({a.replies})</button>
+                <button onClick={() => close(a)} className="px-4 py-2 rounded-full text-xs font-extrabold text-slate-500 cursor-pointer">Close</button>
               </div>
-            )}
-          </div>
-        )))}
+              {viewing === a.id && (
+                <div className="space-y-2 pt-1">
+                  {replies.length === 0 && <p className="text-[12px] text-slate-400">No replies yet.</p>}
+                  {replies.map((r) => (
+                    <div key={r.id} className="rounded-2xl bg-slate-50 dark:bg-white/[0.04] px-3 py-2 space-y-1.5">
+                      <p className="text-[12px]">
+                        <button
+                          type="button"
+                          onClick={() => onViewUserProfile?.({
+                            id: r.user_id,
+                            name: r.handle || 'Explorer',
+                            handle: r.handle ? (r.handle.startsWith('@') ? r.handle : `@${r.handle}`) : '@explorer',
+                            avatar: r.avatar || '',
+                            bio: '',
+                            loc: 'Nairobi',
+                            is_verified: r.verified,
+                          })}
+                          className="font-bold hover:underline cursor-pointer"
+                        >
+                          @{r.handle || 'someone'}
+                        </button>
+                        {r.verified && <BadgeCheck className="inline w-3.5 h-3.5 ml-1 text-[#2D6A4F]" />} {r.message}
+                      </p>
+                      {r.status === 'pending' ? (
+                        <div className="flex gap-2">
+                          <button onClick={() => accept(r)} className="px-3 py-1.5 rounded-full bg-[#2D6A4F] text-white text-[11px] font-extrabold cursor-pointer">Chat</button>
+                          <button onClick={() => decline(r)} className="px-3 py-1.5 rounded-full text-slate-500 text-[11px] font-extrabold cursor-pointer">Not now</button>
+                        </div>
+                      ) : <p className="text-[11px] font-bold text-slate-400">{r.status === 'accepted' ? 'In the chat' : 'Not now'}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        }))}
 
-      {pullingUp && <PullUpSheet ask={pullingUp} showToast={showToast} onClose={() => setPullingUp(null)} onSent={pulledUp} />}
+      {pullingUp && <PullUpSheet ask={pullingUp} showToast={showToast} onClose={() => setPullingUp(null)} onSent={pulledUp} onViewUserProfile={onViewUserProfile} />}
 
       {reporting && (
         <div className="fixed inset-0 z-[200] bg-black/60 flex items-end sm:items-center justify-center p-4" onClick={() => setReporting(null)}>

@@ -1874,7 +1874,7 @@ export async function syncSavedPlans(
       saved_items: savedItems,
       saved_plans: savedItems
     };
-    if (savedFolders && savedFolders.length > 0) {
+    if (Array.isArray(savedFolders)) {
       bundle.saved_folders = savedFolders;
     }
     const res = await saveUserData(uid, bundle);

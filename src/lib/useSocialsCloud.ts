@@ -12,12 +12,15 @@ import {
   fetchSnapshot,
   isCloudReady,
   respondMatchRequest,
+  respondMessageRequest,
   rowToMessage,
   sendMatchRequest,
   sendMessage as sendMessageRow,
+  startDirectChat,
   subscribeSocials,
   unlockOutingChat,
 } from './socialsCloud';
+import { DECLINED_DM_MESSAGE, type DirectChatRequestStatus } from './chatRequests';
 import { canDeleteAllForEveryone, canEditMessage } from './chatActions';
 import { isDemoMode } from './demoMode';
 import { syncUnreadChats } from './unreadChats';
@@ -89,7 +92,11 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
   }, [conversations, blockedIds]);
   // feeds the unread badge on the Socials tab
   useEffect(() => {
-    syncUnreadChats(demo ? `demo-${userId || 'guest'}` : userId, visibleConversations, loaded);
+    syncUnreadChats(
+      demo ? `demo-${userId || 'guest'}` : userId,
+      visibleConversations.filter(c => c.requestStatus !== 'declined'),
+      loaded
+    );
   }, [demo, userId, visibleConversations, loaded]);
   const visibleRequests = useMemo(() => {
     if (!blockedIds.length) return requests;
@@ -141,6 +148,28 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
 
     const unsub = subscribeSocials(userId, {
       onStructure: scheduleRefresh,
+      onConversationChange: (eventType, row) => {
+        if (!row?.id) return;
+        if (eventType === 'DELETE') {
+          setConversations(prev => prev.filter(c => c.id !== row.id));
+          return;
+        }
+        if (eventType === 'UPDATE') {
+          setConversations(prev =>
+            prev.map(c =>
+              c.id === row.id
+                ? {
+                    ...c,
+                    requestStatus: row.request_status ?? null,
+                    requestFrom: row.request_from ?? null,
+                    lastMessage: row.last_message ?? c.lastMessage,
+                    ...(row.last_message_at ? { lastMessageAt: row.last_message_at } : {}),
+                  }
+                : c
+            )
+          );
+        }
+      },
       onMessage: row => {
         const myId = uidRef.current;
         if (!myId) return;
@@ -347,13 +376,32 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
   }, []);
 
   const openDirectChat = useCallback(
-    async (person: { id: string; handle: string; avatar?: string }): Promise<{ id: string | null; error: string | null }> => {
-      const existing = conversations.find(
-        c => c.type === 'direct' && ((c as any).otherUserId === person.id || c.name.toLowerCase() === `@${person.handle.replace(/^@/, '').toLowerCase()}`)
-      );
-      if (existing) return { id: existing.id, error: null };
-
+    async (person: { id: string; handle: string; avatar?: string }): Promise<{
+      id: string | null;
+      status?: DirectChatRequestStatus | null;
+      requestFrom?: string | null;
+      error: string | null;
+    }> => {
       if (demo || !isCloudReady()) {
+        const existing = conversations.find(
+          c => c.type === 'direct' && ((c as any).otherUserId === person.id || c.name.toLowerCase() === `@${person.handle.replace(/^@/, '').toLowerCase()}`)
+        );
+        if (existing) {
+          if (existing.requestStatus === 'declined') {
+            return {
+              id: null,
+              status: 'declined',
+              requestFrom: existing.requestFrom ?? null,
+              error: DECLINED_DM_MESSAGE,
+            };
+          }
+          return {
+            id: existing.id,
+            status: (existing.requestStatus as DirectChatRequestStatus) || 'accepted',
+            requestFrom: existing.requestFrom ?? null,
+            error: null,
+          };
+        }
         const cleanHandle = person.handle.startsWith('@') ? person.handle : `@${person.handle}`;
         const known = getDemoPerson(person.id);
         const conv: ChatConversation = known
@@ -365,21 +413,96 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
               type: 'direct',
               lastMessage: 'Start planning a hangout or say hi!',
               messages: [],
+              requestStatus: null,
+              requestFrom: null,
             };
         (conv as any).otherUserId = person.id;
         (conv as any).lastMessageAt = new Date().toISOString();
         setConversations(prev => [conv, ...prev.filter(c => c.id !== conv.id)]);
-        return { id: conv.id, error: null };
+        return { id: conv.id, status: 'accepted', requestFrom: null, error: null };
       }
 
-      const res = await sendMatchRequest(person.id);
-      if (res.conversationId) {
+      const res = await startDirectChat(person.id);
+      if (res.status === 'declined') {
         await refresh();
-        return { id: res.conversationId, error: null };
+        return {
+          id: null,
+          status: 'declined',
+          requestFrom: res.requestFrom,
+          error: res.error || DECLINED_DM_MESSAGE,
+        };
       }
-      return { id: null, error: res.error || 'Could not start a direct chat right now.' };
+      if (res.error || !res.conversationId) {
+        return {
+          id: null,
+          status: res.status,
+          requestFrom: res.requestFrom,
+          error: res.error || 'Could not open conversation.',
+        };
+      }
+
+      await refresh();
+      const cleanHandle = person.handle.startsWith('@') ? person.handle : `@${person.handle}`;
+      const mappedStatus: ChatConversation['requestStatus'] =
+        res.status === 'pending' ? 'pending' : null;
+      setConversations(prev => {
+        const exists = prev.some(c => c.id === res.conversationId);
+        if (exists) {
+          return prev.map(c =>
+            c.id === res.conversationId
+              ? {
+                  ...c,
+                  requestStatus: mappedStatus,
+                  requestFrom: res.requestFrom ?? c.requestFrom ?? null,
+                }
+              : c
+          );
+        }
+        const fallbackConv: ChatConversation = {
+          id: res.conversationId!,
+          name: cleanHandle,
+          avatar: person.avatar || PLACEHOLDER_AVATAR,
+          type: 'direct',
+          lastMessage: '',
+          messages: [],
+          requestStatus: mappedStatus,
+          requestFrom: res.requestFrom ?? null,
+        };
+        (fallbackConv as any).otherUserId = person.id;
+        (fallbackConv as any).lastMessageAt = new Date().toISOString();
+        return [fallbackConv, ...prev];
+      });
+      return {
+        id: res.conversationId,
+        status: res.status,
+        requestFrom: res.requestFrom,
+        error: null,
+      };
     },
     [conversations, demo, refresh]
+  );
+
+  const respondToMessageRequest = useCallback(
+    async (conversationId: string, accept: boolean): Promise<{ error: string | null }> => {
+      if (demo) {
+        setConversations(prev =>
+          prev.map(c =>
+            c.id === conversationId ? { ...c, requestStatus: accept ? null : 'declined' } : c
+          )
+        );
+        return { error: null };
+      }
+      const res = await respondMessageRequest(conversationId, accept);
+      if (res.error) return res;
+      setConversations(prev =>
+        prev.map(c =>
+          c.id === conversationId ? { ...c, requestStatus: accept ? null : 'declined' } : c
+        )
+      );
+      await refresh();
+      return { error: null };
+    },
+    [demo, refresh]
   );
 
   const sendRequest = useCallback(
@@ -558,6 +681,7 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
     editMessage,
     deleteMessagesForEveryone,
     openDirectChat,
+    respondToMessageRequest,
     sendRequest,
     respondRequest,
     createGroup,

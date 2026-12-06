@@ -57,6 +57,7 @@ interface ProfilePageProps {
   onOpenSpot?: (spot: SpotItem) => void;
   onOpenEvent?: (event: EventItem) => void;
   initialTab?: Tab;
+  onViewUserProfile?: (profile: UserProfile) => void;
 }
 
 export type ProfileTab = 'diary' | 'collections' | 'settings';
@@ -82,6 +83,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   onOpenSpot,
   onOpenEvent,
   initialTab = 'diary',
+  onViewUserProfile,
 }) => {
   const user = session?.user;
   const isLoggedIn = !!user;
@@ -222,7 +224,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           <ChevronLeft className="w-6 h-6" />
         </button>
         <h2 className="flex-1 text-center text-[17px] font-black tracking-tight">Profile</h2>
-        {isLoggedIn && <NotificationBell userId={user.id} />}
+        {isLoggedIn && <NotificationBell userId={user.id} onViewUserProfile={onViewUserProfile} />}
       </div>
 
       <div className="relative flex-1 overflow-y-auto pb-6">

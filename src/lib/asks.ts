@@ -6,12 +6,22 @@ import { isDemoMode } from './demoMode';
 import { demoAcceptReply, demoCloseAsk, demoCreateAsk, demoDeclineReply, demoFetchAsks, demoFetchReplies, demoPassAsk, demoReplyToAsk, demoSearchPlans } from '../data/demoAsks';
 import { isSupportedImageFile, isSupportedVideoFile } from '../utils/mediaUtils';
 
+import type { PlaceSelection } from './photon';
+
 export interface Ask {
   id: string; body: string; area: string;
+  place_name?: string | null; place_lat?: number | null; place_lng?: number | null; place_osm_id?: string | number | null;
   media_url: string | null; media_type: 'image' | 'video' | null;
   created_at: string; expires_at: string; user_id: string; handle: string | null; avatar: string | null;
   verified: boolean; trusted: boolean; mine: boolean; replies: number; replied: boolean;
   plan_kind: 'event' | 'spot' | null; plan_ref: string | null; plan_title: string | null;
+}
+export interface AskPlaceInput {
+  name: string;
+  district?: string | null;
+  lat: number;
+  lng: number;
+  osm_id?: string | number | null;
 }
 export interface PlanHit { kind: 'event' | 'spot'; ref: string; title: string; subtitle: string | null }
 export type PlanLink = { kind: 'event' | 'spot'; ref: string; title: string };
@@ -79,13 +89,36 @@ export async function fetchAsks(area: string, signal?: AbortSignal): Promise<Ask
   if (signal?.aborted) return null;
   return error ? null : ((data as Ask[]) || []);
 }
-export async function createAsk(body: string, area: string, expiresAt: Date, media?: { url: string; type: 'image' | 'video' } | null, plan?: PlanLink | null, clientKey?: string): Promise<string | null> {
+export async function createAsk(
+  body: string,
+  area: string,
+  expiresAt: Date,
+  media?: { url: string; type: 'image' | 'video' } | null,
+  plan?: PlanLink | null,
+  clientKey?: string,
+  place?: AskPlaceInput | null
+): Promise<string | null> {
   if (!media?.url) return 'Add a photo or video to post your rada.';
   if (body.trim().length < 5) return 'Say a little more, at least a few words.';
-  if (area.trim().length < 2) return 'Type where this is happening.';
+  const cleanArea = (place?.district || area || place?.name || '').trim();
+  if (cleanArea.length < 2) return 'Pick a location from the list.';
   if (expiresAt.getTime() < Date.now() + 5 * 60000) return 'Pick an expiry at least 5 minutes from now.';
-  if (isDemoMode()) { await demoCreateAsk(body, area, expiresAt, media, plan); return null; }
-  const { error } = await supabase.rpc('create_ask', { p_body: body, p_area: area.trim(), p_expires_at: expiresAt.toISOString(), p_media_url: media?.url ?? null, p_media_type: media?.type ?? null, p_plan_kind: plan?.kind ?? null, p_plan_ref: plan?.ref ?? null, p_plan_title: plan?.title ?? null, p_client_key: clientKey ?? null });
+  if (isDemoMode()) { await demoCreateAsk(body, cleanArea, expiresAt, media, plan, place); return null; }
+  const { error } = await supabase.rpc('create_ask', {
+    p_body: body,
+    p_area: cleanArea,
+    p_expires_at: expiresAt.toISOString(),
+    p_media_url: media?.url ?? null,
+    p_media_type: media?.type ?? null,
+    p_plan_kind: plan?.kind ?? null,
+    p_plan_ref: plan?.ref ?? null,
+    p_plan_title: plan?.title ?? null,
+    p_client_key: clientKey ?? null,
+    p_place_name: place?.name ?? null,
+    p_place_lat: place?.lat ?? null,
+    p_place_lng: place?.lng ?? null,
+    p_place_osm_id: place?.osm_id ?? null,
+  });
   return error ? clean(error.message) : null;
 }
 /** Searches events and spots a person can link to their ask. */
@@ -153,9 +186,9 @@ export const newAttemptKey = (): string => (globalThis.crypto?.randomUUID?.() ??
 
 /** Draft survives a closed sheet, a dropped connection or a failed post. */
 const DRAFT_KEY = 'rada_ask_draft';
-export interface AskDraft { body: string; area: string; plan: PlanLink | null }
+export interface AskDraft { body: string; area: string; plan: PlanLink | null; place?: PlaceSelection | null }
 export const loadDraft = (): AskDraft | null => { try { const r = localStorage.getItem(DRAFT_KEY); return r ? (JSON.parse(r) as AskDraft) : null; } catch { return null; } };
-export const saveDraft = (d: AskDraft) => { try { if (!d.body.trim() && !d.plan) localStorage.removeItem(DRAFT_KEY); else localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* private mode */ } };
+export const saveDraft = (d: AskDraft) => { try { if (!d.body.trim() && !d.plan && !d.place) localStorage.removeItem(DRAFT_KEY); else localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* private mode */ } };
 export const clearDraft = () => { try { localStorage.removeItem(DRAFT_KEY); } catch { /* private mode */ } };
 
 export const timeLeft = (iso: string) => {

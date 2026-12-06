@@ -2022,7 +2022,11 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                             className="p-3.5 bg-slate-50 dark:bg-white/[0.05] rounded-3xl space-y-3"
                           >
                             <div className="flex items-center justify-between gap-3">
-                              <div className="flex items-center gap-2.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={(e) => openAttendeeProfile(applicant, e)}
+                                className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer hover:opacity-85 transition"
+                              >
                                 <img loading="lazy" decoding="async"
                                   src={applicant.userAvatar}
                                   alt={applicant.userName}
@@ -2030,7 +2034,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                                 />
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5 flex-wrap">
-                                    <h5 className="font-black text-[14px] text-slate-900 dark:text-slate-100 truncate">
+                                    <h5 className="font-black text-[14px] text-slate-900 dark:text-slate-100 truncate hover:underline">
                                       {applicant.userName}
                                     </h5>
                                     <VerifiedBadge status="verified" size="xs" />
@@ -2039,7 +2043,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                                     {applicant.userHandle || '@explorer'} • Nairobi Hangouts
                                   </p>
                                 </div>
-                              </div>
+                              </button>
 
                               <span className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full bg-slate-100 dark:bg-white/[0.07] text-slate-600 dark:text-slate-300 text-[10px] font-extrabold tracking-wide shrink-0">
                                 <span className="w-1.5 h-1.5 rounded-full bg-[#E0533C]" />
@@ -2102,20 +2106,24 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                     <div className="space-y-1.5">
                       {/* Host line */}
                       <div className="p-2.5 rounded-xl bg-orange-50/70 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900/40 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => openHostProfile(activeManagingOuting, e)}
+                          className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:opacity-85 transition"
+                        >
                           <img loading="lazy" decoding="async"
                             src={activeManagingOuting.hostAvatar}
                             alt="Host"
                             className="w-8 h-8 rounded-full object-cover border border-orange-300 shrink-0"
                           />
-                          <div>
+                          <div className="min-w-0">
                             <div className="flex items-center gap-1">
-                              <span className="font-extrabold text-xs">{hostLabel(activeManagingOuting)}</span>
+                              <span className="font-extrabold text-xs hover:underline truncate">{hostLabel(activeManagingOuting)}</span>
                               <VerifiedBadge status={activeManagingOuting.isHostVerified ? 'verified' : 'none'} size="xs" />
                             </div>
                             <span className="text-[9px] text-[#E0533C] font-black uppercase">Host & Organizer</span>
                           </div>
-                        </div>
+                        </button>
                         <span className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[10px] font-extrabold tracking-wide shrink-0">
                           <Check className="w-3 h-3 stroke-[3]" />
                           Confirmed
@@ -2128,20 +2136,24 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                           key={att.id}
                           className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between"
                         >
-                          <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => openAttendeeProfile(att, e)}
+                            className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:opacity-85 transition"
+                          >
                             <img loading="lazy" decoding="async"
                               src={att.userAvatar}
                               alt={att.userName}
                               className="w-8 h-8 rounded-full object-cover border border-slate-300 dark:border-slate-700 shrink-0"
                             />
-                            <div>
+                            <div className="min-w-0">
                               <div className="flex items-center gap-1">
-                                <span className="font-bold text-xs">{att.userName}</span>
+                                <span className="font-bold text-xs hover:underline truncate">{att.userName}</span>
                                 <VerifiedBadge status="verified" size="xs" />
                               </div>
-                              <span className="text-[10px] text-slate-400">{att.userHandle || '@explorer'}</span>
+                              <span className="text-[10px] text-slate-400 truncate block">{att.userHandle || '@explorer'}</span>
                             </div>
-                          </div>
+                          </button>
                           <span className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[10px] font-extrabold tracking-wide shrink-0">
                             <Check className="w-3 h-3 stroke-[3]" />
                             Approved

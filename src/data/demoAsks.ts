@@ -6,7 +6,7 @@
  * Photos for the cards live in  public/demo/asks/<name>.jpg  (see the README.txt in that folder).
  * A card whose photo is missing simply shows the orange-to-green gradient, so nothing breaks.
  */
-import type { Ask, AskReply, PlanHit } from '../lib/asks.ts';
+import type { Ask, AskPlaceInput, AskReply, PlanHit } from '../lib/asks.ts';
 import type { ChatConversation, ChatMessage } from '../types.ts';
 import {
   DEMO_PEOPLE,
@@ -131,11 +131,22 @@ export async function demoFetchAsks(area: string): Promise<Ask[]> {
     .map(x => ({ ...x, replied: s.replied.has(x.id), replies: x.mine ? (s.replies[x.id] || []).length : x.replies }));
 }
 
-export async function demoCreateAsk(body: string, area: string, expiresAt: Date, media?: { url: string; type: 'image' | 'video' } | null, plan?: { kind: 'event' | 'spot'; ref: string; title: string } | null): Promise<void> {
+export async function demoCreateAsk(
+  body: string,
+  area: string,
+  expiresAt: Date,
+  media?: { url: string; type: 'image' | 'video' } | null,
+  plan?: { kind: 'event' | 'spot'; ref: string; title: string } | null,
+  place?: AskPlaceInput | null
+): Promise<void> {
   const s = await ensure();
   const id = `demo-ask-mine-${Date.now()}`;
   const hours = Math.max(1, Math.round((expiresAt.getTime() - Date.now()) / 3600000));
   const ask = buildMine(id, body.trim(), area.trim(), media?.url ?? null, media?.type ?? null, hours, plan ?? null, 2);
+  ask.place_name = place?.name ?? null;
+  ask.place_lat = place?.lat ?? null;
+  ask.place_lng = place?.lng ?? null;
+  ask.place_osm_id = place?.osm_id ?? null;
   ask.created_at = new Date().toISOString();
   ask.expires_at = expiresAt.toISOString();
   s.asks.unshift(ask);

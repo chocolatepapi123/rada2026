@@ -54,11 +54,32 @@ export const initialContacts: EmergencyContact[] = [];
 export const LEGACY_SAMPLE_TICKET_IDS = ['t-1', 't-2'];
 export const LEGACY_SAMPLE_CONTACT_IDS = ['ec-1', 'ec-2'];
 
-export const initialFolders: CollectionFolder[] = [
-  { id: 'folder-1', name: 'Birthday Move', emoji: 'cake', createdAt: '2026-10-14T10:00:00Z', description: 'Birthday celebrations and group dining' },
-  { id: 'folder-2', name: 'Sunday Chill', emoji: 'cafe', createdAt: '2026-10-14T11:00:00Z', description: 'Relaxed cafe hangouts and nature trails' },
-  { id: 'folder-3', name: 'Date Ideas', emoji: 'heart', createdAt: '2026-10-14T12:00:00Z', description: 'Romantic dinners, sunsets and cozy spots' }
-];
+export const initialFolders: CollectionFolder[] = [];
+
+const LEGACY_DEFAULT_FOLDER_PAIRS = new Map<string, string>([
+  ['f-1', 'weekend vibes'],
+  ['f-2', 'date ideas'],
+  ['f-3', 'outdoor moves'],
+  ['folder-1', 'birthday move'],
+  ['folder-2', 'sunday chill'],
+  ['folder-3', 'date ideas'],
+]);
+
+/** Remove legacy built-in default folders unless the user has saved items inside them. */
+export function stripUntouchedDefaultFolders(
+  folders: CollectionFolder[],
+  items: { folderId?: string }[] = []
+): CollectionFolder[] {
+  if (!Array.isArray(folders)) return [];
+  const usedIds = new Set(items.map((i) => i?.folderId).filter(Boolean));
+  return folders.filter((f) => {
+    const expectedName = LEGACY_DEFAULT_FOLDER_PAIRS.get(f.id);
+    if (!expectedName) return true;
+    const matchesDefaultName = String(f.name || '').trim().toLowerCase() === expectedName;
+    if (!matchesDefaultName) return true;
+    return usedIds.has(f.id);
+  });
+}
 
 export const initialOutings: OutingPlan[] = [];
 

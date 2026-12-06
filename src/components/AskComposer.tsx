@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, MapPin, Clock, X, Video, Image as ImageIcon, RefreshCw, Ticket, Search } from 'lucide-react';
 import { clearDraft, createAsk, loadDraft, newAttemptKey, saveDraft, searchPlans, uploadAskMedia, type PlanHit, type PlanLink } from '../lib/asks.ts';
+import PlaceSearchInput from './PlaceSearchInput.tsx';
+import type { PlaceSelection } from '../lib/photon.ts';
 
 const INPUT = 'w-full rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] px-4 py-3 text-[14px] outline-none focus:border-[#E0533C]';
 
@@ -26,7 +28,9 @@ interface Props { defaultArea: string; onClose: () => void; onPosted: () => void
 const AskComposer: React.FC<Props> = ({ defaultArea, onClose, onPosted, showToast, spots = [], events = [] }) => {
   const draft = useRef(loadDraft()).current;
   const [body, setBody] = useState(draft?.body || '');
-  const [area, setArea] = useState(draft?.area || defaultArea);
+  const [selectedPlace, setSelectedPlace] = useState<PlaceSelection | null>(draft?.place || null);
+  const [locationText, setLocationText] = useState(draft?.place?.name || draft?.area || defaultArea || '');
+  const [area, setArea] = useState(draft?.place?.district || draft?.area || defaultArea);
   const [expires, setExpires] = useState(() => toLocalInput(new Date(Date.now() + 24 * 3600e3)));
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -41,7 +45,7 @@ const AskComposer: React.FC<Props> = ({ defaultArea, onClose, onPosted, showToas
   const videoRef = useRef<HTMLInputElement>(null);
   const minNow = toLocalInput(new Date(Date.now() + 5 * 60000));
 
-  useEffect(() => { saveDraft({ body, area, plan }); }, [body, area, plan]);
+  useEffect(() => { saveDraft({ body, area, plan, place: selectedPlace }); }, [body, area, plan, selectedPlace]);
   useEffect(() => { if (!file) { setPreview(null); return; } const u = URL.createObjectURL(file); setPreview(u); return () => URL.revokeObjectURL(u); }, [file]);
   const isVideo = file?.type.startsWith('video/');
 
@@ -57,6 +61,7 @@ const AskComposer: React.FC<Props> = ({ defaultArea, onClose, onPosted, showToas
     const when = new Date(expires);
     if (Number.isNaN(when.getTime())) return showToast('Pick a date and time for this rada to expire.');
     if (!file) return showToast('Add a photo or video to post your rada.');
+    if (!selectedPlace) return showToast('Pick a location from the list to post.');
     if (busy) return;
     setBusy(true);
     try {
@@ -66,7 +71,8 @@ const AskComposer: React.FC<Props> = ({ defaultArea, onClose, onPosted, showToas
         if (uploaded.current?.file !== file) uploaded.current = { file, media: await uploadAskMedia(file) };
         media = uploaded.current.media;
       }
-      const err = await createAsk(body, area, when, media, plan, attempt.current);
+      const resolvedArea = (selectedPlace.district || selectedPlace.name).trim();
+      const err = await createAsk(body, resolvedArea, when, media, plan, attempt.current, selectedPlace);
       if (err) return showToast(`${err} Your words are saved, nothing is lost.`);
       clearDraft(); showToast('Posted to Rada.'); onPosted();
     } catch (e: any) { showToast(`${e?.message || 'Could not post.'} Your words are saved, try again when you are ready.`); } finally { setBusy(false); }
@@ -139,10 +145,31 @@ const AskComposer: React.FC<Props> = ({ defaultArea, onClose, onPosted, showToas
             )}
           </div>
 
-          <label className="block">
-            <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 flex items-center gap-1 mb-1"><MapPin className="w-3.5 h-3.5 text-[#E0533C]" />Location</span>
-            <input value={area} onChange={(e) => setArea(e.target.value)} maxLength={80} placeholder="Type any place, e.g. Westgate Mall, Kilimani" className={INPUT} />
-          </label>
+          <div className="block">
+            <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 flex items-center gap-1 mb-1"><MapPin className="w-3.5 h-3.5 text-[#E0533C]" />Location <span className="text-[#E0533C]">*</span></span>
+            <PlaceSearchInput
+              value={locationText}
+              onValueChange={(next) => setLocationText(next)}
+              selectedPlace={selectedPlace}
+              placeholder="Search a place, e.g. Westgate Mall, Kilimani"
+              inputClassName={`${INPUT} pl-10 pr-9`}
+              onSelectPlace={(place) => {
+                setSelectedPlace(place);
+                setLocationText(place.name);
+                setArea(place.district || place.subtitle || place.name);
+              }}
+              onClearSelection={() => {
+                setSelectedPlace(null);
+                setArea('');
+              }}
+              onError={(msg) => showToast(msg)}
+              emptyHint={
+                locationText.trim() && !selectedPlace ? (
+                  <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">Pick a place from the search results or use your current location.</p>
+                ) : null
+              }
+            />
+          </div>
 
           <label className="block">
             <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 flex items-center gap-1 mb-1"><Clock className="w-3.5 h-3.5 text-[#E0533C]" />Expires</span>
@@ -150,7 +177,7 @@ const AskComposer: React.FC<Props> = ({ defaultArea, onClose, onPosted, showToas
           </label>
 
           <p className="text-[11px] text-slate-400">No phone numbers or links; chat in RADAA once someone replies.</p>
-          <button disabled={busy || !file} onClick={post} className="w-full py-3.5 rounded-full bg-[#E0533C] text-white text-[14px] font-extrabold cursor-pointer active:scale-95 disabled:opacity-60">{busy ? 'Posting…' : !file ? 'Add a photo or video to post' : 'Post to Rada'}</button>
+          <button disabled={busy || !file || !selectedPlace} onClick={post} className="w-full py-3.5 rounded-full bg-[#E0533C] text-white text-[14px] font-extrabold cursor-pointer active:scale-95 disabled:opacity-60">{busy ? 'Posting…' : !file ? 'Add a photo or video to post' : !selectedPlace ? 'Pick a location to post' : 'Post to Rada'}</button>
         </div>
       </div>
     </div>

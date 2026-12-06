@@ -20,10 +20,17 @@ import {
   checkHangoutFile,
 } from '../lib/hangouts';
 
+import { PlaceSearchInput } from './PlaceSearchInput';
+import { buildGoogleMapsUrl, type PlaceSelection } from '../lib/photon';
+import { hasRealCoords } from '../lib/spotRanking';
+
 export interface HangoutSpotOption {
   id: number | string;
   title: string;
   neighborhood?: string;
+  lat?: number;
+  lng?: number;
+  hasCoords?: boolean;
 }
 
 interface Props {
@@ -162,7 +169,24 @@ const Detail: React.FC<{ h: Hangout; accent: string; showToast: Props['showToast
       <div className="px-4 mt-3 space-y-2">
         {h.caption && <p className="text-[15px] leading-snug">{h.caption}</p>}
         <div className="flex flex-wrap gap-2 text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-          {(h.spotTitle || h.area) && <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800"><MapPin className="w-3.5 h-3.5" style={{ color: accent }} />{[h.spotTitle, h.area].filter(Boolean).join(' · ')}</span>}
+          {(h.spotTitle || h.placeName || h.area) && (
+            h.placeLat != null && h.placeLng != null ? (
+              <a
+                href={buildGoogleMapsUrl(h.placeLat, h.placeLng)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+              >
+                <MapPin className="w-3.5 h-3.5" style={{ color: accent }} />
+                <span>{[h.spotTitle || h.placeName, h.area].filter(Boolean).join(' · ')}</span>
+              </a>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800">
+                <MapPin className="w-3.5 h-3.5" style={{ color: accent }} />
+                <span>{[h.spotTitle || h.placeName, h.area].filter(Boolean).join(' · ')}</span>
+              </span>
+            )
+          )}
           {h.happenedOn && <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800"><Calendar className="w-3.5 h-3.5" style={{ color: accent }} />{prettyDate(h.happenedOn)}</span>}
         </div>
         <div className="grid grid-cols-3 gap-2 pt-3">
@@ -188,8 +212,25 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
   useEffect(() => { loadMyHangoutLimits().then((l) => { if (l) setVideoSecs(l.videoSeconds); }); }, []);
   const [caption, setCaption] = useState(hangout?.caption || '');
   const [spotId, setSpotId] = useState<string | null>(hangout?.spotId ?? null);
-  const [spotText, setSpotText] = useState(hangout?.spotTitle || '');
+  const [spotText, setSpotText] = useState(hangout?.spotTitle || hangout?.placeName || '');
   const [area, setArea] = useState<string | null>(hangout?.area ?? null);
+  const [placeName, setPlaceName] = useState<string | null>(hangout?.placeName ?? null);
+  const [placeLat, setPlaceLat] = useState<number | null>(hangout?.placeLat ?? null);
+  const [placeLng, setPlaceLng] = useState<number | null>(hangout?.placeLng ?? null);
+  const [placeOsmId, setPlaceOsmId] = useState<string | number | null>(hangout?.placeOsmId ?? null);
+  const [selectedPlace, setSelectedPlace] = useState<PlaceSelection | null>(() => {
+    if (!hangout?.spotId && hangout?.placeName && hangout?.placeLat != null && hangout?.placeLng != null) {
+      return {
+        name: hangout.placeName,
+        subtitle: hangout.area || '',
+        district: hangout.area || null,
+        lat: hangout.placeLat,
+        lng: hangout.placeLng,
+        osm_id: hangout.placeOsmId ?? null,
+      };
+    }
+    return null;
+  });
   const [date, setDate] = useState(hangout?.happenedOn || new Date().toISOString().slice(0, 10));
   const [busy, setBusy] = useState<string | null>(null);
   const libRef = useRef<HTMLInputElement>(null);
@@ -219,8 +260,9 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
     if (camRef.current) camRef.current.value = '';
   };
 
-  const matches = spotText.trim().length >= 2 && !spotId
-    ? spots.filter((s) => s.title.toLowerCase().includes(spotText.trim().toLowerCase())).slice(0, 5)
+  const spotQuery = spotText.trim().toLowerCase();
+  const matches = spotQuery.length >= 2 && !spotId && !selectedPlace
+    ? spots.filter((s) => s.title.toLowerCase().includes(spotQuery) || (s.neighborhood || '').toLowerCase().includes(spotQuery)).slice(0, 6)
     : [];
 
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -231,7 +273,18 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
     if (!publish && total === 0 && !caption.trim() && !spotText.trim()) { showToast('Add something first.', { type: 'error' }); return; }
     setBusy(publish ? 'Sharing…' : 'Saving…');
     try {
-      const fields = { caption, spotId, spotTitle: spotText.trim() || null, area, happenedOn: date || null };
+      const resolvedSpotTitle = spotId ? (spotText.trim() || null) : (!placeName && spotText.trim() ? spotText.trim() : null);
+      const fields = {
+        caption,
+        spotId,
+        spotTitle: resolvedSpotTitle,
+        placeName,
+        placeLat,
+        placeLng,
+        placeOsmId,
+        area,
+        happenedOn: date || null,
+      };
       let id = hangout?.id;
       if (!id) {
         const r = await createHangout(userId, { ...fields, status: 'draft' });
@@ -362,22 +415,80 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
 
             <div className="mx-4 mt-2 border-t border-slate-100 dark:border-slate-800" />
 
-            {/* Spot */}
+            {/* Spot / Place */}
             <div className="px-4 pt-4 relative">
-              <p className="text-[13px] font-black flex items-center gap-1.5"><MapPin className="w-4 h-4" style={{ color: accent }} /> Where was it?</p>
-              <input value={spotText} onChange={(e) => { setSpotText(e.target.value); setSpotId(null); setArea(null); }} placeholder="Search a RADAA spot or type a place"
-                className="mt-2 w-full px-3.5 py-3 text-[14px] rounded-xl bg-slate-100 dark:bg-slate-800 focus:outline-none text-slate-900 dark:text-slate-100" />
-              {spotId && <p className="mt-1.5 text-[11px] font-bold text-emerald-600">Linked to a RADAA spot{area ? ` in ${area}` : ''}.</p>}
-              {!spotId && spotText.trim() && matches.length === 0 && <p className="mt-1.5 text-[11px] text-slate-400">Not linked to a RADAA spot yet. Pick one from the list to tag it.</p>}
-              {matches.length > 0 && (
-                <div className="mt-1.5 rounded-xl bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-700 overflow-hidden">
-                  {matches.map((sp) => (
-                    <button key={String(sp.id)} type="button" onClick={() => { setSpotId(String(sp.id)); setSpotText(sp.title); setArea(sp.neighborhood || null); }}
-                      className="w-full text-left px-3.5 py-3 text-[13px] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
-                      <span className="font-bold">{sp.title}</span>{sp.neighborhood && <span className="text-slate-500"> · {sp.neighborhood}</span>}
-                    </button>
-                  ))}
-                </div>
+              <p className="text-[13px] font-black flex items-center gap-1.5 mb-2"><MapPin className="w-4 h-4" style={{ color: accent }} /> Where was it?</p>
+              <PlaceSearchInput
+                value={spotText}
+                onValueChange={(next) => setSpotText(next)}
+                selectedPlace={selectedPlace}
+                hasExternalSelection={Boolean(spotId)}
+                accent={accent}
+                placeholder="Search a RADAA spot or any place"
+                inputClassName="w-full pl-10 pr-9 py-3 text-[14px] rounded-xl bg-slate-100 dark:bg-slate-800 focus:outline-none text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                topSectionTitle="RADAA spots"
+                topSectionItems={matches.map((sp) => ({
+                  id: sp.id,
+                  title: sp.title,
+                  subtitle: sp.neighborhood || null,
+                  lat: sp.lat,
+                  lng: sp.lng,
+                }))}
+                onSelectTopItem={(item) => {
+                  const sp = spots.find((s) => String(s.id) === String(item.id));
+                  setSpotId(String(item.id));
+                  setSpotText(item.title);
+                  setArea(sp?.neighborhood || item.subtitle || null);
+                  setSelectedPlace(null);
+                  if (sp && hasRealCoords(sp)) {
+                    setPlaceName(sp.title);
+                    setPlaceLat(Number(sp.lat));
+                    setPlaceLng(Number(sp.lng));
+                    setPlaceOsmId(null);
+                  } else {
+                    setPlaceName(null);
+                    setPlaceLat(null);
+                    setPlaceLng(null);
+                    setPlaceOsmId(null);
+                  }
+                }}
+                onSelectPlace={(place) => {
+                  setSpotId(null);
+                  setSpotText(place.name);
+                  setSelectedPlace(place);
+                  setPlaceName(place.name);
+                  setPlaceLat(place.lat);
+                  setPlaceLng(place.lng);
+                  setPlaceOsmId(place.osm_id ?? null);
+                  setArea(place.district || place.subtitle || place.name);
+                }}
+                onClearSelection={() => {
+                  setSpotId(null);
+                  setSelectedPlace(null);
+                  setPlaceName(null);
+                  setPlaceLat(null);
+                  setPlaceLng(null);
+                  setPlaceOsmId(null);
+                  setArea(null);
+                }}
+                onError={(msg) => showToast(msg, { type: 'error' })}
+                emptyHint={
+                  !spotId && !selectedPlace && spotText.trim() ? (
+                    <p className="mt-1.5 text-[11px] text-slate-400">Pick a place from the list to pin it to the map.</p>
+                  ) : null
+                }
+              />
+              {spotId && (
+                <p className="mt-1.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                  {placeLat != null && placeLng != null
+                    ? `Pinned to map · RADAA spot${area ? ` in ${area}` : ''}`
+                    : `Linked to RADAA spot${area ? ` in ${area}` : ''}`}
+                </p>
+              )}
+              {!spotId && selectedPlace && (
+                <p className="mt-1.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                  Pinned to map{area ? ` · ${area}` : ''}
+                </p>
               )}
             </div>
 

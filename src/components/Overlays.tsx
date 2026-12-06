@@ -1464,13 +1464,24 @@ export const Overlays: React.FC<OverlaysProps> = ({
                   selectedSpot.reviews.map((rev) => (
                     <div key={rev.id} className="p-3 bg-[#F8F8F6] dark:bg-[#1C1A1E] rounded-2xl border border-slate-200 dark:border-slate-800 space-y-1.5">
                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onViewUserProfile?.({
+                            id: String((rev as any).userId || ''),
+                            name: rev.userName,
+                            handle: rev.userHandle || rev.userName,
+                            avatar: rev.userAvatar || '',
+                            bio: '',
+                            loc: 'Nairobi',
+                          })}
+                          className="flex items-center gap-2 text-left cursor-pointer hover:opacity-85 transition group"
+                        >
                           <div className="w-7 h-7 rounded-full bg-cover bg-center" style={{ backgroundImage: `url('${rev.userAvatar}')` }} />
                           <div>
-                            <span className="font-bold text-xs">{rev.userName}</span>
-                            <span className="text-[10px] text-slate-400 ml-1">{rev.userHandle}</span>
+                            <span className="font-bold text-xs group-hover:underline">{rev.userName}</span>
+                            <span className="text-[10px] text-slate-400 ml-1 group-hover:underline">{rev.userHandle}</span>
                           </div>
-                        </div>
+                        </button>
                         <div className="flex items-center text-amber-500 text-[10px] font-bold">
                           {rev.rating}.0 / 5
                         </div>
