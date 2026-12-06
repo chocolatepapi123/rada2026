@@ -24,8 +24,10 @@ Per run:
      chain=true. Flip the switch off (or run action=stop) to end.
 
 Images: only photos with NO detected face are kept (YuNet + Haar, either detector
-rejecting is enough). A spot needs MIN_CLEAN_PHOTOS clean photos or it is skipped
-(and remembered in seed_skipped so it is never re-downloaded).
+rejecting is enough). Blank / letter-only / flat-colour images and images already used by
+another spot (generic "no photo" pictures, found by a perceptual hash stored in
+photo_manifest.content_hash) are rejected too. A spot needs MIN_CLEAN_PHOTOS clean photos
+or it is skipped (and remembered in seed_skipped so it is never re-downloaded).
 
 Usage:  python seeder/seed.py [--enable | --stop]
 """
@@ -79,6 +81,8 @@ MAX_PHOTO_CANDIDATES = _env("MAX_PHOTO_CANDIDATES", 8, int)  # downloaded per sp
 TOTAL_SPOT_CAP = _env("TOTAL_SPOT_CAP", 5000, int)  # all seeder spots together; then the switch turns off
 MAX_SPOTS_PER_ANCHOR = _env("MAX_SPOTS_PER_ANCHOR", 200, int)  # spots added per place/area
 FACE_SCORE = _env("FACE_SCORE", 0.5, float)         # lower = stricter (more rejects)
+BLANK_SHARE = _env("BLANK_SHARE", 0.90, float)      # one colour covering this share of the picture = blank / letter-only
+MIN_WEBP_BYTES = _env("MIN_WEBP_BYTES", 12000, int)  # a real 1200px photo is never this light
 TIME_BUDGET_MIN = _env("TIME_BUDGET_MIN", 45, float)
 RESOLVE_PER_RUN = _env("RESOLVE_PER_RUN", 200, int)
 DAILY_PLACE_CAP = _env("DAILY_PLACE_CAP", 4000, int)    # places scraped, rolling 24h (keeps volume polite to Google)
@@ -168,7 +172,7 @@ def categorize(name, category_name):
 
 STATS = {
     "places": 0, "photos_downloaded": 0, "photos_face": 0, "photos_other": 0,
-    "spots_added": 0, "spots_skipped_photos": 0, "anchors_done": 0, "scrapes": 0,
+    "photos_blank": 0, "photos_dup": 0, "spots_added": 0, "spots_skipped_photos": 0, "anchors_done": 0, "scrapes": 0,
 }
 DAY_USED = {"places": 0, "photos": 0}
 SEEDED_BASE = {"n": 0}  # spots the seeder had added before this run started
@@ -451,8 +455,29 @@ def has_face(pil_img):
     return False
 
 
+def is_blank(pil_img):
+    """True for plain-colour pictures and a letter / initials / logo on a flat background:
+    one colour (16 levels per channel) covers BLANK_SHARE of a 64x64 copy."""
+    import numpy as np
+
+    small = np.array(pil_img.convert("RGB").resize((64, 64)))
+    q = (small >> 4).reshape(-1, 3).astype(np.int32)
+    codes = q[:, 0] * 256 + q[:, 1] * 16 + q[:, 2]
+    top = np.bincount(codes).max()
+    return top / codes.size >= BLANK_SHARE
+
+
+def dhash(pil_img):
+    """64-bit difference hash as 16 hex chars; survives resizing and re-compression."""
+    import numpy as np
+
+    g = np.array(pil_img.convert("L").resize((9, 8)), dtype=np.int16)
+    bits = (g[:, 1:] > g[:, :-1]).flatten()
+    return f"{int(''.join('1' if b else '0' for b in bits), 2):016x}"
+
+
 def process_image(raw):
-    """bytes -> (webp_bytes, None) or (None, stats_key_for_reject)."""
+    """bytes -> (webp_bytes, None, hash) or (None, stats_key_for_reject, None)."""
     from PIL import Image
 
     try:
@@ -460,15 +485,18 @@ def process_image(raw):
         im.load()
         im = im.convert("RGB")
     except Exception:  # noqa: BLE001
-        return None, "photos_other"
+        return None, "photos_other", None
     w, h = im.size
     if min(w, h) < 500:
-        return None, "photos_other"
+        return None, "photos_other", None
     scale = 1200.0 / max(w, h)
     if scale < 1:
         im = im.resize((round(w * scale), round(h * scale)), Image.LANCZOS)
+    if is_blank(im):
+        return None, "photos_blank", None
     if has_face(im):
-        return None, "photos_face"
+        return None, "photos_face", None
+    digest = dhash(im)
     buf = io.BytesIO()
     im.save(buf, "WEBP", quality=78, method=4)
     data = buf.getvalue()
@@ -476,7 +504,9 @@ def process_image(raw):
         buf = io.BytesIO()
         im.save(buf, "WEBP", quality=62, method=4)
         data = buf.getvalue()
-    return data, None
+    if len(data) < MIN_WEBP_BYTES:
+        return None, "photos_blank", None
+    return data, None, digest
 
 
 def image_url_1200(url):
@@ -643,13 +673,19 @@ def cluster():
 def load_existing():
     spots = sb_all("unclaimedspots?select=google_place_id,name,latitude,longitude", "id.asc")
     skipped = sb_all("seed_skipped?select=place_id", "place_id.asc")
+    try:
+        seen = sb_all("photo_manifest?select=content_hash&content_hash=not.is.null", "path.asc")
+    except Exception as e:  # noqa: BLE001
+        log(f"WARN could not load photo hashes (run the content_hash migration): {e}")
+        seen = []
     ex = {
+        "hashes": {r["content_hash"] for r in seen if r.get("content_hash")},
         "pids": {s["google_place_id"] for s in spots if s.get("google_place_id")},
         "names": [(norm(s["name"]), s["latitude"], s["longitude"]) for s in spots
                   if s.get("latitude") is not None and s.get("longitude") is not None],
         "skipped": {s["place_id"] for s in skipped},
     }
-    log(f"existing: {len(spots)} spots, {len(ex['skipped'])} skipped place ids")
+    log(f"existing: {len(spots)} spots, {len(ex['skipped'])} skipped place ids, {len(ex['hashes'])} photo hashes")
     return ex
 
 
@@ -707,7 +743,7 @@ def r2_client():
 
 def add_spot(c, a, ex, s3):
     p, pid = c["item"], c["pid"]
-    kept = []
+    kept, kept_hashes = [], []
     for u in c["images"][:MAX_PHOTO_CANDIDATES]:
         if len(kept) >= MAX_PHOTOS or photos_left() <= 0:
             break
@@ -715,16 +751,20 @@ def add_spot(c, a, ex, s3):
         if not raw:
             STATS["photos_other"] += 1
             continue
-        data, reject = process_image(raw)
+        data, reject, digest = process_image(raw)
         if data is None:
             STATS[reject] += 1
             continue
+        if digest in ex["hashes"] or digest in kept_hashes:  # same picture already used: generic / duplicate
+            STATS["photos_dup"] += 1
+            continue
         kept.append(data)
+        kept_hashes.append(digest)
     if len(kept) < MIN_CLEAN_PHOTOS:
         STATS["spots_skipped_photos"] += 1
         ex["skipped"].add(pid)
         sb("POST", "seed_skipped?on_conflict=place_id",
-           json=[{"place_id": pid, "reason": f"only {len(kept)} face-free photos"}],
+           json=[{"place_id": pid, "reason": f"only {len(kept)} usable photos (no faces, not blank, not duplicates)"}],
            prefer="resolution=ignore-duplicates,return=minimal")
         return False
 
@@ -739,6 +779,7 @@ def add_spot(c, a, ex, s3):
             "path": key, "spot_id": sid, "google_place_id": pid, "name": c["name"],
             "address": p.get("address"), "latitude": c["lat"], "longitude": c["lng"],
             "gallery_pos": i, "is_thumbnail": i == 0, "size_bytes": len(data), "status": "keep",
+            "content_hash": kept_hashes[i],
         })
     row = {
         "id": sid, "name": c["name"], "category": c["cats"][0], "extra_categories": c["cats"][1:3],
@@ -757,6 +798,7 @@ def add_spot(c, a, ex, s3):
     except Exception as e:  # noqa: BLE001
         log(f"WARN manifest insert failed for {sid}: {e}")
     ex["pids"].add(pid)
+    ex["hashes"].update(kept_hashes)
     ex["names"].append((norm(c["name"]), c["lat"], c["lng"]))
     STATS["spots_added"] += 1
     return True
@@ -929,7 +971,7 @@ def main():
         sb("PATCH", f"seed_runs?id=eq.{run['id']}", json={
             "finished_at": now_iso(), "anchors_done": STATS["anchors_done"], "spots_added": STATS["spots_added"],
             "searches": STATS["places"], "photos_downloaded": STATS["photos_downloaded"],
-            "photos_face_rejected": STATS["photos_face"], "photos_other_rejected": STATS["photos_other"],
+            "photos_face_rejected": STATS["photos_face"], "photos_other_rejected": STATS["photos_other"] + STATS["photos_blank"] + STATS["photos_dup"],
             "note": note[:300],
         }, prefer="return=minimal")
     except Exception as e:  # noqa: BLE001
