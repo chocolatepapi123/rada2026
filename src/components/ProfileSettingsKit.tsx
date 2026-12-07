@@ -214,11 +214,19 @@ export function useOwnProfile({
   const pickAvatar = async (file: File) => {
     if (!userId) return onRequireLogin();
     setUploading(true);
-    const res = await uploadAvatar(userId, file);
-    setUploading(false);
-    if (res.error || !res.url) return showToast(res.error || 'Could not upload photo.', { type: 'error' });
-    onProfileChange?.({ avatar: res.url });
-    showToast('Profile photo updated.', { category: 'profile' });
+    try {
+      const res = await uploadAvatar(userId, file);
+      if (!res || res.error || !res.url) {
+        showToast('Upload failed. Your current photo has not changed.', { type: 'error' });
+        return;
+      }
+      onProfileChange?.({ avatar: res.url });
+      showToast('Profile photo updated.', { category: 'profile' });
+    } catch {
+      showToast('Upload failed. Your current photo has not changed.', { type: 'error' });
+    } finally {
+      setUploading(false);
+    }
   };
 
   // ---- professional switch (instant, no approval)

@@ -1503,37 +1503,55 @@ function inferImageUploadMeta(file: File, fallbackExt: string = 'jpg'): { conten
   return { contentType: 'image/jpeg', ext: fallbackExt };
 }
 
-/** Center-crops to a square and downsizes to 512px when possible; falls back to raw image file if browser cannot decode format (e.g. HEIC). */
+/** Center-crops to a square and downsizes to 512px when possible. Never falls back to raw raster files on decode/encode failure. */
 async function avatarBlobFromFile(file: File): Promise<{ blob: Blob; contentType: string; ext: string }> {
   const rawType = (file.type || '').toLowerCase();
-  // Keep GIF / SVG untouched so animation or vectors are preserved
+  // Keep GIF / SVG untouched so animation or vectors are preserved (post-check still enforces 5 MB max)
   if (rawType === 'image/gif' || rawType === 'image/svg+xml' || /\.(gif|svg)$/i.test(file.name || '')) {
     const meta = inferImageUploadMeta(file);
     return { blob: file, ...meta };
   }
+  const img = await drawableFromFile(file);
   try {
-    const img = await drawableFromFile(file);
     const side = Math.min(img.width, img.height);
     const size = Math.min(512, side);
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, size, size);
-      ctx.drawImage(img.src, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
-      const blob: Blob | null = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.85));
-      if (blob) return { blob, contentType: 'image/jpeg', ext: 'jpg' };
+    if (!ctx) {
+      throw new Error('Could not process image. Please try another photo.');
     }
-  } catch {
-    // Browser could not decode this format onto canvas (e.g. HEIC/HEIF/AVIF edge cases): upload raw file directly
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(img.src, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+    const blob: Blob | null = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.85));
+    if (!blob) {
+      throw new Error('Could not process image. Please try another photo.');
+    }
+    return { blob, contentType: 'image/jpeg', ext: 'jpg' };
+  } finally {
+    if (typeof ImageBitmap !== 'undefined' && img.src instanceof ImageBitmap) {
+      try { img.src.close(); } catch {}
+    }
   }
-  const meta = inferImageUploadMeta(file);
-  return { blob: file, ...meta };
 }
 
-export const AVATAR_MAX_BYTES = 12 * 1024 * 1024;
+export const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
+const AVATAR_SOURCE_MAX_BYTES = 16 * 1024 * 1024;
+
+function isExplicitDbRejection(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+  status?: number | null
+): boolean {
+  if (!error) return false;
+  if (typeof status === 'number') {
+    if (status === 0 || status === 408 || status === 429 || status >= 500) return false;
+    if (status >= 400 && status < 500) return true;
+  }
+  const code = typeof error.code === 'string' ? error.code.trim() : '';
+  return code.length > 0;
+}
 
 /**
  * Uploads a picked image to the `avatars` bucket and saves the public URL as
@@ -1541,7 +1559,7 @@ export const AVATAR_MAX_BYTES = 12 * 1024 * 1024;
  */
 export async function uploadAvatar(uid: string, file: File): Promise<{ url?: string; error: string | null }> {
   if (!isCloudImageFile(file)) return { error: 'Please choose a photo or image file.' };
-  if (file.size > AVATAR_MAX_BYTES) return { error: 'Image is too large (max 12 MB).' };
+  if (file.size > AVATAR_SOURCE_MAX_BYTES) return { error: 'Image is too large (max 16 MB).' };
 
   let processed: { blob: Blob; contentType: string; ext: string };
   try {
@@ -1550,9 +1568,15 @@ export async function uploadAvatar(uid: string, file: File): Promise<{ url?: str
     return { error: errMsg(e) };
   }
 
-  // Offline / not configured: keep it local so the preview still works
+  if (!processed?.blob || processed.blob.size <= 0) {
+    return { error: 'Could not process image. Please try another photo.' };
+  }
+  if (processed.blob.size > AVATAR_MAX_BYTES) {
+    return { error: 'Processed image is too large (max 5 MB). Please choose a smaller photo.' };
+  }
+
   if (!isSupabaseConfigured || !uid || uid.startsWith('demo-')) {
-    return { url: await fileToDataUrl(new File([processed.blob], `avatar.${processed.ext}`, { type: processed.contentType })), error: null };
+    return { error: 'Avatar uploads require a signed-in account with cloud storage enabled.' };
   }
 
   const path = `${uid}/avatar-${Date.now()}.${processed.ext}`;
@@ -1565,12 +1589,34 @@ export async function uploadAvatar(uid: string, file: File): Promise<{ url?: str
 
   const url = supabase.storage.from(AVATAR_BUCKET).getPublicUrl(path).data.publicUrl;
   const now = new Date().toISOString();
-  const { data, error } = await supabase.from('profiles').update({ avatar_url: url, updated_at: now }).eq('id', uid).select('id');
-  let err = error;
-  if (!err && (!data || data.length === 0)) {
-    err = (await supabase.from('profiles').upsert({ id: uid, avatar_url: url, updated_at: now }, { onConflict: 'id' })).error;
+  let err: { code?: string | null; message?: string | null } | null = null;
+  let dbStatus: number | undefined;
+  try {
+    const updateRes = await supabase
+      .from('profiles')
+      .update({ avatar_url: url, updated_at: now })
+      .eq('id', uid)
+      .select('id');
+    err = updateRes.error;
+    dbStatus = updateRes.status;
+    if (!err && (!updateRes.data || updateRes.data.length === 0)) {
+      const upsertRes = await supabase
+        .from('profiles')
+        .upsert({ id: uid, avatar_url: url, updated_at: now }, { onConflict: 'id' });
+      err = upsertRes.error;
+      dbStatus = upsertRes.status;
+    }
+  } catch (e) {
+    return { error: `Could not save photo: ${errMsg(e)}` };
   }
-  if (err) return { error: `Could not save photo: ${err.message}` };
+  if (err) {
+    if (isExplicitDbRejection(err, dbStatus)) {
+      try {
+        await supabase.storage.from(AVATAR_BUCKET).remove([path]);
+      } catch {}
+    }
+    return { error: `Could not save photo: ${err.message || 'Database rejected update.'}` };
+  }
 
   // Best-effort cleanup of older avatar files for this user
   try {
