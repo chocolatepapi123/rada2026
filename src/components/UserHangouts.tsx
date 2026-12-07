@@ -111,7 +111,7 @@ export const UserHangouts: React.FC<Props> = ({
       </div>
 
       {open && (
-        <div className="fixed inset-0 z-[70] bg-white dark:bg-[#121113] text-slate-900 dark:text-slate-100 flex flex-col animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[98] bg-white dark:bg-[#121113] text-slate-900 dark:text-slate-100 flex flex-col animate-in fade-in duration-200">
           <div className="shrink-0 px-2 py-2 flex items-center" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.5rem)' }}>
             <button type="button" onClick={() => setOpen(null)} aria-label="Close" className="w-10 h-10 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"><X className="w-6 h-6" /></button>
             <p className="flex-1 text-center text-[15px] font-black truncate pr-10">{handle}&apos;s diary</p>

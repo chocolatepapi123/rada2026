@@ -93,7 +93,7 @@ export const HangoutsTab: React.FC<Props> = ({ userId, accent, showToast, spots 
   const back = async () => { setView({ kind: 'list' }); await load(); };
 
   if (view.kind === 'edit') {
-    return <Editor userId={userId} accent={accent} showToast={showToast} spots={spots} hangout={view.hangout} onDone={back} />;
+    return <HangoutEditor userId={userId} accent={accent} showToast={showToast} spots={spots} hangout={view.hangout} onDone={back} />;
   }
   if (view.kind === 'detail') {
     return <Detail h={view.hangout} accent={accent} showToast={showToast} onBack={back} onEdit={() => setView({ kind: 'edit', hangout: view.hangout })} />;
@@ -202,7 +202,25 @@ const Detail: React.FC<{ h: Hangout; accent: string; showToast: Props['showToast
 
 // ---------------------------------------------------------------------------
 
-const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showToast']; spots: HangoutSpotOption[]; hangout: Hangout | null; onDone: () => void }> = ({ userId, accent, showToast, spots, hangout, onDone }) => {
+export interface HangoutEditorProps {
+  userId: string;
+  accent: string;
+  showToast: Props['showToast'];
+  spots?: HangoutSpotOption[];
+  hangout: Hangout | null;
+  initialSpot?: HangoutSpotOption | null;
+  onDone: () => void;
+}
+
+export const HangoutEditor: React.FC<HangoutEditorProps> = ({
+  userId,
+  accent,
+  showToast,
+  spots = [],
+  hangout,
+  initialSpot = null,
+  onDone,
+}) => {
   const [step, setStep] = useState<1 | 2>(hangout ? 2 : 1);
   const [existing, setExisting] = useState<HangoutMedia[]>(hangout?.media || []);
   const [removed, setRemoved] = useState<HangoutMedia[]>([]);
@@ -211,12 +229,33 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
   const [videoSecs, setVideoSecs] = useState<number>(getHangoutVideoSeconds());
   useEffect(() => { loadMyHangoutLimits().then((l) => { if (l) setVideoSecs(l.videoSeconds); }); }, []);
   const [caption, setCaption] = useState(hangout?.caption || '');
-  const [spotId, setSpotId] = useState<string | null>(hangout?.spotId ?? null);
-  const [spotText, setSpotText] = useState(hangout?.spotTitle || hangout?.placeName || '');
-  const [area, setArea] = useState<string | null>(hangout?.area ?? null);
-  const [placeName, setPlaceName] = useState<string | null>(hangout?.placeName ?? null);
-  const [placeLat, setPlaceLat] = useState<number | null>(hangout?.placeLat ?? null);
-  const [placeLng, setPlaceLng] = useState<number | null>(hangout?.placeLng ?? null);
+  const [spotId, setSpotId] = useState<string | null>(() => {
+    if (hangout?.spotId !== undefined) return hangout.spotId ?? null;
+    return initialSpot?.id != null ? String(initialSpot.id) : null;
+  });
+  const [spotText, setSpotText] = useState(() => {
+    if (hangout) return hangout.spotTitle || hangout.placeName || '';
+    return initialSpot?.title || '';
+  });
+  const [area, setArea] = useState<string | null>(() => {
+    if (hangout) return hangout.area ?? null;
+    return initialSpot?.neighborhood || null;
+  });
+  const [placeName, setPlaceName] = useState<string | null>(() => {
+    if (hangout) return hangout.placeName ?? null;
+    if (initialSpot && hasRealCoords(initialSpot)) return initialSpot.title;
+    return null;
+  });
+  const [placeLat, setPlaceLat] = useState<number | null>(() => {
+    if (hangout) return hangout.placeLat ?? null;
+    if (initialSpot && hasRealCoords(initialSpot)) return Number(initialSpot.lat);
+    return null;
+  });
+  const [placeLng, setPlaceLng] = useState<number | null>(() => {
+    if (hangout) return hangout.placeLng ?? null;
+    if (initialSpot && hasRealCoords(initialSpot)) return Number(initialSpot.lng);
+    return null;
+  });
   const [placeOsmId, setPlaceOsmId] = useState<string | number | null>(hangout?.placeOsmId ?? null);
   const [selectedPlace, setSelectedPlace] = useState<PlaceSelection | null>(() => {
     if (!hangout?.spotId && hangout?.placeName && hangout?.placeLat != null && hangout?.placeLng != null) {
@@ -417,7 +456,11 @@ const Editor: React.FC<{ userId: string; accent: string; showToast: Props['showT
 
             {/* Spot / Place */}
             <div className="px-4 pt-4 relative">
-              <p className="text-[13px] font-black flex items-center gap-1.5 mb-2"><MapPin className="w-4 h-4" style={{ color: accent }} /> Where was it?</p>
+              <p className="text-[13px] font-black flex items-center gap-1.5 mb-2">
+                <MapPin className="w-4 h-4" style={{ color: accent }} />
+                <span>Where was it?</span>
+                <span className="text-[11px] font-semibold text-slate-400">· Optional</span>
+              </p>
               <PlaceSearchInput
                 value={spotText}
                 onValueChange={(next) => setSpotText(next)}

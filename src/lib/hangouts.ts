@@ -4,6 +4,8 @@
 import { supabase, isSupabaseConfigured } from './supabase';
 import { isDemoMode } from './demoMode';
 import { isSupportedImageFile, isSupportedVideoFile } from '../utils/mediaUtils';
+import { getCachedBlockedIds } from './safety';
+import { toHandle } from './cloudSync';
 
 export type HangoutMediaKind = 'photo' | 'video';
 export type HangoutStatus = 'draft' | 'published';
@@ -45,6 +47,25 @@ export interface HangoutDraftInput {
   placeOsmId?: string | number | null;
   area?: string | null;
   happenedOn?: string | null;
+}
+
+export interface SpotDiaryAuthor {
+  id: string;
+  handle: string;
+  name: string;
+  avatar: string;
+  verified: boolean;
+}
+
+export interface SpotDiaryEntry extends Hangout {
+  author: SpotDiaryAuthor;
+}
+
+export interface SpotDiaryPage {
+  items: SpotDiaryEntry[];
+  hasMore: boolean;
+  error: string | null;
+  requiresSignIn?: boolean;
 }
 
 export const HANGOUT_LIMITS = {
@@ -280,6 +301,207 @@ export async function listHangouts(
       (mode === 'only' ? h.status === 'draft' : mode === 'exclude' ? h.status === 'published' : true)
   );
   return [...localOnly, ...remote].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+const UUID_ONLY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Returns every ID representation a RADAA spot may have been saved under in `hangouts.spot_id`
+ * (e.g. raw UUID and `unclaimed-<uuid>`).
+ */
+export function buildSpotIdVariants(spotId: string | number | null | undefined): string[] {
+  const raw = String(spotId ?? '').trim();
+  if (!raw) return [];
+  const bare = raw.replace(/^unclaimed-/i, '');
+  if (UUID_ONLY_RE.test(bare)) {
+    return Array.from(new Set([raw, bare, `unclaimed-${bare}`]));
+  }
+  return [raw];
+}
+
+export function matchesSpotId(
+  candidateSpotId: string | number | null | undefined,
+  targetSpotId: string | number | null | undefined
+): boolean {
+  const candidate = String(candidateSpotId ?? '').trim();
+  if (!candidate) return false;
+  const variants = buildSpotIdVariants(targetSpotId);
+  if (variants.length === 0) return false;
+  const candidateBare = candidate.replace(/^unclaimed-/i, '');
+  return variants.some((v) => v === candidate || v.replace(/^unclaimed-/i, '') === candidateBare);
+}
+
+const DEMO_DIARY_PROFILES: Record<string, SpotDiaryAuthor> = {
+  'demo-mwende': {
+    id: 'demo-mwende',
+    handle: '@mwende_n',
+    name: 'Mwende',
+    avatar: '',
+    verified: true,
+  },
+  'demo-tito': {
+    id: 'demo-tito',
+    handle: '@tito_ke',
+    name: 'Tito',
+    avatar: '',
+    verified: false,
+  },
+};
+
+function getLocalSpotDiaryEntries(spotId: string | number, blockedIds: Set<string>): SpotDiaryEntry[] {
+  const local = readLocalHangouts().filter(
+    (h) => h.status === 'published' && matchesSpotId(h.spotId, spotId) && !blockedIds.has(h.userId)
+  );
+  const demoEntries: Hangout[] = isDemoMode()
+    ? ['demo-mwende', 'demo-tito'].flatMap((uid) =>
+        seedDemoHangoutsFor(uid).filter((h) => h.status === 'published' && matchesSpotId(h.spotId, spotId))
+      )
+    : [];
+
+  const merged: Hangout[] = [];
+  const seen = new Set<string>();
+  for (const h of [...local, ...demoEntries]) {
+    if (seen.has(h.id) || blockedIds.has(h.userId)) continue;
+    seen.add(h.id);
+    merged.push(h);
+  }
+
+  return merged
+    .sort((a, b) => (b.publishedAt || b.createdAt).localeCompare(a.publishedAt || a.createdAt))
+    .map((h) => ({
+      ...h,
+      author: DEMO_DIARY_PROFILES[h.userId] || {
+        id: h.userId,
+        handle: '@radaa_member',
+        name: 'RADAA Member',
+        avatar: '',
+        verified: false,
+      },
+    }));
+}
+
+/**
+ * Loads published user diary entries tagged with a specific RADAA spot, newest first,
+ * enriched with author profile info and excluding blocked users.
+ */
+export async function listSpotDiaryEntries(params: {
+  spotId: string | number;
+  limit?: number;
+  offset?: number;
+}): Promise<SpotDiaryPage> {
+  const variants = buildSpotIdVariants(params.spotId);
+  if (variants.length === 0) {
+    return { items: [], hasMore: false, error: null };
+  }
+  const limit = Math.min(30, Math.max(1, params.limit ?? 12));
+  const offset = Math.max(0, params.offset ?? 0);
+  const blockedIds = new Set(getCachedBlockedIds());
+
+  const localFallback = getLocalSpotDiaryEntries(params.spotId, blockedIds);
+
+  if (!isSupabaseConfigured || !supabase || isDemoMode()) {
+    const slice = localFallback.slice(offset, offset + limit);
+    return {
+      items: slice,
+      hasMore: offset + slice.length < localFallback.length,
+      error: null,
+    };
+  }
+
+  const { data, error } = await supabase
+    .from('hangouts')
+    .select('*, hangout_media(*)')
+    .eq('status', 'published')
+    .in('spot_id', variants)
+    .order('published_at', { ascending: false, nullsFirst: false })
+    .order('created_at', { ascending: false })
+    .range(offset, offset + limit);
+
+  if (error) {
+    let signedIn = true;
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      signedIn = Boolean(sessionData?.session?.user?.id);
+    } catch {
+      signedIn = true;
+    }
+    const isAuthBlocked =
+      !signedIn ||
+      error.code === '42501' ||
+      /permission denied|row-level security|jwt|not authenticated/i.test(error.message || '');
+    return {
+      items: offset === 0 ? localFallback.slice(0, limit) : [],
+      hasMore: false,
+      error: isAuthBlocked ? null : error.message || 'Could not load diary entries for this spot.',
+      requiresSignIn: isAuthBlocked && !signedIn,
+    };
+  }
+
+  const rows = Array.isArray(data) ? data : [];
+  const hasMore = rows.length > limit;
+  const pageRows = rows.slice(0, limit).map(rowToHangout).filter((h) => !blockedIds.has(h.userId));
+
+  const userIds = Array.from(new Set(pageRows.map((h) => h.userId).filter(Boolean)));
+  const profileMap = new Map<string, SpotDiaryAuthor>();
+  if (userIds.length > 0) {
+    try {
+      const { data: profs } = await supabase
+        .from('profiles')
+        .select('*')
+        .in('id', userIds);
+      for (const p of (profs || []) as any[]) {
+        if (!p?.id) continue;
+        const handle = toHandle(p.username || p.display_name || p.full_name || 'member');
+        profileMap.set(String(p.id), {
+          id: String(p.id),
+          handle,
+          name: String(p.display_name || p.full_name || p.username || handle),
+          avatar: String(p.avatar_url || ''),
+          verified: Boolean(p.is_verified ?? p.verified),
+        });
+      }
+    } catch {
+      // Fall back to default author stub when profile lookup fails
+    }
+  }
+
+  const remoteItems: SpotDiaryEntry[] = pageRows.map((h) => ({
+    ...h,
+    author: profileMap.get(h.userId) || {
+      id: h.userId,
+      handle: '@member',
+      name: 'RADAA Member',
+      avatar: '',
+      verified: false,
+    },
+  }));
+
+  if (offset === 0 && localFallback.length > 0) {
+    const seen = new Set(remoteItems.map((i) => i.id));
+    const localUnsynced = localFallback.filter((i) => !seen.has(i.id));
+    return {
+      items: [...localUnsynced, ...remoteItems],
+      hasMore,
+      error: null,
+    };
+  }
+
+  if (remoteItems.length === 0 && offset === 0) {
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session?.user?.id) {
+        return { items: [], hasMore: false, error: null, requiresSignIn: true };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    items: remoteItems,
+    hasMore,
+    error: null,
+  };
 }
 
 function createLocalHangoutRecord(userId: string, input: HangoutDraftInput & { status?: HangoutStatus }): Hangout {

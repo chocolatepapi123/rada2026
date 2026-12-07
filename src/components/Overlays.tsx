@@ -9,6 +9,7 @@ import { WeatherChip } from './WeatherChip';
 import { SpotDetailSections } from './SpotDetailSections';
 import { SpotHangoutsModal } from './SpotHangoutsModal.tsx';
 import { isRadaaSpotId } from '../lib/spotHangouts.ts';
+import { listSpotDiaryEntries, type SpotDiaryEntry } from '../lib/hangouts.ts';
 import { useActivePromotions, offerRankMap, offerPromoKey, sortByPromotion } from '../lib/promotions';
 import { OfferPoster } from './OfferPoster.tsx';
 import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl } from '../lib/offers.ts';
@@ -256,6 +257,8 @@ export const Overlays: React.FC<OverlaysProps> = ({
   // Admin Spot Deletion state
   const [spotToDelete, setSpotToDelete] = useState<SpotItem | null>(null);
   const [hangoutsSpot, setHangoutsSpot] = useState<SpotItem | null>(null);
+  const [spotDiaryPreview, setSpotDiaryPreview] = useState<{ items: SpotDiaryEntry[]; hasMore: boolean } | null>(null);
+  const [spotDiaryVersion, setSpotDiaryVersion] = useState(0);
   const [planEvent, setPlanEvent] = useState<EventItem | null>(null);
   const [isLegalHelpOpen, setIsLegalHelpOpen] = useState(false);
 
@@ -276,6 +279,22 @@ export const Overlays: React.FC<OverlaysProps> = ({
     setReviewPhotos([]);
     setHangoutsSpot(null);
   }, [selectedSpot?.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSpotDiaryPreview(null);
+    if (!selectedSpot?.id || selectedSpot.isOutsidePlace) return;
+    listSpotDiaryEntries({ spotId: selectedSpot.id, limit: 3, offset: 0 })
+      .then((res) => {
+        if (!cancelled && !res.error) {
+          setSpotDiaryPreview({ items: res.items, hasMore: res.hasMore });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSpot?.id, selectedSpot?.isOutsidePlace, spotDiaryVersion]);
 
   const handleDirectSpotPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -861,45 +880,68 @@ export const Overlays: React.FC<OverlaysProps> = ({
                 );
               })()}
 
-              {(isRadaaSpotId(selectedSpot.id) || (selectedSpot.isOutsidePlace && onEnsureOutsideSpotSaved)) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (selectedSpot.isOutsidePlace && onEnsureOutsideSpotSaved) {
-                      const run = async () => {
-                        const saved = await onEnsureOutsideSpotSaved(selectedSpot);
-                        if (saved && isRadaaSpotId(saved.id)) {
-                          setHangoutsSpot(saved);
-                        } else {
-                          showToast('Hangouts are available once this spot is saved on RADAA.', { type: 'info' });
-                        }
-                      };
-                      if (onRequireAuth) onRequireAuth('open spot hangouts', () => { void run(); });
-                      else void run();
-                      return;
-                    }
-                    if (isRadaaSpotId(selectedSpot.id)) {
+              {(Boolean(selectedSpot.id) && (!selectedSpot.isOutsidePlace || Boolean(onEnsureOutsideSpotSaved))) && (() => {
+                const previewThumbs = (spotDiaryPreview?.items || [])
+                  .map((it) => it.media.find((m) => m.kind === 'photo')?.url || it.author.avatar)
+                  .filter(Boolean)
+                  .slice(0, 3);
+                const count = spotDiaryPreview?.items.length || 0;
+                const subtitle = count > 0
+                  ? `${spotDiaryPreview?.hasMore ? '3+' : count} ${count === 1 ? 'diary moment' : 'diary moments'} tagged here · Tap to view`
+                  : 'See user diary moments tagged at this spot';
+
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectedSpot.isOutsidePlace && onEnsureOutsideSpotSaved) {
+                        const run = async () => {
+                          const saved = await onEnsureOutsideSpotSaved(selectedSpot);
+                          if (saved && isRadaaSpotId(saved.id)) {
+                            setHangoutsSpot(saved);
+                          } else {
+                            showToast('Spot diary is available once this spot is saved on RADAA.', { type: 'info' });
+                          }
+                        };
+                        if (onRequireAuth) onRequireAuth('open spot diary', () => { void run(); });
+                        else void run();
+                        return;
+                      }
                       setHangoutsSpot(selectedSpot);
-                    }
-                  }}
-                  className="w-full p-3.5 rounded-2xl border border-orange-200 dark:border-orange-900/50 bg-gradient-to-r from-orange-50 to-amber-50/70 dark:from-orange-950/30 dark:to-amber-950/20 hover:border-[#E0533C] transition flex items-center justify-between gap-3 text-left cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-[#E0533C] text-white flex items-center justify-center shrink-0 shadow-xs">
-                      <Users className="w-5 h-5" />
+                    }}
+                    className="w-full min-h-[60px] p-3.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-[#FBFBF9] dark:bg-[#1C1A1E] hover:border-[#E0533C]/60 active:scale-[0.99] transition flex items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {previewThumbs.length > 0 ? (
+                        <div className="flex items-center -space-x-2 shrink-0">
+                          {previewThumbs.map((src, idx) => (
+                            <img
+                              key={idx}
+                              src={src}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              className="w-9 h-9 rounded-xl object-cover border-2 border-white dark:border-[#1C1A1E] shadow-2xs"
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#E0533C] to-[#EE8A47] text-white flex items-center justify-center shrink-0 shadow-xs">
+                          <Camera className="w-5 h-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-black text-slate-900 dark:text-white tracking-tight">
+                          Hangouts at This Spot
+                        </p>
+                        <p className="text-[11.5px] text-slate-500 dark:text-slate-400 leading-snug">
+                          {subtitle}
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <span>Hangouts at This Spot</span>
-                      </p>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                        Browse group plans here, join in, or host your own
-                      </p>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-[#E0533C] shrink-0" />
-                </button>
-              )}
+                    <ChevronRight className="w-4 h-4 text-[#E0533C] shrink-0" />
+                  </button>
+                );
+              })()}
 
               <button
                 type="button"
@@ -2836,10 +2878,11 @@ export const Overlays: React.FC<OverlaysProps> = ({
         />
       )}
 
-      {/* Spot-Specific Hangouts Modal */}
+      {/* Spot-Specific Diary Feed Modal */}
       {hangoutsSpot && (
         <SpotHangoutsModal
           spot={hangoutsSpot}
+          spots={spots}
           onClose={() => setHangoutsSpot(null)}
           currentUserId={currentUserId}
           isUserSignedIn={Boolean(isUserSignedIn)}
@@ -2849,6 +2892,9 @@ export const Overlays: React.FC<OverlaysProps> = ({
           }}
           onViewUserProfile={(profile) => {
             onViewUserProfile?.(profile);
+          }}
+          onPlanDateAtSpot={(sp) => {
+            onPlanDateFromSpot(sp);
           }}
           onUpdateAttendeeStatus={async (outingId, attendeeId, status) => {
             if (onUpdateAttendeeStatus) {
@@ -2863,6 +2909,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
           }}
           showToast={showToast}
           onRefreshOutings={onRefreshOutings}
+          onDiaryChanged={() => setSpotDiaryVersion((v) => v + 1)}
         />
       )}
     </>
