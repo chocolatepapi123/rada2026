@@ -444,6 +444,8 @@ export interface StatusReply {
   avatar: string;
   timeAgo: string;
   text: string;
+  hiddenAt?: string | null;
+  hiddenReason?: string | null;
 }
 
 export interface StatusPost {
@@ -460,6 +462,8 @@ export interface StatusPost {
   mediaType?: 'image' | 'video';
   locationName?: string;
   replies?: StatusReply[];
+  hiddenAt?: string | null;
+  hiddenReason?: string | null;
 }
 
 export interface DatingProfile {

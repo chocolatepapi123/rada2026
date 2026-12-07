@@ -19,6 +19,7 @@ import { fetchBusinesses,
 import { CinemaAdminPanel } from './CinemaAdminPanel.tsx';
 import { AdminSubscriptionsPanel } from './AdminSubscriptionsPanel';
 import { AdminReportsPanel } from './AdminReportsPanel';
+import type { ModeratedContentKind } from '../lib/moderation';
 import { AdminLaunchChecklistPanel } from './AdminLaunchChecklistPanel';
 import { AdminHealthPanel } from './AdminHealthPanel';
 import { AdminPromotionsPanel } from './AdminPromotionsPanel';
@@ -54,6 +55,7 @@ export interface AdminDashboardProps {
   currentUserEmail?: string;
   currentUserId?: string;
   currentUserRole?: string;
+  onContentModerated?: (event: { action: 'takedown' | 'restore'; kind: ModeratedContentKind; id: string }) => void;
 }
 
 const SPOT_CATEGORIES: { id: SpotCategory; label: string }[] = CANONICAL_SPOT_CATEGORIES.map(c => ({
@@ -78,7 +80,7 @@ export function AdminDashboardModal({
   businesses: businessesProp, onClose, onRefresh, showToast, onUpdateBusiness,
   onSpotPublished, onSpotDeleted, spotsCount, eventsCount,
   spotClaims = [], onApproveClaim, onRejectClaim,
-  currentUserEmail, currentUserId, currentUserRole
+  currentUserEmail, currentUserId, currentUserRole, onContentModerated
 }: AdminDashboardProps) {
   const toast = useCallback((m: string, options?: ToastOptions) => showToast?.(m, options), [showToast]);
 
@@ -1302,7 +1304,13 @@ export function AdminDashboardModal({
             {tab === 'subscriptions' && <AdminSubscriptionsPanel toast={toast} />}
             {tab === 'promotions' && <AdminPromotionsPanel toast={toast} />}
             {tab === 'payments' && <AdminManualPayments showToast={toast} />}
-            {tab === 'reports' && <AdminReportsPanel toast={toast} />}
+            {tab === 'reports' && (
+              <AdminReportsPanel
+                toast={toast}
+                canModerate={isOfficial || currentUserRole === 'admin'}
+                onContentModerated={onContentModerated}
+              />
+            )}
             {tab === 'health' && <AdminHealthPanel toast={toast} />}
             {tab === 'launch' && <AdminLaunchChecklistPanel toast={toast} />}
 

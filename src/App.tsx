@@ -39,9 +39,11 @@ import {
   cleanStatuses,
   addStatusReplacingOwn,
   mergeRemoteStatuses,
+  removeModeratedStatusContent,
   findOwnStatus,
   isOwnStatus
 } from './utils/statusLifecycle';
+import type { ModeratedContentKind } from './lib/moderation';
 
 import { fetchCinemaShowings, CINEMA_UPDATED_EVENT } from './lib/cinema.ts';
 import { fetchSeededCinema } from './lib/cinemaDb.ts';
@@ -1577,6 +1579,39 @@ export default function App() {
 
 
 
+  const persistStatusesCache = useCallback((list: StatusPost[]) => {
+    writeJSON('rada_statuses', list.filter(s => !isDemoId(s.id) && !String(s.id).startsWith('demo-st-')));
+  }, []);
+
+  const applyRemoteStatuses = useCallback((remoteStatuses: StatusPost[] | null) => {
+    if (!remoteStatuses) return;
+    setStatuses(prev => {
+      const next = cleanStatuses(mergeRemoteStatuses(remoteStatuses, prev, initialStatuses));
+      persistStatusesCache(next);
+      return next;
+    });
+  }, [persistStatusesCache]);
+
+  const handleContentModerated = useCallback(
+    (event: { action: 'takedown' | 'restore'; kind: ModeratedContentKind; id: string }) => {
+      if (event.action === 'takedown') {
+        setStatuses(prev => {
+          const next = cleanStatuses(
+            removeModeratedStatusContent(prev, { kind: event.kind, id: event.id })
+          );
+          persistStatusesCache(next);
+          return next;
+        });
+      }
+      cloud.fetchStatuses()
+        .then(remoteStatuses => {
+          applyRemoteStatuses(remoteStatuses);
+        })
+        .catch(() => {});
+    },
+    [applyRemoteStatuses, persistStatusesCache]
+  );
+
   const handleRefreshFeed = async () => {
     try {
       const [remoteSpots, remoteEvents, remoteOffers, remoteStatuses] = await Promise.all([
@@ -1589,9 +1624,7 @@ export default function App() {
       if (remoteEvents && remoteEvents.length > 0) setEvents(remoteEvents.filter((e: any) => !e.source));
       loadExternalEvents(true);
       if (remoteOffers !== null) setOffers(remoteOffers);
-      if (remoteStatuses) {
-        setStatuses(prev => cleanStatuses(mergeRemoteStatuses(remoteStatuses, prev, initialStatuses)));
-      }
+      applyRemoteStatuses(remoteStatuses);
     } catch (e) {
       console.warn('Feed refresh completed with cached data');
     }
@@ -1671,21 +1704,33 @@ export default function App() {
   }, [statuses]);
 
   // Status lifecycle: every minute, and when the app comes back to the foreground,
-  // remove statuses older than 12 hours and refresh the "x ago" labels
+  // remove statuses older than 12 hours, refresh the "x ago" labels, and drop newly hidden items
   useEffect(() => {
-    const tick = () => {
+    let lastRemoteCheck = 0;
+    const tick = (refreshRemote = false) => {
       try {
         setStatuses(prev => cleanStatuses(prev));
       } catch (err) {
         console.warn('Status tick error:', err);
       }
+      if (refreshRemote && isSupabaseConfigured) {
+        const now = Date.now();
+        if (now - lastRemoteCheck >= 10_000) {
+          lastRemoteCheck = now;
+          cloud.fetchStatuses()
+            .then(remoteStatuses => {
+              applyRemoteStatuses(remoteStatuses);
+            })
+            .catch(() => {});
+        }
+      }
     };
-    const id = window.setInterval(tick, 60_000);
+    const id = window.setInterval(() => tick(false), 60_000);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         clearTimeout(timer);
-        timer = setTimeout(tick, 250);
+        timer = setTimeout(() => tick(true), 250);
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -1694,7 +1739,7 @@ export default function App() {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, []);
+  }, [applyRemoteStatuses]);
 
   useEffect(() => {
     writeJSONDebounced('rada_tickets', tickets.filter(t => !String(t.id).startsWith('demo-')));
@@ -2183,6 +2228,9 @@ export default function App() {
       if (remoteOffers !== null) {
         setOffers(remoteOffers);
       }
+      if (remoteStatuses && mutationRef.current === startVersion && pendingRef.current === 0) {
+        applyRemoteStatuses(remoteStatuses);
+      }
       if (!remoteBiz && !remoteListings) return; // offline or tables missing: keep local data
       const remoteReviews = remoteReviewsRaw || {};
 
@@ -2295,9 +2343,7 @@ export default function App() {
       } catch (cErr) {
         console.warn('Failed to sync spot claims:', cErr);
       }
-      if (remoteStatuses) {
-        setStatuses(prev => cleanStatuses(mergeRemoteStatuses(remoteStatuses, prev, initialStatuses)));
-      }
+      applyRemoteStatuses(remoteStatuses);
       if (remoteGoing && uid) setGoingEventIds(remoteGoing.mine);
       setActiveBusinessId(prev =>
         mergedBiz.some(b => b.id === prev)
@@ -3655,6 +3701,7 @@ export default function App() {
                   onClose={() => setIsAdminOpen(false)}
                   onRefresh={() => syncRef.current?.()}
                   showToast={showToast}
+                  onContentModerated={handleContentModerated}
                   spotClaims={spotClaims}
                   onApproveClaim={handleApproveClaim}
                   onRejectClaim={handleRejectClaim}

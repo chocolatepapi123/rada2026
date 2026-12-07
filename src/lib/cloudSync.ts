@@ -718,8 +718,18 @@ export async function fetchStatuses(): Promise<any[] | null> {
   // Statuses live for 12 hours, so only ask for rows newer than that
   const cutoff = new Date(Date.now() - STATUS_TTL_MS).toISOString();
   const [st, rp] = await Promise.all([
-    supabase.from('rada_statuses').select('*').gte('created_at', cutoff).order('created_at', { ascending: false }),
-    supabase.from('rada_status_replies').select('*').gte('created_at', cutoff).order('created_at', { ascending: true }),
+    supabase
+      .from('rada_statuses')
+      .select('*')
+      .is('hidden_at', null)
+      .gte('created_at', cutoff)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('rada_status_replies')
+      .select('*')
+      .is('hidden_at', null)
+      .gte('created_at', cutoff)
+      .order('created_at', { ascending: true }),
   ]);
   if (st.error || rp.error) {
     console.warn('fetchStatuses failed:', st.error?.message || rp.error?.message);
@@ -728,6 +738,7 @@ export async function fetchStatuses(): Promise<any[] | null> {
 
   const repliesByStatus: Record<string, any[]> = {};
   for (const row of rp.data || []) {
+    if (row?.hidden_at || row?.data?.hiddenAt) continue;
     const rh = toHandle(row.data?.handle);
     (repliesByStatus[row.status_id] = repliesByStatus[row.status_id] || []).push({
       ...row.data,
@@ -740,7 +751,9 @@ export async function fetchStatuses(): Promise<any[] | null> {
 
   // created_at and user_id come from the table columns (server time, not the phone clock)
   // so the 12-hour expiry and "is this my status" checks in utils/statusLifecycle.ts work.
-  return (st.data || []).map((row: any) => {
+  return (st.data || [])
+    .filter((row: any) => !row?.hidden_at && !row?.data?.hiddenAt)
+    .map((row: any) => {
     const createdAt = toIsoOrUndefined(row.created_at) || toIsoOrUndefined(row.data?.createdAt);
     const sh = toHandle(row.data?.handle);
     return {

@@ -67,14 +67,39 @@ const keepNewestPerAuthor = (list: StatusPost[]): StatusPost[] => {
 export const cleanStatuses = (list: StatusPost[], now: number = Date.now()): StatusPost[] => {
   if (!Array.isArray(list)) return [];
   const live = list
-    .filter(s => Boolean(s) && !isStatusExpired(s, now))
+    .filter(s => Boolean(s) && !s.hiddenAt && !isStatusExpired(s, now))
     .map(s => {
-      if (!s.createdAt) return s;
-      const ago = formatTimeAgo(s.createdAt, now);
-      return ago && ago !== s.timeAgo ? { ...s, timeAgo: ago } : s;
+      let nextStatus = s;
+      if (Array.isArray(s.replies) && s.replies.some(r => Boolean(r?.hiddenAt))) {
+        nextStatus = { ...nextStatus, replies: s.replies.filter(r => Boolean(r) && !r.hiddenAt) };
+      }
+      if (!nextStatus.createdAt) return nextStatus;
+      const ago = formatTimeAgo(nextStatus.createdAt, now);
+      return ago && ago !== nextStatus.timeAgo ? { ...nextStatus, timeAgo: ago } : nextStatus;
     });
   const next = keepNewestPerAuthor(live);
   return next.length === list.length && next.every((s, i) => s === list[i]) ? list : next;
+};
+
+/** Immediately removes a taken-down status or status reply from local feed state. */
+export const removeModeratedStatusContent = (
+  list: StatusPost[],
+  target: { kind: 'status' | 'status_reply'; id: string }
+): StatusPost[] => {
+  if (!Array.isArray(list) || !target.id) return Array.isArray(list) ? list : [];
+  const targetId = String(target.id);
+  if (target.kind === 'status') {
+    return list.filter(s => String(s?.id) !== targetId);
+  }
+  return list.map(s => {
+    if (!Array.isArray(s?.replies) || !s.replies.some(r => String(r?.id) === targetId)) {
+      return s;
+    }
+    return {
+      ...s,
+      replies: s.replies.filter(r => String(r?.id) !== targetId),
+    };
+  });
 };
 
 /** Adds a new status and removes the owner's earlier one(s). `replaced` lets the caller delete them online. */
@@ -100,13 +125,14 @@ export const mergeRemoteStatuses = (
   seeds: StatusPost[] = []
 ): StatusPost[] => {
   const safeLocal = Array.isArray(local) ? local.filter(Boolean) : [];
-  const safeRemote = Array.isArray(remote) ? remote.filter(Boolean) : [];
+  const safeRemote = Array.isArray(remote) ? remote.filter(s => Boolean(s) && !s.hiddenAt) : [];
   const safeSeeds = Array.isArray(seeds) ? seeds.filter(Boolean) : [];
 
   const localById = new Map(safeLocal.map(s => [s.id, s]));
   const merged = safeRemote.map(r => {
     const l = localById.get(r.id);
-    return { ...r, createdAt: r.createdAt || l?.createdAt, userId: r.userId || l?.userId };
+    const visibleReplies = Array.isArray(r.replies) ? r.replies.filter(rep => Boolean(rep) && !rep.hiddenAt) : r.replies;
+    return { ...r, replies: visibleReplies, createdAt: r.createdAt || l?.createdAt, userId: r.userId || l?.userId };
   });
   return [...merged, ...safeSeeds.filter(sd => !merged.some(m => m.id === sd.id))];
 };
