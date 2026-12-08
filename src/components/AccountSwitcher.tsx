@@ -1,6 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Plus, X, Users } from 'lucide-react';
-import { forgetAccount, listAccounts, switchToAccount, type SavedAccount } from '../lib/accounts';
+import {
+  forgetAccount,
+  hydrateSavedAccountUsernames,
+  isAccountTransitionInFlight,
+  listAccounts,
+  normalizePublicUsername,
+  runAccountTransition,
+  switchToAccount,
+  type SavedAccount,
+} from '../lib/accounts';
 
 interface Props {
   currentUserId?: string;
@@ -12,22 +21,41 @@ interface Props {
 export const AccountSwitcher: React.FC<Props> = ({ currentUserId, onAddAccount, showToast }) => {
   const [accounts, setAccounts] = useState<SavedAccount[]>(() => listAccounts());
   const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => { setAccounts(listAccounts()); }, [currentUserId]);
+
+  useEffect(() => {
+    let active = true;
+    const initial = listAccounts();
+    setAccounts(initial);
+    if (initial.some((a) => !normalizePublicUsername(a.username))) {
+      hydrateSavedAccountUsernames().then((updated) => {
+        if (active) setAccounts(updated);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [currentUserId]);
 
   const doSwitch = async (id: string) => {
-    if (id === currentUserId || busy) return;
+    if (id === currentUserId || busy || isAccountTransitionInFlight()) return;
     setBusy(id);
-    const err = await switchToAccount(id);
-    if (err) {
-      showToast(err, { type: 'error' });
-      setAccounts(listAccounts());
+    const { started } = await runAccountTransition(async () => {
+      const err = await switchToAccount(id);
+      if (err) {
+        showToast(err, { type: 'error' });
+        setAccounts(listAccounts());
+        return;
+      }
+      window.location.reload(); // fresh start so nothing from the other account lingers
+      return { keepCovered: true };
+    });
+    if (!started || !isAccountTransitionInFlight()) {
       setBusy(null);
-      return;
     }
-    window.location.reload(); // fresh start so nothing from the other account lingers
   };
 
   const remove = (id: string) => {
+    if (id === currentUserId || busy || isAccountTransitionInFlight()) return;
     forgetAccount(id);
     setAccounts(listAccounts());
   };
@@ -39,6 +67,9 @@ export const AccountSwitcher: React.FC<Props> = ({ currentUserId, onAddAccount, 
       </div>
       {accounts.map((a) => {
         const active = a.id === currentUserId;
+        const publicUsername = normalizePublicUsername(a.username);
+        const primaryLabel = publicUsername || 'Username unavailable';
+        const fallbackInitial = (publicUsername || a.email || '?').charAt(0).toUpperCase();
         return (
           <div key={a.id} className="flex items-center gap-3 py-2">
             <button type="button" onClick={() => doSwitch(a.id)} className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer">
@@ -46,11 +77,11 @@ export const AccountSwitcher: React.FC<Props> = ({ currentUserId, onAddAccount, 
                 <img src={a.avatar} alt="" className="w-9 h-9 rounded-full object-cover shrink-0" />
               ) : (
                 <div className="w-9 h-9 rounded-full bg-[#E0533C] text-white font-black flex items-center justify-center shrink-0">
-                  {(a.name || a.email || '?').charAt(0).toUpperCase()}
+                  {fallbackInitial}
                 </div>
               )}
               <div className="min-w-0">
-                <div className="text-[13px] font-black truncate">{a.name || a.email.split('@')[0]}</div>
+                <div className="text-[13px] font-black truncate">{primaryLabel}</div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{a.email}</div>
               </div>
             </button>

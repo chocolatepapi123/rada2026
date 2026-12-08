@@ -5,6 +5,7 @@ import { STATUS_TTL_MS } from '../utils/statusLifecycle';
 import { loadUnclaimedSpots } from './spotsFeed';
 import { generateNewUserName, isLegacyWayneName, sanitizeUsername } from '../utils/userUtils';
 import { logPlatformEvent } from './platformAnalytics';
+import { updateAccountLook } from './accounts';
 import { unlockMessageText } from './systemMessage';
 import { mapOfferRow, isOfferActive } from './offers';
 import { executeDeleteMyReview, type DeleteMyReviewResult } from './reviewUtils';
@@ -1479,6 +1480,7 @@ export async function saveUnifiedProfile(
   const storedUsername = savedRow?.username ? normalizeUsername(String(savedRow.username)) : username;
 
   cacheIdentity(uid, { name: storedName, username: storedUsername, ...(bio !== undefined && bioSaved ? { bio } : {}) });
+  updateAccountLook(uid, { username: storedUsername });
   return { error: null, name: storedName, username: storedUsername, bio, bioSaved };
 }
 

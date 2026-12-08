@@ -7,7 +7,16 @@ import { recordSpotView } from './lib/interests';
 import { recordSpotViewRpc } from './lib/trendingRpc.ts';
 import { isRadaaSpotId, extractSpotUuid } from './lib/spotHangouts.ts';
 import { AlertTriangle as WarnIcon, X as CloseIcon, Ban as BanIcon } from 'lucide-react';
-import { rememberSession, forgetAccount } from './lib/accounts';
+import {
+  rememberSession,
+  forgetAccount,
+  updateAccountLook,
+  activateNextSavedAccount,
+  syncSavedAccountFromProfile,
+  isAccountTransitionInFlight,
+  runAccountTransition,
+  subscribeAccountTransition,
+} from './lib/accounts';
 import { track } from './lib/tracking';
 import { logPlatformEvent } from './lib/platformAnalytics';
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense, memo } from 'react';
@@ -355,6 +364,14 @@ export default function App() {
   const [isInstallPromptOpen, setIsInstallPromptOpen] = useState(false);
   const { isInstalled: isPwaInstalled } = usePWAInstall();
   const syncRef = useRef<(() => void) | null>(null);
+  const [accountTransitioning, setAccountTransitioning] = useState<boolean>(() => isAccountTransitionInFlight());
+  const authEpochRef = useRef<number>(0);
+  const authTransitionActiveRef = useRef<boolean>(false);
+  const blockedLogoutUidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return subscribeAccountTransition((active) => setAccountTransitioning(active));
+  }, []);
 
   // App-level suspension enforcement helper
   const enforceUserSuspension = async (reason?: string) => {
@@ -408,11 +425,13 @@ export default function App() {
 
     if (isSupabaseConfigured && supabase && supabase.auth) {
       supabase.auth.getSession().then(async ({ data: { session } }) => {
-        if (mounted) {
+        if (mounted && !authTransitionActiveRef.current) {
           // Show the app right away; the suspension check runs next and signs a suspended account out.
           setSession(session);
           if (session) {
-            rememberSession(session);
+            if (blockedLogoutUidRef.current !== session.user?.id) {
+              rememberSession(session);
+            }
             setIsGuestMode(false);
             setIsAuthModalOpen(false);
             setAuthModalError('');
@@ -431,17 +450,29 @@ export default function App() {
         }
       });
 
-      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+        // Capture auth epoch at event dispatch time so stale callbacks from before logout never re-save the outgoing user.
+        const eventEpoch = authEpochRef.current;
         // Run outside the callback: awaiting Supabase queries inside it holds the auth lock and
         // stalls every other request until something else wakes it up.
         setTimeout(async () => {
           try {
-            if (!mounted) return;
+            if (!mounted || authTransitionActiveRef.current || eventEpoch !== authEpochRef.current) return;
+            if (event === 'SIGNED_OUT' || !session) {
+              setSession(null);
+              return;
+            }
+            if (event === 'SIGNED_IN') {
+              blockedLogoutUidRef.current = null;
+            }
             if (session?.user?.id) {
+              if (blockedLogoutUidRef.current === session.user.id) {
+                return;
+              }
               const isSuspended = await checkSuspensionState(session.user.id).catch(() => false);
               if (isSuspended) return;
             }
-            if (!mounted) return;
+            if (!mounted || authTransitionActiveRef.current || eventEpoch !== authEpochRef.current) return;
             setSession(session);
             if (session) {
               rememberSession(session);
@@ -480,7 +511,7 @@ export default function App() {
 
       const { data, error } = await supabase
         .from('profiles')
-        .select('role, avatar_url, is_suspended, suspended_reason')
+        .select('role, username, avatar_url, is_suspended, suspended_reason')
         .eq('id', session.user.id)
         .maybeSingle();
 
@@ -490,6 +521,10 @@ export default function App() {
       }
 
       if (data) {
+        updateAccountLook(session.user.id, {
+          ...(data.username ? { username: data.username } : {}),
+          ...(data.avatar_url ? { avatar: data.avatar_url } : {}),
+        });
         if (data.avatar_url) {
           setCurrentUserProfile(prev => ({ ...prev, avatar: data.avatar_url }));
         }
@@ -522,41 +557,94 @@ export default function App() {
   }, [isAdminOpen]);
 
   const handleSignOut = async () => {
-    try {
-      if (session?.user?.id) forgetAccount(session.user.id);
-      if (isSupabaseConfigured && supabase?.auth) {
-        await supabase.auth.signOut().catch(() => {});
+    await runAccountTransition(async () => {
+      const loggingOutUid = session?.user?.id || null;
+      authEpochRef.current += 1;
+      authTransitionActiveRef.current = true;
+      blockedLogoutUidRef.current = loggingOutUid;
+
+      // Clear all account-specific state & local caches immediately under the transition cover
+      // so private data from the outgoing account can never appear under another account or Guest mode.
+      userDataUidRef.current = null;
+      setUserDataReady(false);
+      setSession(null);
+      setUserRole('user');
+      setIsGuestMode(false);
+      setActiveBusinessId('');
+      setCurrentUserProfile(GUEST_PROFILE);
+      setTickets([]);
+      setEmergencyContacts([]);
+      setSavedItems([]);
+      setSavedFolders([]);
+      setGoingEventIds([]);
+      setAuthModalMessage('');
+      setAuthModalError('');
+      setIsAuthModalOpen(false);
+      setIsProfilePageOpen(false);
+      setIsAdminOpen(false);
+      setViewingProfile(null);
+      setSelectedPublicBusiness(null);
+      setActiveOverlay(null);
+      setSelectedSpotModal(null);
+      setSelectedEventModal(null);
+      setIsPlanDateModalOpen(false);
+      setIsCreateGroupOpen(false);
+      setIsSavedModalOpen(false);
+      setIsSuggestSpotModalOpen(false);
+
+      try {
+        localStorage.removeItem('rada_current_user');
+        localStorage.removeItem('rada_last_uid');
+        localStorage.removeItem('rada_tickets');
+        localStorage.removeItem('rada_contacts');
+        localStorage.removeItem('rada_saved_items');
+        localStorage.removeItem('rada_saved_folders');
+        localStorage.removeItem('rada_going_events');
+        localStorage.removeItem('rada_conversations');
+        localStorage.removeItem('rada_pending_requests');
+        localStorage.removeItem('rada_sent_requests');
+      } catch {
+        /* storage unavailable */
       }
-    } catch (err) {
-      console.warn('Sign out error:', err);
-    }
-    // Clean all session & authentication state
-    setSession(null);
-    setUserRole('user');
-    setIsGuestMode(true);
-    setAuthModalMessage('');
-    setIsAuthModalOpen(false);
-    setCurrentUserProfile(GUEST_PROFILE);
-    setTickets([]);
-    setEmergencyContacts([]);
-    localStorage.removeItem('rada_current_user');
-    localStorage.removeItem('rada_last_uid');
-    localStorage.removeItem('rada_tickets');
 
-    // Dismiss any open user/admin modals
-    setIsProfilePageOpen(false);
-    setIsAdminOpen(false);
-    setViewingProfile(null);
-    setSelectedPublicBusiness(null);
-    setActiveOverlay(null);
-    setSelectedSpotModal(null);
-    setSelectedEventModal(null);
-    setIsPlanDateModalOpen(false);
-    setIsCreateGroupOpen(false);
-    setIsSavedModalOpen(false);
-    setIsSuggestSpotModalOpen(false);
+      // Remove ONLY the currently active account from this device's saved accounts.
+      if (loggingOutUid) {
+        forgetAccount(loggingOutUid);
+      }
 
-    showToast('Signed out successfully. Browsing as Guest.', { type: 'info' });
+      // Sign out strictly on this device (local scope) so other devices stay logged in.
+      if (isSupabaseConfigured && supabase?.auth) {
+        try {
+          await supabase.auth.signOut({ scope: 'local' });
+        } catch (err) {
+          console.warn('Sign out error:', err);
+        }
+      }
+
+      // Automatically activate the next saved account on this device using switchToAccount().
+      if (isSupabaseConfigured) {
+        const next = await activateNextSavedAccount({ excludeId: loggingOutUid });
+        if (next.status === 'switched') {
+          window.location.reload();
+          return { keepCovered: true };
+        }
+
+        authTransitionActiveRef.current = false;
+        setIsGuestMode(true);
+        if (next.reason === 'network_error') {
+          showToast('Signed out. Offline right now — saved accounts were kept. Browsing as Guest.', { type: 'info' });
+        } else if (next.reason === 'all_invalid') {
+          showToast('Signed out. Remaining saved logins expired. Browsing as Guest.', { type: 'info' });
+        } else {
+          showToast('Signed out successfully. Browsing as Guest.', { type: 'info' });
+        }
+        return;
+      }
+
+      authTransitionActiveRef.current = false;
+      setIsGuestMode(true);
+      showToast('Signed out successfully. Browsing as Guest.', { type: 'info' });
+    });
   };
 
   const requireAuth = (actionName: string, actionCallback: () => void) => {
@@ -581,14 +669,14 @@ export default function App() {
   // orange while the splash / loading screen shows, otherwise the page background (white, or #121113 in dark mode).
   useEffect(() => {
     const pageTop = applyAppColor(appColor, isDarkMode);
-    const color = (showSplash || authLoading) ? '#E05328' : pageTop;
+    const color = (showSplash || authLoading || accountTransitioning) ? '#E05328' : pageTop;
     let m = document.querySelector('meta[name="theme-color"]');
     if (!m) { m = document.createElement('meta'); m.setAttribute('name', 'theme-color'); document.head.appendChild(m); }
     m.setAttribute('content', color);
     // Android app (Capacitor wrapper): tell the native side so the phone bars show the same colour.
     // Top = colour at the top of the screen; bottom = colour at the bottom (where the floating nav fades into).
     let bottom = color;
-    if (!(showSplash || authLoading)) {
+    if (!(showSplash || authLoading || accountTransitioning)) {
       const rgb = document.documentElement.style.getPropertyValue('--rada-fade-rgb').split(',').map((n) => parseInt(n, 10));
       bottom = rgb.length === 3 && rgb.every((n) => !Number.isNaN(n))
         ? '#' + rgb.map((n) => n.toString(16).padStart(2, '0')).join('').toUpperCase()
@@ -596,7 +684,7 @@ export default function App() {
     }
     try { (window as any).Capacitor?.Plugins?.RadaBars?.setColor({ color, bottom }); } catch {}
     document.documentElement.style.colorScheme = isDarkMode ? 'dark' : 'light';
-  }, [isDarkMode, showSplash, authLoading, appColor]);
+  }, [isDarkMode, showSplash, authLoading, accountTransitioning, appColor]);
 
   // Get the profile page ready in the background so tapping the photo opens it straight away
   // (it used to download on the first tap, which looked like nothing happened).
@@ -2561,6 +2649,7 @@ export default function App() {
       if (cancelled) return;
       if (ensured.created) {
         logPlatformEvent('signup');
+        void syncSavedAccountFromProfile(uid);
       }
       // Brand-new account: name defaults to new_user_(random 2 numbers) and blank avatar
       const freshProfile = (): UserProfile => {
@@ -3054,11 +3143,27 @@ export default function App() {
       if (patch.username !== undefined) merged.handle = cloud.toHandle(patch.username);
       return merged;
     });
+    if (session?.user?.id && !isGuestMode) {
+      if (patch.avatar !== undefined) {
+        updateAccountLook(session.user.id, { avatar: patch.avatar });
+      }
+      if (patch.username !== undefined) {
+        void syncSavedAccountFromProfile(session.user.id);
+      }
+    }
   };
 
   // Update current user profile
   const handleUpdateCurrentUserProfile = (updates: Partial<UserProfile>) => {
     setCurrentUserProfile(prev => ({ ...prev, ...updates }));
+    if (session?.user?.id && !isGuestMode) {
+      if (updates.avatar !== undefined) {
+        updateAccountLook(session.user.id, { avatar: updates.avatar });
+      }
+      if (updates.username !== undefined) {
+        void syncSavedAccountFromProfile(session.user.id);
+      }
+    }
     showToast('Profile updated!', { category: 'profile' });
   };
 
@@ -3240,6 +3345,13 @@ export default function App() {
         <div className="min-h-screen text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200 antialiased overflow-x-clip">
           {/* Primary Application Splash Screen */}
           {showSplash && <SplashScreen durationMs={1200} onDismiss={handleSplashDismiss} />}
+
+          {/* Full-screen cover during logout / account switch so outgoing private state never flashes */}
+          {accountTransitioning && (
+            <div className="fixed inset-0 z-[10000]" style={{ background: '#E05328' }} role="status" aria-label="Switching account">
+              <SplashFace progressMs={1600} />
+            </div>
+          )}
 
       {authLoading ? (
         <div className="fixed inset-0 z-[9998]" style={{ background: '#E05328' }}>
@@ -3862,7 +3974,13 @@ export default function App() {
               <AuthModal
                 isOpen={isAuthModalOpen}
                 onClose={() => { setIsAuthModalOpen(false); setIsGuestMode(true); setAuthModalError(''); }}
-                onSuccess={() => { setIsAuthModalOpen(false); setIsGuestMode(false); setAuthModalMessage(''); setAuthModalError(''); }}
+                onSuccess={() => {
+                  blockedLogoutUidRef.current = null;
+                  setIsAuthModalOpen(false);
+                  setIsGuestMode(false);
+                  setAuthModalMessage('');
+                  setAuthModalError('');
+                }}
                 onContinueAsGuest={() => { setIsGuestMode(true); setIsAuthModalOpen(false); setAuthModalMessage(''); setAuthModalError(''); }}
                 customMessage={authModalMessage}
                 initialError={authModalError}
