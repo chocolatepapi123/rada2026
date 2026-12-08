@@ -69,7 +69,7 @@ R2_PUBLIC_BASE = (_env("R2_PUBLIC_BASE", "") or "").rstrip("/")
 
 MIN_RATING = _env("MIN_RATING", 0.0, float)         # 0 = no rating filter
 MIN_REVIEWS = _env("MIN_REVIEWS", 0, int)           # 0 = no review filter
-GROUPS = [g.strip() for g in (_env("GROUPS", "eat,cafes,nightlife,outdoors,fun,sports") or "").split(",") if g.strip()]
+GROUPS = [g.strip() for g in (_env("GROUPS", "eat,cafes,nightlife,outdoors,fun,sports,stays") or "").split(",") if g.strip()]
 GMAPS_IMAGE = _env("GMAPS_IMAGE", "gosom/google-maps-scraper:latest")
 GMAPS_DEPTH = _env("GMAPS_DEPTH", 2, int)           # scroll depth per search term (more = more places, slower)
 GMAPS_CONCURRENCY = _env("GMAPS_CONCURRENCY", 3, int)
@@ -87,9 +87,11 @@ TIME_BUDGET_MIN = _env("TIME_BUDGET_MIN", 45, float)
 RESOLVE_PER_RUN = _env("RESOLVE_PER_RUN", 200, int)
 DAILY_PLACE_CAP = _env("DAILY_PLACE_CAP", 4000, int)    # places scraped, rolling 24h (keeps volume polite to Google)
 DAILY_PHOTO_CAP = _env("DAILY_PHOTO_CAP", 3000, int)    # photo downloads, rolling 24h
+MIN_PLACES_PER_SCRAPE = _env("MIN_PLACES_PER_SCRAPE", 200, int)  # daily quota needed to start one area scrape
 
-# Greater Nairobi / Kiambu / Thika / Juja bounding box (sanity check for resolved anchors)
-BBOX = (-1.50, -0.85, 36.50, 37.30)  # lat_min, lat_max, lng_min, lng_max
+# Greater Nairobi / Kiambu / Thika / Juja / Kajiado / Machakos bounding box (sanity check for resolved anchors).
+# lat_min is -1.60 so Machakos Town (about -1.52) is inside.
+BBOX = (-1.60, -0.85, 36.50, 37.30)  # lat_min, lat_max, lng_min, lng_max
 
 NOMINATIM_UA = "rada-seeder/1.0 (https://github.com/chocolatepapi123/rada2026)"
 
@@ -136,6 +138,7 @@ CATEGORY_GROUP = {
     "Outdoors & Nature": "outdoors", "Garden Hangouts": "outdoors",
     "Gaming & Arcades": "fun", "Arts & Culture": "fun", "Hangouts & Leisure": "fun",
     "Sports & Adventure": "sports", "Hotels & Stays": "stays", "Getaways & Resorts": "stays",
+    "Date Spots": "eat",
 }
 EXCLUDE_RE = re.compile(
     r"school|universit|college|institute|academy|church|mosque|temple|hospital|clinic|pharmac|chemist|"
@@ -148,6 +151,20 @@ EXCLUDE_RE = re.compile(
 )
 _COMPILED_RULES = [(re.compile(p, re.I), c) for p, c in CATEGORY_RULES]
 
+# Date Spots is deliberately narrow. It is set as the MAIN category (the database insert trigger keeps a valid
+# main category but rebuilds extra_categories itself, so an extra tag set here would be lost).
+# 1) Google primary category that is itself date-oriented (never lodging or fast food):
+DATE_CATEGORY_RE = re.compile(r"romantic|candle ?lit", re.I)
+DATE_CATEGORY_BLOCK_RE = re.compile(
+    r"hotel|lodg|guest ?house|hostel|motel|resort|\binn\b|apartment|fast food|takeaway|take out|burger|pizza|sandwich|chicken",
+    re.I)
+# 2) An explicit romantic cue in the NAME, only on an eating/drinking place (never hotels, fast food, grills):
+DATE_NAME_RE = re.compile(
+    r"romantic|candle ?light|candle ?lit|date night|sunset (deck|lounge|terrace|view)|"
+    r"lovers'? ?(lane|nest|spot|corner|deck)", re.I)
+DATE_NAME_ELIGIBLE = {"Restaurants", "Cafes & Bakeries", "Bars & Chill Spots", "Desserts & Ice Cream", "Garden Hangouts"}
+DATE_NAME_BLOCK_RE = re.compile(r"hotel|lodge|\binn\b|guest ?house|hostel|pizza|burger|chicken|nyama|choma|grill|bbq", re.I)
+
 
 def categorize(name, category_name):
     """Ordered list of RADA categories (main first), from the place's primary category name."""
@@ -155,6 +172,8 @@ def categorize(name, category_name):
     if not cn or EXCLUDE_RE.search(cn):
         return []
     main = next((c for rx, c in _COMPILED_RULES if rx.search(cn)), None)
+    if DATE_CATEGORY_RE.search(cn) and not DATE_CATEGORY_BLOCK_RE.search(cn):
+        main = "Date Spots"
     if not main:
         return []
     n = (name or "").lower()
@@ -165,6 +184,8 @@ def categorize(name, category_name):
         cats.append("Rooftops")
     if "garden" in n and "Garden Hangouts" not in cats:
         cats.append("Garden Hangouts")
+    if cats[0] in DATE_NAME_ELIGIBLE and DATE_NAME_RE.search(n) and not DATE_NAME_BLOCK_RE.search(n):
+        cats = ["Date Spots"] + cats
     return cats
 
 
@@ -225,8 +246,20 @@ def photos_left():
     return DAILY_PHOTO_CAP - DAY_USED["photos"] - STATS["photos_downloaded"]
 
 
+def places_ok():
+    """Enough daily place quota left to START one area scrape (a scrape returns hundreds of places).
+    Used everywhere a run decides to continue/chain, so a small remainder (1..MIN-1) can never leave
+    a job that picks an anchor, refuses to scrape it, and repeats."""
+    return places_left() >= min(MIN_PLACES_PER_SCRAPE, DAILY_PLACE_CAP)
+
+
+def photos_ok():
+    """Enough daily photo quota left to complete at least one spot (needs MIN_CLEAN_PHOTOS downloads)."""
+    return photos_left() >= min(max(MIN_CLEAN_PHOTOS, 1), DAILY_PHOTO_CAP)
+
+
 def caps_ok():
-    return places_left() > 0 and photos_left() > 0
+    return places_ok() and photos_ok()
 
 
 def total_cap_reached():
@@ -277,6 +310,12 @@ def sb_all(path, order, page=1000):
 def switch_enabled():
     rows = sb("GET", "feature_switches?key=eq.seeder_enabled&select=enabled")
     return bool(rows and rows[0].get("enabled"))
+
+
+def switch_is_explicitly_disabled():
+    """Require the kill-switch row to exist and explicitly read enabled=false."""
+    rows = sb("GET", "feature_switches?key=eq.seeder_enabled&select=enabled")
+    return len(rows) == 1 and rows[0].get("enabled") is False
 
 
 def set_switch(value):
@@ -744,9 +783,12 @@ def r2_client():
 def add_spot(c, a, ex, s3):
     p, pid = c["item"], c["pid"]
     kept, kept_hashes = [], []
-    for u in c["images"][:MAX_PHOTO_CANDIDATES]:
+    candidates = c["images"][:MAX_PHOTO_CANDIDATES]
+    tried = 0
+    for u in candidates:
         if len(kept) >= MAX_PHOTOS or photos_left() <= 0:
             break
+        tried += 1
         raw = fetch_image(u)
         if not raw:
             STATS["photos_other"] += 1
@@ -760,6 +802,8 @@ def add_spot(c, a, ex, s3):
             continue
         kept.append(data)
         kept_hashes.append(digest)
+    if len(kept) < MIN_CLEAN_PHOTOS and photos_left() <= 0 and tried < len(candidates):
+        return False  # daily photo cap ran out mid-spot: not the place's fault, so do not blacklist it
     if len(kept) < MIN_CLEAN_PHOTOS:
         STATS["spots_skipped_photos"] += 1
         ex["skipped"].add(pid)
@@ -821,7 +865,7 @@ def interleave_by_category(ranked):
 
 def seed_anchor(a, ex, s3):
     """Returns (spots_added, finished, scraped). finished=False means time/caps ran out mid-way."""
-    if places_left() < 200 or not time_ok():
+    if not places_ok() or not time_ok():
         return 0, False, 0
     items = scrape_area(a)
     ranked = [e for e in (evaluate(i, a, ex) for i in items) if e]
@@ -832,7 +876,7 @@ def seed_anchor(a, ex, s3):
     for c in ranked:
         if added >= MAX_SPOTS_PER_ANCHOR or total_cap_reached():
             break
-        if not time_ok() or photos_left() <= 0:
+        if not time_ok() or not photos_ok():
             return added, False, len(items)
         if add_spot(c, a, ex, s3):
             added += 1
@@ -847,14 +891,42 @@ def pending_work():
 # --------------------------------------------------------------------------- main
 
 
+def stop_seeder():
+    """Turn the kill switch off using Supabase only; retried, then read back to confirm. Returns exit code."""
+    last = None
+    for attempt in range(4):
+        try:
+            set_switch(False)
+            if switch_is_explicitly_disabled():
+                log("seeder_enabled = false (confirmed)")
+                write_output(False)
+                return 0
+            last = "switch still reads true after the update"
+        except Exception as e:  # noqa: BLE001  (network errors, 4xx/5xx after sb retries)
+            last = str(e)
+        time.sleep(3 * (attempt + 1))
+    log(f"STOP FAILED: {last}")
+    write_output(False)
+    return 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--enable", action="store_true", help="turn the kill switch on, then run")
     ap.add_argument("--stop", action="store_true", help="turn the kill switch off and exit")
     args = ap.parse_args()
 
+    # STOP needs only Supabase: no R2 credentials, Docker, OpenCV or scraper image. It is checked first.
+    missing = [k for k, v in {"SUPABASE_URL": SUPABASE_URL, "SUPABASE_SERVICE_ROLE_KEY": SERVICE_KEY}.items() if not v]
+    if missing:
+        log("Missing env: " + ", ".join(missing))
+        write_output(False)
+        return 1
+
+    if args.stop:
+        return stop_seeder()
+
     missing = [k for k, v in {
-        "SUPABASE_URL": SUPABASE_URL, "SUPABASE_SERVICE_ROLE_KEY": SERVICE_KEY,
         "R2_ACCOUNT_ID": R2_ACCOUNT_ID, "R2_ACCESS_KEY_ID": R2_KEY_ID,
         "R2_SECRET_ACCESS_KEY": R2_SECRET, "R2_PUBLIC_BASE": R2_PUBLIC_BASE,
     }.items() if not v]
@@ -863,11 +935,6 @@ def main():
         write_output(False)
         return 1
 
-    if args.stop:
-        set_switch(False)
-        log("seeder_enabled = false")
-        write_output(False)
-        return 0
     if args.enable:
         set_switch(True)
     if not switch_enabled():
