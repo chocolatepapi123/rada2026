@@ -248,20 +248,26 @@ export async function sendMessage(
 export async function editMessageRow(
   messageId: string,
   myId: string,
-  newContent: string,
-  existingMedia?: Record<string, any>
+  newContent: string
 ): Promise<{ row: any | null; error: string | null }> {
   if (!isCloudReady()) return { row: null, error: 'You are offline.' };
-  const editedAt = new Date().toISOString();
-  const nextMedia = { ...(existingMedia || {}), editedAt };
+
   const { data, error } = await supabase
     .from('messages')
-    .update({ content: newContent, media: nextMedia })
+    .update({ content: newContent })
     .eq('id', messageId)
     .eq('sender_id', myId)
     .select('*')
-    .single();
+    .maybeSingle();
+
   if (error) return { row: null, error: error.message };
+  if (!data) {
+    return {
+      row: null,
+      error: "Couldn't save your edit. Messages can only be edited within 10 minutes of sending.",
+    };
+  }
+
   return { row: data, error: null };
 }
 

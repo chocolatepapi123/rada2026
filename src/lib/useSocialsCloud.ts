@@ -588,42 +588,41 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
       if (!canEditMessage(target)) {
         return 'This message can no longer be edited.';
       }
-      const editedAt = new Date().toISOString();
-      const prevMessages = conv!.messages;
+      if (demo || String(messageId).startsWith('tmp-') || String(messageId).startsWith('demo-')) {
+        const editedAt = new Date().toISOString();
+        setConversations(prev =>
+          prev.map(c => {
+            if (c.id !== conversationId) return c;
+            const nextMsgs = c.messages.map(m =>
+              m.id === messageId ? { ...m, text: trimmed, editedAt } : m
+            );
+            const isLast = nextMsgs[nextMsgs.length - 1]?.id === messageId;
+            return {
+              ...c,
+              messages: nextMsgs,
+              lastMessage: isLast ? trimmed : c.lastMessage,
+            };
+          })
+        );
+        return null;
+      }
+      const { row, error } = await editMessageRow(messageId, uid, trimmed);
+      if (error || !row) {
+        return error || "Couldn't save your edit. Messages can only be edited within 10 minutes of sending.";
+      }
+      const mapped = rowToMessage(row, uid);
       setConversations(prev =>
         prev.map(c => {
           if (c.id !== conversationId) return c;
-          const nextMsgs = c.messages.map(m =>
-            m.id === messageId ? { ...m, text: trimmed, editedAt } : m
-          );
+          const nextMsgs = c.messages.map(m => (m.id === messageId ? mapped : m));
           const isLast = nextMsgs[nextMsgs.length - 1]?.id === messageId;
           return {
             ...c,
             messages: nextMsgs,
-            lastMessage: isLast ? trimmed : c.lastMessage,
+            lastMessage: isLast ? mapped.text : c.lastMessage,
           };
         })
       );
-      if (demo || String(messageId).startsWith('tmp-') || String(messageId).startsWith('demo-')) {
-        return null;
-      }
-      const { row, error } = await editMessageRow(messageId, uid, trimmed, target?.media);
-      if (error) {
-        setConversations(prev =>
-          prev.map(c => (c.id === conversationId ? { ...c, messages: prevMessages } : c))
-        );
-        return error;
-      }
-      if (row) {
-        const mapped = rowToMessage(row, uid);
-        setConversations(prev =>
-          prev.map(c =>
-            c.id === conversationId
-              ? { ...c, messages: c.messages.map(m => (m.id === messageId ? mapped : m)) }
-              : c
-          )
-        );
-      }
       return null;
     },
     [conversations, demo]

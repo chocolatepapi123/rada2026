@@ -635,18 +635,25 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       const trimmed = chatInputText.trim();
       if (!trimmed || isSending) return;
       if (!canEditMessage(editingMsg)) {
-        setEditingMsg(null);
-        setChatInputText('');
+        showToast("Couldn't save your edit. Messages can only be edited within 10 minutes of sending.", { type: 'error' });
         return;
       }
       const targetId = editingMsg.id;
-      setEditingMsg(null);
-      setChatInputText('');
       setShowEmojiPicker(false);
       if (onEditMessage) {
-        const err = await onEditMessage(activeChat.id, targetId, trimmed);
-        if (err) showToast(err, { type: 'error' });
+        setIsSending(true);
+        try {
+          const err = await onEditMessage(activeChat.id, targetId, trimmed);
+          if (err) {
+            showToast(err, { type: 'error' });
+            return;
+          }
+        } finally {
+          setIsSending(false);
+        }
       }
+      setEditingMsg(null);
+      setChatInputText('');
       return;
     }
 
