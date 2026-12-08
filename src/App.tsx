@@ -43,6 +43,7 @@ import {
   findOwnStatus,
   isOwnStatus
 } from './utils/statusLifecycle';
+import { REVIEW_DELETED_EVENT, removeReviewFromSpot } from './lib/reviewUtils';
 import type { ModeratedContentKind } from './lib/moderation';
 
 import { fetchCinemaShowings, CINEMA_UPDATED_EVENT } from './lib/cinema.ts';
@@ -2588,17 +2589,25 @@ export default function App() {
         resolvedId = promoted.id;
       }
 
+      const normalizedReview: Review = {
+        ...review,
+        user_id: review.user_id || currentUserId || undefined,
+        userId: review.userId || review.user_id || currentUserId || undefined,
+      };
+
       if (currentUserId) {
-        cloudWrite(() => cloud.insertReview(resolvedId, review, currentUserId));
+        cloudWrite(() => cloud.insertReview(resolvedId, normalizedReview, currentUserId));
       }
 
       const mergeReviewIntoSpot = (s: SpotItem): SpotItem => {
-        const existingReviews = (s.reviews || []).filter((r: any) => r.id !== 'rev-1');
-        const updatedReviews = [review, ...existingReviews];
+        const existingReviews = (s.reviews || []).filter(
+          (r: any) => r.id !== 'rev-1' && String(r.id) !== String(normalizedReview.id)
+        );
+        const updatedReviews = [normalizedReview, ...existingReviews];
         const sumRatings = updatedReviews.reduce((sum, r) => sum + Number(r.rating || 0), 0);
         const avgRating = (sumRatings / updatedReviews.length).toFixed(1);
         const existingImages = (s.images && s.images.length > 0) ? s.images : [s.img].filter(Boolean);
-        const newImages = review.images ? [...existingImages, ...review.images] : existingImages;
+        const newImages = normalizedReview.images ? [...existingImages, ...normalizedReview.images] : existingImages;
         const primaryImg = s.img || newImages[0] || '';
         return {
           ...s,
@@ -2630,6 +2639,39 @@ export default function App() {
         return prev;
       });
     });
+  };
+
+  // Delete User-Owned Spot Review Handler (via delete_my_review RPC)
+  const handleDeleteReview = async (spotId: number | string, review: Review, _spotHint?: SpotItem): Promise<void> => {
+    const result = await cloud.deleteMyReview(String(review.id));
+    const targetSpotId = result.spot_id ?? spotId;
+
+    setSpots(prev =>
+      prev.map(s =>
+        (String(s.id) === String(spotId) || String(s.id) === String(targetSpotId))
+          ? removeReviewFromSpot(s, review.id)
+          : s
+      )
+    );
+
+    setSelectedSpotModal(prev => {
+      if (!prev) return prev;
+      if (String(prev.id) === String(spotId) || String(prev.id) === String(targetSpotId)) {
+        return removeReviewFromSpot(prev, review.id);
+      }
+      return prev;
+    });
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(REVIEW_DELETED_EVENT, {
+          detail: { reviewId: String(review.id), spotId: String(targetSpotId) },
+        })
+      );
+    }
+
+    showToast('Review deleted.', { type: 'success' });
+    cloud.fetchReviews().catch(() => {});
   };
 
   // Add Spot Images Handler (promotes outside spots first and uploads to Supabase Storage)
@@ -3203,6 +3245,7 @@ export default function App() {
                 showToast={showToast}
                 isAdmin={isAdmin}
                 onDeleteSpot={handleDeleteSpot}
+                authenticatedUserId={session?.user?.id && !isGuestMode ? session.user.id : null}
               />
             )}
                 </Suspense>
@@ -3436,7 +3479,9 @@ export default function App() {
               onToggleSave={handleToggleSave}
               onNavigateToCalendar={handleNavigateToCalendar}
               currentUserId={demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined)}
+              authenticatedUserId={session?.user?.id && !isGuestMode ? session.user.id : null}
               isUserSignedIn={Boolean(session?.user?.id && !isGuestMode) || isDemoMode()}
+              onDeleteReview={handleDeleteReview}
               onViewUserProfile={(profile) => setViewingProfile(profile)}
               onUpdateAttendeeStatus={handleUpdateAttendeeStatus}
               onOpenOutingChat={async (outing) => {

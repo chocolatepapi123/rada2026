@@ -57,7 +57,9 @@ import {
   Copy,
   Pencil,
   Ticket,
-  Camera
+  Camera,
+  MoreVertical,
+  Loader2
 } from 'lucide-react';
 import { 
   SpotItem, 
@@ -94,6 +96,7 @@ import { SpotCategoryBadge } from './SpotCategoryBadge.tsx';
 import { safeExternalWebsite } from '../lib/outsideSpots.ts';
 import { getSpotCategoryIds } from '../lib/spotCategories.ts';
 import { NotOnRadaaBadge, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
+import { isOwnReview } from '../lib/reviewUtils.ts';
 
 interface OverlaysProps {
   // Overlays state
@@ -176,6 +179,7 @@ interface OverlaysProps {
   /** Opens the venue map for a live event (coordinates are looked up on demand) */
   onOpenEventMap?: (event: EventItem) => void;
   currentUserId?: string | null;
+  authenticatedUserId?: string | null;
   isUserSignedIn?: boolean;
   onViewUserProfile?: (profile: UserProfile) => void;
   onUpdateAttendeeStatus?: (outingId: string, attendeeId: string, status: 'approved' | 'declined') => Promise<void>;
@@ -185,6 +189,7 @@ interface OverlaysProps {
   onEditEvent?: (event: EventItem) => void;
   isAdmin?: boolean;
   onDeleteSpot?: (spot: SpotItem) => Promise<void> | void;
+  onDeleteReview?: (spotId: number | string, review: Review, spotHint?: SpotItem) => Promise<void> | void;
   onSelectOverlay?: (overlayId: string) => void;
 }
 
@@ -247,6 +252,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
   onOpenAccountSettings,
   savedCount,
   currentUserId = null,
+  authenticatedUserId = null,
   isUserSignedIn = false,
   onViewUserProfile,
   onUpdateAttendeeStatus,
@@ -255,7 +261,8 @@ export const Overlays: React.FC<OverlaysProps> = ({
   onEnsureOutsideSpotSaved,
   onEditEvent,
   isAdmin = false,
-  onDeleteSpot
+  onDeleteSpot,
+  onDeleteReview
 }) => {
   // Admin Spot Deletion state
   const [spotToDelete, setSpotToDelete] = useState<SpotItem | null>(null);
@@ -275,13 +282,41 @@ export const Overlays: React.FC<OverlaysProps> = ({
   const [newReviewText, setNewReviewText] = useState('');
   const [reviewPhotos, setReviewPhotos] = useState<string[]>([]);
 
+  // Review owner actions menu & delete confirmation dialog
+  const [openReviewMenuId, setOpenReviewMenuId] = useState<string | null>(null);
+  const [reviewPendingDelete, setReviewPendingDelete] = useState<Review | null>(null);
+  const [isDeletingReview, setIsDeletingReview] = useState(false);
+  const [deleteReviewError, setDeleteReviewError] = useState('');
+
   useEffect(() => {
     setActiveSpotImgIndex(0);
     setShowReviewForm(false);
     setNewReviewText('');
     setReviewPhotos([]);
     setHangoutsSpot(null);
+    setOpenReviewMenuId(null);
+    setReviewPendingDelete(null);
+    setIsDeletingReview(false);
+    setDeleteReviewError('');
   }, [selectedSpot?.id]);
+
+  useEffect(() => {
+    if (!openReviewMenuId) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-review-menu]')) return;
+      setOpenReviewMenuId(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenReviewMenuId(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openReviewMenuId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -417,8 +452,14 @@ export const Overlays: React.FC<OverlaysProps> = ({
       return;
     }
 
+    const existingOwn = authenticatedUserId
+      ? (selectedSpot.reviews || []).find((r) => isOwnReview(r, authenticatedUserId))
+      : undefined;
+
     const review: Review = {
-      id: `rev-${Date.now()}`,
+      id: existingOwn?.id ? String(existingOwn.id) : `rev-${Date.now()}`,
+      user_id: authenticatedUserId || undefined,
+      userId: authenticatedUserId || undefined,
       userName: currentUserProfile?.name || 'RADAA member',
       userHandle: currentUserProfile?.handle || '@explorer',
       userAvatar: currentUserProfile?.avatar || '',
@@ -1506,42 +1547,88 @@ export const Overlays: React.FC<OverlaysProps> = ({
               {/* Reviews List */}
               <div className="space-y-2.5">
                 {(selectedSpot.reviews && selectedSpot.reviews.length > 0) ? (
-                  selectedSpot.reviews.map((rev) => (
-                    <div key={rev.id} className="p-3 bg-[#F8F8F6] dark:bg-[#1C1A1E] rounded-2xl border border-slate-200 dark:border-slate-800 space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <button
-                          type="button"
-                          onClick={() => onViewUserProfile?.({
-                            id: String((rev as any).userId || ''),
-                            name: rev.userName,
-                            handle: rev.userHandle || rev.userName,
-                            avatar: rev.userAvatar || '',
-                            bio: '',
-                            loc: 'Nairobi',
-                          })}
-                          className="flex items-center gap-2 text-left cursor-pointer hover:opacity-85 transition group"
-                        >
-                          <div className="w-7 h-7 rounded-full bg-cover bg-center" style={{ backgroundImage: `url('${rev.userAvatar}')` }} />
-                          <div>
-                            <span className="font-bold text-xs group-hover:underline">{rev.userName}</span>
-                            <span className="text-[10px] text-slate-400 ml-1 group-hover:underline">{rev.userHandle}</span>
+                  selectedSpot.reviews.map((rev) => {
+                    const canManageReview = Boolean(onDeleteReview && isOwnReview(rev, authenticatedUserId));
+                    const menuOpen = canManageReview && openReviewMenuId === String(rev.id);
+                    return (
+                      <div key={rev.id} className="p-3 bg-[#F8F8F6] dark:bg-[#1C1A1E] rounded-2xl border border-slate-200 dark:border-slate-800 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onViewUserProfile?.({
+                              id: String(rev.user_id || rev.userId || ''),
+                              name: rev.userName,
+                              handle: rev.userHandle || rev.userName,
+                              avatar: rev.userAvatar || '',
+                              bio: '',
+                              loc: 'Nairobi',
+                            })}
+                            className="flex items-center gap-2 text-left cursor-pointer hover:opacity-85 transition group min-w-0"
+                          >
+                            <div className="w-7 h-7 rounded-full bg-cover bg-center shrink-0" style={{ backgroundImage: `url('${rev.userAvatar}')` }} />
+                            <div className="truncate">
+                              <span className="font-bold text-xs group-hover:underline">{rev.userName}</span>
+                              <span className="text-[10px] text-slate-400 ml-1 group-hover:underline">{rev.userHandle}</span>
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex items-center text-amber-500 text-[10px] font-bold">
+                              {rev.rating}.0 / 5
+                            </div>
+                            {canManageReview && (
+                              <div className="relative" data-review-menu>
+                                <button
+                                  type="button"
+                                  aria-label="Review options"
+                                  aria-expanded={menuOpen}
+                                  aria-haspopup="menu"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOpenReviewMenuId((prev) =>
+                                      prev === String(rev.id) ? null : String(rev.id)
+                                    );
+                                  }}
+                                  className="w-7 h-7 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition cursor-pointer"
+                                >
+                                  <MoreVertical className="w-4 h-4" />
+                                </button>
+                                {menuOpen && (
+                                  <div
+                                    role="menu"
+                                    className="absolute right-0 top-8 z-30 min-w-[160px] rounded-2xl bg-white dark:bg-[#171619] border border-slate-200 dark:border-slate-800 shadow-xl py-1.5 animate-in fade-in duration-100"
+                                  >
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setOpenReviewMenuId(null);
+                                        setDeleteReviewError('');
+                                        setReviewPendingDelete(rev);
+                                      }}
+                                      className="w-full px-3.5 py-2 text-left text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center gap-2 transition cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>Delete review</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
-                        </button>
-                        <div className="flex items-center text-amber-500 text-[10px] font-bold">
-                          {rev.rating}.0 / 5
                         </div>
+                        <p className="text-slate-700 dark:text-slate-300 text-xs">{rev.comment}</p>
+                        <ReviewReplyBlock reviewId={String(rev.id)} />
+                        {rev.images && rev.images.length > 0 && (
+                          <div className="flex gap-2 pt-1">
+                            {rev.images.map((img, idx) => (
+                              <img loading="lazy" decoding="async" key={idx} src={img} alt="User review" className="w-20 h-16 rounded-lg object-cover" />
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      <p className="text-slate-700 dark:text-slate-300 text-xs">{rev.comment}</p>
-                      <ReviewReplyBlock reviewId={String(rev.id)} />
-                      {rev.images && rev.images.length > 0 && (
-                        <div className="flex gap-2 pt-1">
-                          {rev.images.map((img, idx) => (
-                            <img loading="lazy" decoding="async" key={idx} src={img} alt="User review" className="w-20 h-16 rounded-lg object-cover" />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))
+                    );
+                  })
                 ) : (
                   <div className="py-8 px-4 text-center rounded-3xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-dashed border-slate-300 dark:border-slate-800 space-y-2.5">
                     <div className="w-12 h-12 rounded-full bg-amber-100 dark:bg-amber-950/60 text-[#E0533C] flex items-center justify-center mx-auto shadow-2xs">
@@ -2922,6 +3009,113 @@ export const Overlays: React.FC<OverlaysProps> = ({
         onClose={onCloseOverlay}
         onSelectOverlay={(id) => onSelectOverlay?.(id)}
       />
+
+      {/* User-Owned Review Delete Confirmation Dialog */}
+      {reviewPendingDelete && selectedSpot && (
+        <div
+          className="fixed inset-0 z-[130] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-review-dialog-title"
+          onClick={() => {
+            if (!isDeletingReview) {
+              setReviewPendingDelete(null);
+              setDeleteReviewError('');
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#171619] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-red-500/10 text-[#FD550A] dark:text-red-400 flex items-center justify-center shrink-0">
+                    <Trash2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3
+                      id="delete-review-dialog-title"
+                      className="text-sm font-black text-slate-900 dark:text-white"
+                    >
+                      Delete review?
+                    </h3>
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      {selectedSpot.title}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isDeletingReview}
+                  onClick={() => {
+                    setReviewPendingDelete(null);
+                    setDeleteReviewError('');
+                  }}
+                  aria-label="Close delete confirmation"
+                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 flex items-center justify-center hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                Your review and rating for <span className="font-bold text-slate-900 dark:text-white">{selectedSpot.title}</span> will be permanently removed, and the spot&apos;s rating will recalculate automatically.
+              </p>
+
+              {deleteReviewError && (
+                <div className="rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 px-3 py-2.5 text-xs font-medium text-red-700 dark:text-red-300">
+                  {deleteReviewError}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={isDeletingReview}
+                  onClick={() => {
+                    setReviewPendingDelete(null);
+                    setDeleteReviewError('');
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-extrabold hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingReview}
+                  onClick={async () => {
+                    if (!onDeleteReview || isDeletingReview) return;
+                    setIsDeletingReview(true);
+                    setDeleteReviewError('');
+                    try {
+                      await onDeleteReview(selectedSpot.id, reviewPendingDelete, selectedSpot);
+                      setReviewPendingDelete(null);
+                    } catch (err: any) {
+                      setDeleteReviewError(
+                        err?.message || 'Could not delete this review. Please try again.'
+                      );
+                    } finally {
+                      setIsDeletingReview(false);
+                    }
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-[#FD550A] hover:bg-[#e14906] text-white text-xs font-extrabold transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {isDeletingReview ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Deleting...</span>
+                    </>
+                  ) : (
+                    <span>Delete review</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };

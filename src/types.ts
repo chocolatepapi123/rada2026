@@ -151,6 +151,9 @@ export interface MenuItem {
 
 export interface Review {
   id: string;
+  user_id?: string;
+  userId?: string;
+  spotId?: string | number;
   userName: string;
   userHandle: string;
   userAvatar: string;

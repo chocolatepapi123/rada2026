@@ -7,6 +7,7 @@ import { generateNewUserName, isLegacyWayneName, sanitizeUsername } from '../uti
 import { logPlatformEvent } from './platformAnalytics';
 import { unlockMessageText } from './systemMessage';
 import { mapOfferRow, isOfferActive } from './offers';
+import { executeDeleteMyReview, type DeleteMyReviewResult } from './reviewUtils';
 
 
 export type ListingKind = 'spot' | 'event' | 'offer';
@@ -635,7 +636,18 @@ async function fetchReviewsImpl(): Promise<Record<string, any[]> | null> {
         if (spotId && !seenIds.has(revId)) {
           seenIds.add(revId);
           const h = toHandle(row.data?.userHandle);
-          (out[spotId] = out[spotId] || []).push({ rating: row.rating ?? undefined, comment: row.comment ?? undefined, ...row.data, id: revId, spotId, userHandle: h, userName: h });
+          const rowUserId = row.user_id ? String(row.user_id) : undefined;
+          (out[spotId] = out[spotId] || []).push({
+            rating: row.rating ?? undefined,
+            comment: row.comment ?? undefined,
+            ...row.data,
+            id: revId,
+            spotId,
+            user_id: rowUserId,
+            userId: rowUserId,
+            userHandle: h,
+            userName: h,
+          });
         }
       }
     }
@@ -658,6 +670,8 @@ export async function insertReview(spotId: number | string, review: any, userId:
 
   clean.userHandle = toHandle(clean.userHandle);
   clean.userName = clean.userHandle;
+  clean.user_id = userId;
+  clean.userId = userId;
   const sId = String(spotId);
   const ratingNum = Math.min(5, Math.max(1, Math.round(Number(clean.rating || 5))));
 
@@ -689,6 +703,15 @@ export async function insertReview(spotId: number | string, review: any, userId:
     console.warn('insert into rada_reviews failed:', err);
     return errMsg(err) || 'Could not save review to database';
   }
+}
+
+export type { DeleteMyReviewResult };
+
+export async function deleteMyReview(reviewId: string): Promise<DeleteMyReviewResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Could not connect to server. Please try again.');
+  }
+  return executeDeleteMyReview(supabase as any, reviewId);
 }
 
 // =====================================================================

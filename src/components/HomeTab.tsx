@@ -24,6 +24,7 @@ import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { getStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
 import { supabase } from '../lib/supabase';
+import { REVIEW_DELETED_EVENT, removeReviewFromMap, type ReviewDeletedDetail } from '../lib/reviewUtils.ts';
 import { 
   Search, 
   Calendar, 
@@ -314,10 +315,13 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             const rid = String(row.id);
             if (sid && !seenRevIds.has(rid)) {
               seenRevIds.add(rid);
+              const rowUserId = row.user_id ? String(row.user_id) : undefined;
               (revMap[sid] = revMap[sid] || []).push({
                 ...row.data,
                 id: rid,
                 spotId: sid,
+                user_id: rowUserId,
+                userId: rowUserId,
                 rating: Number(row.data?.rating || row.rating || 5)
               });
             }
@@ -338,6 +342,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       refetchTimer = setTimeout(fetchLiveReviewsAndSpots, 1500);
     };
 
+    const onReviewDeleted = (event: Event) => {
+      const detail = (event as CustomEvent<ReviewDeletedDetail>).detail;
+      if (!detail?.reviewId) return;
+      setLiveReviews((prev) => removeReviewFromMap(prev, detail.reviewId, detail.spotId));
+      refetchSoon();
+    };
+    window.addEventListener(REVIEW_DELETED_EVENT, onReviewDeleted);
+
     // No Realtime socket here: it would keep one connection open per visitor.
     // Refresh every 3 minutes while the app is visible instead.
     const poll = setInterval(() => {
@@ -348,6 +360,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       clearTimeout(firstFetch);
       clearInterval(poll);
       if (refetchTimer) clearTimeout(refetchTimer);
+      window.removeEventListener(REVIEW_DELETED_EVENT, onReviewDeleted);
     };
   }, []);
 

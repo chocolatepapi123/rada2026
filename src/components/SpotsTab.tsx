@@ -38,6 +38,7 @@ import { recordInterest, categoriesForQuery } from '../lib/interests.ts';
 import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
 import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
 import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
+import { REVIEW_DELETED_EVENT, removeReviewFromMap, type ReviewDeletedDetail } from '../lib/reviewUtils.ts';
 
 function spotGoogleMapsUrl(spot: SpotItem): string {
   const hasCoords =
@@ -71,6 +72,7 @@ interface SpotsTabProps {
   showToast?: (msg: string, options?: ToastOptions) => void;
   isAdmin?: boolean;
   onDeleteSpot?: (spot: SpotItem) => Promise<void> | void;
+  authenticatedUserId?: string | null;
 }
 
 // Persistent filter state across unmounts and calendar/modal navigations
@@ -99,7 +101,8 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
   onNavigateToCalendar,
   showToast,
   isAdmin = false,
-  onDeleteSpot
+  onDeleteSpot,
+  authenticatedUserId = null
 }) => {
   const [searchQuery, setSearchQuery] = useState(cachedSpotsFilters.searchQuery);
   // The input updates instantly; the heavy list filtering follows a moment later without blocking typing.
@@ -245,6 +248,8 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
 
     const newRev: Review = {
       id: `rev-${Date.now()}`,
+      user_id: authenticatedUserId || undefined,
+      userId: authenticatedUserId || undefined,
       userName: 'Explorer',
       userHandle: '@explorer',
       userAvatar: '',
@@ -289,10 +294,13 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
             const rid = String(row.id);
             if (sid && !seenRevIds.has(rid)) {
               seenRevIds.add(rid);
+              const rowUserId = row.user_id ? String(row.user_id) : undefined;
               (revMap[sid] = revMap[sid] || []).push({
                 ...row.data,
                 id: rid,
                 spotId: sid,
+                user_id: rowUserId,
+                userId: rowUserId,
                 rating: Number(row.data?.rating || row.rating || 5)
               });
             }
@@ -307,6 +315,14 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
 
     fetchLiveReviewsAndSpots();
 
+    const onReviewDeleted = (event: Event) => {
+      const detail = (event as CustomEvent<ReviewDeletedDetail>).detail;
+      if (!detail?.reviewId) return;
+      setLiveReviews((prev) => removeReviewFromMap(prev, detail.reviewId, detail.spotId));
+      fetchLiveReviewsAndSpots();
+    };
+    window.addEventListener(REVIEW_DELETED_EVENT, onReviewDeleted);
+
     // No Realtime socket here: it would keep one connection open per visitor.
     // Refresh every 3 minutes while the app is visible instead.
     const poll = setInterval(() => {
@@ -315,6 +331,7 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
 
     return () => {
       clearInterval(poll);
+      window.removeEventListener(REVIEW_DELETED_EVENT, onReviewDeleted);
     };
   }, [spots]);
 
