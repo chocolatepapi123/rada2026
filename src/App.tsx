@@ -50,6 +50,10 @@ import {
   mapUpdatedOutingResponse,
   type UpdateOutingDraft,
 } from './lib/outingManagement';
+import {
+  mergeOutingsIntoVaultTickets,
+  stripLegacyOutingTickets,
+} from './lib/vaultOutingSync';
 import type { ModeratedContentKind } from './lib/moderation';
 
 import { fetchCinemaShowings, CINEMA_UPDATED_EVENT } from './lib/cinema.ts';
@@ -533,8 +537,11 @@ export default function App() {
     setAuthModalMessage('');
     setIsAuthModalOpen(false);
     setCurrentUserProfile(GUEST_PROFILE);
+    setTickets([]);
+    setEmergencyContacts([]);
     localStorage.removeItem('rada_current_user');
     localStorage.removeItem('rada_last_uid');
+    localStorage.removeItem('rada_tickets');
 
     // Dismiss any open user/admin modals
     setIsProfilePageOpen(false);
@@ -870,9 +877,11 @@ export default function App() {
   });
 
   const [tickets, setTickets] = useState<VaultTicket[]>(() => {
-    // Strip the old built-in sample tickets that earlier versions saved on this device
-    return readJSON<VaultTicket[]>('rada_tickets', initialTickets, Array.isArray)
-      .filter(t => !LEGACY_SAMPLE_TICKET_IDS.includes(String(t?.id)));
+    // Strip the old built-in sample tickets and any stale outing copies from local storage
+    return stripLegacyOutingTickets(
+      readJSON<VaultTicket[]>('rada_tickets', initialTickets, Array.isArray)
+        .filter(t => !LEGACY_SAMPLE_TICKET_IDS.includes(String(t?.id)))
+    );
   });
 
   const [emergencyContacts, setEmergencyContacts] = useState<EmergencyContact[]>(() => {
@@ -889,6 +898,7 @@ export default function App() {
     return readJSON<OutingPlan[]>('rada_outings_cache', initialOutings, Array.isArray)
       .filter((o: any) => o && !isDemoId(o.id) && !String(o.id).startsWith('showcase-out-'));
   });
+  const lastOutingsFetchRef = useRef<number>(0);
   // Demo Mode only: mock hostings + anything created while recording. Never saved to Supabase or the cache.
   const [demoOutings, setDemoOutings] = useState<OutingPlan[]>([]);
   const allOutings = useMemo(
@@ -896,6 +906,16 @@ export default function App() {
       ? [...demoOutings, ...outings.filter(o => !isDemoId(o.id))]
       : outings),
     [demoOutings, outings, session?.user?.email, isGuestMode]
+  );
+
+  const currentVaultUserId = useMemo(
+    () => demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined),
+    [session?.user?.id, isGuestMode]
+  );
+
+  const vaultTickets = useMemo(
+    () => mergeOutingsIntoVaultTickets(tickets, allOutings, currentVaultUserId),
+    [tickets, allOutings, currentVaultUserId]
   );
 
   // Spot Ownership Claims & Verification Requests
@@ -1327,16 +1347,35 @@ export default function App() {
     }
   }, [session]);
 
-  // Restore outings and public plans from Supabase / cloud cache
-  useEffect(() => {
-    cloud.fetchOutings().then(res => {
-      if (res && res.length > 0) {
+  const refreshOutings = useCallback(async (force = false) => {
+    if (!force && Date.now() - lastOutingsFetchRef.current < 2000) return;
+    try {
+      const res = await cloud.fetchOutings();
+      lastOutingsFetchRef.current = Date.now();
+      if (res !== null) {
         setOutings(res);
       }
-    }).catch(err => {
+    } catch (err) {
       console.warn('Could not restore outings from Supabase:', err);
+    }
+  }, []);
+
+  // Restore outings and subscribe to live updates (approvals, revocations, date edits)
+  useEffect(() => {
+    void refreshOutings(true);
+    if (!session?.user?.id || isGuestMode || isDemoMode()) return;
+    return cloud.subscribeOutings(() => {
+      void refreshOutings(true);
     });
-  }, [session]);
+  }, [session?.user?.id, isGuestMode, refreshOutings]);
+
+  // Refresh outings when switching into Outings, Vault, or Socials so cross-account updates appear immediately
+  useEffect(() => {
+    if (isDemoMode()) return;
+    if (paneTab === 'vault' || paneTab === 'outings' || paneTab === 'socials') {
+      void refreshOutings(false);
+    }
+  }, [paneTab, refreshOutings]);
 
   const handleCreateOuting = async (newPlan: OutingPlan) => {
     if (isDemoMode()) {
@@ -1541,7 +1580,7 @@ export default function App() {
 
     await socials.refresh().catch(() => {});
     cloud.fetchOutings().then(res => {
-      if (res) setOutings(res);
+      if (res !== null) setOutings(res);
     }).catch(() => {});
     showToast('Approval revoked.');
   };
@@ -1596,7 +1635,7 @@ export default function App() {
 
     await socials.refresh().catch(() => {});
     cloud.fetchOutings().then(res => {
-      if (res) setOutings(res);
+      if (res !== null) setOutings(res);
     }).catch(() => {});
     showToast('Outing deleted.');
   };
@@ -1726,9 +1765,7 @@ export default function App() {
     loadExternalEvents(true);
     setStatuses(prev => cleanStatuses(prev));
     syncRef.current?.();
-    cloud.fetchOutings().then(res => {
-      if (res && res.length > 0) setOutings(res);
-    }).catch(() => {});
+    void refreshOutings(true);
   };
 
   // Modals state for Account Settings and Saved Items
@@ -2543,7 +2580,7 @@ export default function App() {
       base.handle = `@${base.username.replace(/^@/, '')}`;
       base.avatar = sanitizeAvatarUrl(base.avatar);
       if (remote) {
-        if (remote.tickets) setTickets(remote.tickets);
+        if (remote.tickets) setTickets(stripLegacyOutingTickets(remote.tickets));
         if (remote.contacts) setEmergencyContacts(remote.contacts);
       }
       // The `profiles` table holds the real username/name/bio/avatar. It always wins over the
@@ -3397,6 +3434,7 @@ export default function App() {
                 showToast={showToast}
                 spots={allMergedSpots}
                 events={allEvents}
+                outings={allOutings}
               />
             )}
                 </Suspense>
@@ -3409,7 +3447,7 @@ export default function App() {
                 <Suspense fallback={<TabFallback />}>
                 {!readyTabs.has('vault') ? <TabFallback /> : (
               <VaultTab
-                tickets={tickets}
+                tickets={vaultTickets}
                 events={allEvents}
                 onOpenEventDetails={(evt) => setSelectedEventModal(evt)}
                 onExploreTrendingEvents={() => navigateToTab('home')}

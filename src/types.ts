@@ -576,6 +576,7 @@ export interface VaultTicket {
   locationStr: string;
   type: 'Verified Ticket Pass' | 'Vault Synced Outing' | 'Cinema Movie Pass';
   qrCodeUrl?: string;
+  outingId?: string;
 }
 
 export interface EmergencyContact {

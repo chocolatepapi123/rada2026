@@ -22,7 +22,6 @@ import {
   ArrowLeft,
   Reply,
   Video,
-  Paperclip,
   Camera,
   Plus,
   Image as ImageIcon,
@@ -52,17 +51,23 @@ import {
   REQUEST_SENT_BANNER,
   type DirectChatRequestStatus,
 } from '../lib/chatRequests.ts';
-import { DatingProfile, ChatConversation, ChatMessage, UserProfile } from '../types.ts';
+import { DatingProfile, ChatConversation, ChatMessage, OutingPlan, UserProfile } from '../types.ts';
 import { EmojiPicker } from './EmojiPicker.tsx';
 import { AudioMessagePlayer } from './AudioMessagePlayer.tsx';
 import { SwipeToReply } from './SwipeToReply.tsx';
 import { VideoMessagePlayer } from './VideoMessagePlayer.tsx';
-import { formatMediaDuration, deduplicateAndLimitPhotos, readFilesAsDataUrls } from '../utils/mediaUtils.ts';
+import {
+  formatMediaDuration,
+  deduplicateAndLimitPhotos,
+  readFilesAsDataUrls,
+  isSupportedImageFile,
+  isSupportedVideoFile,
+} from '../utils/mediaUtils.ts';
 import type { ToastOptions } from './Toast.tsx';
 import { isDemoMode } from '../lib/demoMode.ts';
 import { DISCOVER_VISIBLE } from '../lib/featureFlags.ts';
 import AsksSection from './AsksSection.tsx';
-import { parseUnlockMessage } from '../lib/systemMessage';
+import { friendlyWhen, parseUnlockMessage, unlockMessageText } from '../lib/systemMessage';
 import {
   CloudRequest,
   OutgoingMessage,
@@ -115,6 +120,8 @@ interface SocialsTabProps {
   /** Used by the Rada composer so people can search and link a real spot or event. */
   spots?: any[];
   events?: any[];
+  /** Authoritative outings list so outing group chats always reflect updated dates, times, and venues. */
+  outings?: OutingPlan[];
 }
 
 export const SocialsTab: React.FC<SocialsTabProps> = ({
@@ -136,7 +143,8 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
   targetChatId,
   onClearTargetChatId,
   spots,
-  events
+  events,
+  outings = [],
 }) => {
   const [subtab, setSubtab] = useState<'chats' | 'groups' | 'asks' | 'search'>('asks');
 
@@ -165,6 +173,32 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     [activeChatId, conversations]
   );
   const setActiveChat = (c: ChatConversation | null) => setActiveChatId(c ? c.id : null);
+
+  const outingsById = useMemo(() => {
+    const map = new Map<string, OutingPlan>();
+    for (const o of outings) {
+      if (o?.id) map.set(String(o.id), o);
+    }
+    return map;
+  }, [outings]);
+
+  const findOutingForConv = (conv: ChatConversation | null | undefined): OutingPlan | null => {
+    if (!conv) return null;
+    if (conv.outingId && outingsById.has(String(conv.outingId))) {
+      return outingsById.get(String(conv.outingId)) || null;
+    }
+    if (conv.id.startsWith('grp-outing-')) {
+      const oid = conv.id.slice('grp-outing-'.length);
+      return outingsById.get(oid) || null;
+    }
+    return null;
+  };
+
+  const activeOuting = useMemo(() => findOutingForConv(activeChat), [activeChat, outingsById]);
+  const activeOutingWhen = useMemo(
+    () => (activeOuting ? friendlyWhen(activeOuting.date, activeOuting.time) : ''),
+    [activeOuting]
+  );
 
   const visibleConversations = useMemo(() => {
     const visible = conversations.filter(c => !isChatHiddenLocally(c, chatPrefs.deletedChatsAfter));
@@ -341,10 +375,8 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
   const videoChunksRef = useRef<BlobPart[]>([]);
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
 
-  // File upload input refs
-  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
-  const videoFileInputRef = useRef<HTMLInputElement | null>(null);
-  const photoFileInputRef = useRef<HTMLInputElement | null>(null);
+  // Unified media picker ref (images and videos only)
+  const mediaFileInputRef = useRef<HTMLInputElement | null>(null);
   const [attachedPhotos, setAttachedPhotos] = useState<string[]>([]);
 
   // Stop mic/camera streams and timers on unmount or when backgrounded to prevent memory leaks
@@ -431,29 +463,40 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     return () => { cancelled = true; };
   }, [myUserId]);
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (activeChat && isSentMessageRequest(activeChat, myUserId)) {
       e.target.value = '';
       return;
     }
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
 
-    if (attachedPhotos.length >= 5) {
-      showToast('Maximum 5 photos allowed per message.', { type: 'error' });
-      e.target.value = '';
+    const imageFiles = files.filter((f) => isSupportedImageFile(f));
+    const videoFiles = files.filter((f) => !isSupportedImageFile(f) && isSupportedVideoFile(f));
+
+    if (imageFiles.length === 0 && videoFiles.length === 0) {
+      showToast('Please select photos or videos.', { type: 'error' });
       return;
     }
 
-    const dataUrls = await readFilesAsDataUrls(files);
-    const result = deduplicateAndLimitPhotos(attachedPhotos, dataUrls, 5);
-
-    if (result.exceededLimit) {
-      showToast('Maximum 5 photos limit reached.', { type: 'error' });
+    if (imageFiles.length > 0) {
+      if (attachedPhotos.length >= 5) {
+        showToast('Maximum 5 photos allowed per message.', { type: 'error' });
+      } else {
+        const dataUrls = await readFilesAsDataUrls(imageFiles);
+        const result = deduplicateAndLimitPhotos(attachedPhotos, dataUrls, 5);
+        if (result.exceededLimit) {
+          showToast('Maximum 5 photos limit reached.', { type: 'error' });
+        }
+        setAttachedPhotos(result.updatedList);
+      }
     }
 
-    setAttachedPhotos(result.updatedList);
-    e.target.value = '';
+    for (const videoFile of videoFiles) {
+      const dur = await getMediaDuration(videoFile, 'video');
+      await sendMedia('video', videoFile, { duration: dur, content: videoFile.name });
+    }
   };
 
   const handleRemoveAttachedPhoto = (indexToRemove: number) => {
@@ -970,29 +1013,6 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     });
   };
 
-  // Video or audio attachment file upload handler
-  const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !activeChat || isSentMessageRequest(activeChat, myUserId)) return;
-    if (file.type.startsWith('audio/')) {
-      const dur = await getMediaDuration(file, 'audio');
-      await sendMedia('audio', file, { duration: dur, content: file.name });
-      return;
-    }
-    const dur = await getMediaDuration(file, 'video');
-    await sendMedia('video', file, { duration: dur, content: file.name });
-  };
-
-  // Audio attachment file upload handler
-  const handleAudioFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !activeChat || isSentMessageRequest(activeChat, myUserId)) return;
-    const dur = await getMediaDuration(file, 'audio');
-    await sendMedia('audio', file, { duration: dur, content: file.name });
-  };
-
   // A date invite counts as accepted once the other person replied with the acceptance message
   const isInviteAccepted = (msg: ChatMessage) =>
     Boolean(msg.dateInvite?.accepted) ||
@@ -1213,7 +1233,9 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
 
           <div className="min-w-0 flex-1">
             <h4 className="font-extrabold text-sm leading-tight truncate text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-              <span className="truncate">{activeChat.name}</span>
+              <span className="truncate">
+                {activeOuting && activeChat.isTemporary ? `Outing: ${activeOuting.spotTitle}` : activeChat.name}
+              </span>
               {mutedSet.has(activeChat.id) && <BellOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
             </h4>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -1222,7 +1244,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                 : isSentPending
                 ? REQUEST_SENT_LABEL
                 : activeChat.isTemporary
-                ? 'Outing group chat'
+                ? `Outing group chat${activeOutingWhen ? ` · ${activeOutingWhen}` : ''}`
                 : activeChat.type === 'group'
                 ? 'Group chat'
                 : 'Tap to view profile'}
@@ -1267,6 +1289,15 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                     <span className="text-[11px] font-extrabold text-[#E0533C]">{activeChat.members.length} members</span>
                   )}
                 </div>
+                {activeOuting && (
+                  <p className="text-[12px] font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-[#E0533C] shrink-0" />
+                    <span className="truncate">
+                      {activeOuting.spotTitle}
+                      {activeOutingWhen ? ` · ${activeOutingWhen}` : ''}
+                    </span>
+                  </p>
+                )}
                 {activeChat.members && activeChat.members.length > 0 && (
                   <p className="text-[12px] text-slate-700 dark:text-slate-200">
                     <span className="font-bold opacity-70">Confirmed: </span>
@@ -1280,13 +1311,16 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
               if (msg.sender === 'system') {
                 const unlock = parseUnlockMessage(String(msg.text || ''));
                 if (unlock) {
+                  const displayTitle = activeOuting?.spotTitle || unlock.title;
+                  const displayWhen = activeOutingWhen || unlock.when;
+                  const displayHost = activeOuting?.hostHandle || unlock.host;
                   return (
                     <div key={msg.id} className="flex justify-center my-3 w-full animate-in fade-in duration-200">
                       <div className="max-w-[85%] rounded-2xl bg-white/70 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 px-4 py-3 text-center">
                         <p className="text-[10px] font-black uppercase tracking-wider text-[#E0533C]">Group chat open</p>
-                        <p className="text-[13px] font-bold leading-snug text-slate-800 dark:text-slate-100 mt-0.5">{unlock.title}</p>
+                        <p className="text-[13px] font-bold leading-snug text-slate-800 dark:text-slate-100 mt-0.5">{displayTitle}</p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          {unlock.when ? `${unlock.when} · ` : ''}Hosted by {unlock.host}
+                          {displayWhen ? `${displayWhen} · ` : ''}Hosted by {displayHost}
                         </p>
                       </div>
                     </div>
@@ -1764,9 +1798,9 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                 {attachedPhotos.length < 5 && (
                   <button
                     type="button"
-                    onClick={() => photoFileInputRef.current?.click()}
+                    onClick={() => mediaFileInputRef.current?.click()}
                     className="w-16 h-16 rounded-2xl border border-dashed border-slate-300 dark:border-white/20 hover:border-[#E0533C] flex flex-col items-center justify-center text-slate-400 hover:text-[#E0533C] transition shrink-0 cursor-pointer"
-                    title="Add more photos"
+                    title="Add more photos or videos"
                   >
                     <Plus className="w-4 h-4" />
                     <span className="text-[10px] font-bold">Add</span>
@@ -1845,9 +1879,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
           className="max-w-lg mx-auto w-full px-2.5 pt-2 flex items-end gap-2 border-t border-transparent"
           style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.5rem)' }}
         >
-          <input type="file" ref={photoFileInputRef} accept="image/*" multiple className="hidden" onChange={handlePhotoUpload} />
-          <input type="file" ref={videoFileInputRef} accept="video/*,audio/*" className="hidden" onChange={handleVideoFileUpload} />
-          <input type="file" ref={audioFileInputRef} accept="audio/*" className="hidden" onChange={handleAudioFileUpload} />
+          <input type="file" ref={mediaFileInputRef} accept="image/*,video/*" multiple className="hidden" onChange={handleMediaUpload} />
 
           <div className="flex-1 min-w-0 flex items-end rounded-3xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200/70 dark:border-white/10 pl-1 pr-1 focus-within:ring-2 focus-within:ring-[#E0533C]/30 transition">
             <button
@@ -1882,32 +1914,18 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             <button
               type="button"
               disabled={isSentPending}
-              onClick={() => photoFileInputRef.current?.click()}
-              className={`w-8 h-10 flex items-center justify-center shrink-0 transition ${
+              onClick={() => mediaFileInputRef.current?.click()}
+              className={`w-9 h-10 flex items-center justify-center shrink-0 transition ${
                 isSentPending
                   ? 'opacity-35 cursor-not-allowed text-slate-400'
                   : attachedPhotos.length > 0
                   ? 'text-[#E0533C] cursor-pointer'
                   : 'text-slate-500 hover:text-[#E0533C] cursor-pointer'
               }`}
-              title={isSentPending ? 'Media is disabled until they accept' : 'Attach photos (up to 5)'}
-              aria-label="Attach photos"
+              title={isSentPending ? 'Media is disabled until they accept' : 'Choose photo or video'}
+              aria-label="Choose photo or video"
             >
               <Camera className="w-[18px] h-[18px]" />
-            </button>
-            <button
-              type="button"
-              disabled={isSentPending}
-              onClick={() => videoFileInputRef.current?.click()}
-              className={`w-8 h-10 flex items-center justify-center shrink-0 transition ${
-                isSentPending
-                  ? 'opacity-35 cursor-not-allowed text-slate-400'
-                  : 'text-slate-500 hover:text-[#E0533C] cursor-pointer'
-              }`}
-              title={isSentPending ? 'Media is disabled until they accept' : 'Attach video or audio'}
-              aria-label="Attach video or audio"
-            >
-              <Paperclip className="w-[18px] h-[18px]" />
             </button>
           </div>
 
@@ -2691,26 +2709,43 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                       />
                     </div>
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h4 className="font-extrabold text-sm text-slate-900 dark:text-slate-100 truncate">{conv.name}</h4>
-                      {isPinned && <Pin className="w-3 h-3 text-[#E0533C] shrink-0" />}
-                      {isMuted && <BellOff className="w-3 h-3 text-slate-400 shrink-0" />}
-                      {conv.isTemporary && (
-                        <span className="px-2 py-0.5 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[9px] font-black uppercase tracking-wider shrink-0">
-                          Outing
-                        </span>
-                      )}
-                      {sentPending && (
-                        <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300 text-[9px] font-black uppercase tracking-wider shrink-0">
-                          {REQUEST_SENT_LABEL}
-                        </span>
-                      )}
-                    </div>
-                    <p className={`text-xs truncate mt-0.5 ${unread ? 'font-bold text-slate-900 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'}`}>
-                      {sentPending ? (conv.lastMessage || REQUEST_SENT_LABEL) : conv.lastMessage}
-                    </p>
-                  </div>
+                  {(() => {
+                    const convOuting = findOutingForConv(conv);
+                    const convTitle = conv.isTemporary && convOuting ? `Outing: ${convOuting.spotTitle}` : conv.name;
+                    const parsedUnlock = convOuting ? parseUnlockMessage(String(conv.lastMessage || '')) : null;
+                    const convPreview = sentPending
+                      ? conv.lastMessage || REQUEST_SENT_LABEL
+                      : parsedUnlock && convOuting
+                        ? unlockMessageText(
+                            convOuting.spotTitle,
+                            convOuting.date,
+                            convOuting.time,
+                            convOuting.hostHandle || parsedUnlock.host
+                          )
+                        : conv.lastMessage;
+                    return (
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <h4 className="font-extrabold text-sm text-slate-900 dark:text-slate-100 truncate">{convTitle}</h4>
+                          {isPinned && <Pin className="w-3 h-3 text-[#E0533C] shrink-0" />}
+                          {isMuted && <BellOff className="w-3 h-3 text-slate-400 shrink-0" />}
+                          {conv.isTemporary && (
+                            <span className="px-2 py-0.5 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[9px] font-black uppercase tracking-wider shrink-0">
+                              Outing
+                            </span>
+                          )}
+                          {sentPending && (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300 text-[9px] font-black uppercase tracking-wider shrink-0">
+                              {REQUEST_SENT_LABEL}
+                            </span>
+                          )}
+                        </div>
+                        <p className={`text-xs truncate mt-0.5 ${unread ? 'font-bold text-slate-900 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                          {convPreview}
+                        </p>
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="text-right shrink-0">
                   <span className="text-[11px] text-slate-400 block">{formatChatTime((conv as any).lastMessageAt)}</span>

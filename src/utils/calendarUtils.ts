@@ -19,8 +19,18 @@ export const doesEventMatchDay = (
   const lower = eventDateStr.toLowerCase().trim();
 
   // If today is selected and event has "today" or "happening today"
-  if (isTodaySelected && (lower.includes('today') || lower.includes('happening today') || lower.includes('14 oct'))) {
+  if (isTodaySelected && (lower.includes('today') || lower.includes('happening today'))) {
     return true;
+  }
+
+  // Explicit ISO date check (e.g. 2026-10-24) — treat as exact source of truth when present
+  const isoMatch = lower.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  if (isoMatch) {
+    return (
+      parseInt(isoMatch[1], 10) === year &&
+      parseInt(isoMatch[2], 10) === monthIndex + 1 &&
+      parseInt(isoMatch[3], 10) === dayNumber
+    );
   }
 
   const monthNames = [
@@ -34,24 +44,24 @@ export const doesEventMatchDay = (
 
   const monthShort = monthNames[monthIndex];
   const monthFull = fullMonthNames[monthIndex];
-  const dayPadded = String(dayNumber).padStart(2, '0');
   const yearStr = String(year);
 
-  // ISO date check (e.g. 2026-10-24)
-  const isoDate = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${dayPadded}`;
-  if (lower.includes(isoDate)) return true;
-
   // Year check if explicit year is present in date string
-  const hasYear = lower.includes('2025') || lower.includes('2026') || lower.includes('2027');
-  if (hasYear && !lower.includes(yearStr)) return false;
+  const hasYear = /\b20\d{2}\b/.test(lower);
+  if (hasYear && !new RegExp(`\\b${yearStr}\\b`).test(lower)) return false;
 
   // Month check
   const hasMonth = lower.includes(monthShort) || lower.includes(monthFull);
   if (!hasMonth) return false;
 
+  // Strip clock times (e.g. "7:05 pm", "19:20") and 4-digit years so minutes/years never create false day dots
+  const dateOnly = lower
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?\b/gi, ' ')
+    .replace(/\b20\d{2}\b/g, ' ');
+
   // Day check using regex boundary to prevent 4 matching 24 or 14
   const dayRegex = new RegExp(`(^|\\D)(0?${dayNumber})(st|nd|rd|th)?(\\D|$)`, 'i');
-  return dayRegex.test(lower);
+  return dayRegex.test(dateOnly);
 };
 
 // Clean date header: "Events for Today", "Events for Saturday, Oct 24", etc.

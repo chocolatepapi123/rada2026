@@ -2368,6 +2368,70 @@ export async function deleteOuting(outingId: string): Promise<any> {
 }
 
 /**
+ * Subscribe to live changes on `outings` and `outing_attendees` so approvals, revocations,
+ * departures, and date/time edits synchronize automatically for hosts and guests.
+ */
+export function subscribeOutings(onChange: () => void): () => void {
+  if (!isSupabaseConfigured || !supabase) return () => {};
+  let channel: any = null;
+  let stopped = false;
+  let hiddenTimer: ReturnType<typeof setTimeout> | null = null;
+  let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleNotify = () => {
+    if (stopped) return;
+    if (notifyTimer) clearTimeout(notifyTimer);
+    notifyTimer = setTimeout(() => {
+      notifyTimer = null;
+      if (!stopped) onChange();
+    }, 250);
+  };
+
+  const open = () => {
+    if (channel || stopped) return;
+    channel = supabase
+      .channel('rada-outings-sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'outings' }, scheduleNotify)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'outing_attendees' }, scheduleNotify)
+      .subscribe();
+  };
+
+  const close = () => {
+    if (!channel) return;
+    try {
+      supabase.removeChannel(channel);
+    } catch {
+      /* ignore */
+    }
+    channel = null;
+  };
+
+  const onVisibility = () => {
+    if (typeof document === 'undefined') return;
+    if (document.visibilityState === 'hidden') {
+      if (!hiddenTimer) hiddenTimer = setTimeout(close, 60_000);
+    } else {
+      if (hiddenTimer) {
+        clearTimeout(hiddenTimer);
+        hiddenTimer = null;
+      }
+      if (!channel) open();
+      scheduleNotify();
+    }
+  };
+
+  open();
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+  return () => {
+    stopped = true;
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+    if (hiddenTimer) clearTimeout(hiddenTimer);
+    if (notifyTimer) clearTimeout(notifyTimer);
+    close();
+  };
+}
+
+/**
  * Automatically creates or updates a temporary Group Chat thread for an Outing when host approves an applicant
  */
 export function createOrUnlockOutingGroupChat(
