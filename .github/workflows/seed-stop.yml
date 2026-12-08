@@ -1,0 +1,55 @@
+# Independent emergency stop: Supabase only; no checkout, pip, Docker or R2.
+name: Radaa Seeder - STOP
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: rada-seeder-stop
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Turn the seeder kill switch off and verify it
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${SUPABASE_URL:-}" || -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]]; then
+            echo "STOP FAILED: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required." >&2
+            exit 1
+          fi
+
+          SUPABASE_URL="${SUPABASE_URL%/}"
+          HEADERS=(
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}"
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}"
+            -H "Content-Type: application/json"
+          )
+
+          curl --fail-with-body --silent --show-error --retry 4 --retry-delay 3 --retry-all-errors \
+            -X POST "${SUPABASE_URL}/rest/v1/feature_switches?on_conflict=key" \
+            "${HEADERS[@]}" \
+            -H "Prefer: resolution=merge-duplicates,return=minimal" \
+            --data '[{"key":"seeder_enabled","enabled":false,"note":"Radaa seeder: emergency stop"}]'
+
+          STATE="$(curl --fail-with-body --silent --show-error --retry 4 --retry-delay 3 --retry-all-errors \
+            "${SUPABASE_URL}/rest/v1/feature_switches?key=eq.seeder_enabled&select=enabled" \
+            "${HEADERS[@]}")"
+
+          if ! jq -e 'type == "array" and length == 1 and .[0].enabled == false' <<<"${STATE}" >/dev/null; then
+            echo "STOP FAILED: Supabase did not return exactly one seeder_enabled row with enabled=false." >&2
+            echo "Read-back response: ${STATE}" >&2
+            exit 1
+          fi
+
+          echo "SUCCESS: seeder_enabled=false confirmed by Supabase read-back."
