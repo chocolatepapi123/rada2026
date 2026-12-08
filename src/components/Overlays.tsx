@@ -15,6 +15,7 @@ import { OfferPoster } from './OfferPoster.tsx';
 import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl } from '../lib/offers.ts';
 import { searchProfiles, type CloudProfileHit } from '../lib/socialsCloud.ts';
 import { getStoredLanguage, saveStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
+import { SupportAndInfoModal } from './SupportAndInfoModal.tsx';
 import { 
   X, 
   Car,  
@@ -184,11 +185,13 @@ interface OverlaysProps {
   onEditEvent?: (event: EventItem) => void;
   isAdmin?: boolean;
   onDeleteSpot?: (spot: SpotItem) => Promise<void> | void;
+  onSelectOverlay?: (overlayId: string) => void;
 }
 
 export const Overlays: React.FC<OverlaysProps> = ({
   activeOverlay,
   onCloseOverlay,
+  onSelectOverlay,
   selectedLocation,
   activeCategory,
   activeCategories,
@@ -2912,6 +2915,13 @@ export const Overlays: React.FC<OverlaysProps> = ({
           onDiaryChanged={() => setSpotDiaryVersion((v) => v + 1)}
         />
       )}
+
+      {/* Help & Support, About, Contact & Legal Views */}
+      <SupportAndInfoModal
+        activeOverlay={activeOverlay}
+        onClose={onCloseOverlay}
+        onSelectOverlay={(id) => onSelectOverlay?.(id)}
+      />
     </>
   );
 };

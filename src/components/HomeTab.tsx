@@ -160,6 +160,18 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   const [selectedHomeArea, setSelectedHomeArea] = useState<string>('all');
   const [selectedHomeBudget, setSelectedHomeBudget] = useState<'all' | 'free' | 'Low' | 'Mid' | 'High'>('all');
 
+  useEffect(() => {
+    const focusYnm = () => {
+      setSelectedHomeSection('all');
+      window.setTimeout(() => {
+        const el = document.getElementById('your-next-move');
+        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    };
+    window.addEventListener('rada:focus-your-next-move', focusYnm);
+    return () => window.removeEventListener('rada:focus-your-next-move', focusYnm);
+  }, []);
+
   // Admin Account Management State
   const [isAdminAccountModalOpen, setIsAdminAccountModalOpen] = useState(false);
   const [adminUsers, setAdminUsers] = useState<any[]>([]);
@@ -1973,7 +1985,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           5. YOUR NEXT MOVE (get_your_next_move() — 5 daily Nairobi collections)
           ======================================================== */}
       {(selectedHomeSection === 'all' || selectedHomeSection === 'spots') && (
-        <div className="space-y-5">
+        <div id="your-next-move" className="space-y-5 scroll-mt-20">
           {ynmLoading && !ynmData ? (
             <div className="space-y-3">
               <div className="h-4 w-40 rounded-lg bg-slate-200 dark:bg-slate-800 animate-pulse" />

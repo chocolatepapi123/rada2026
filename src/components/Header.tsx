@@ -10,7 +10,8 @@ import {
   ChevronRight,
   ArrowLeft,
   CalendarPlus,
-  Download
+  Download,
+  LifeBuoy
 } from 'lucide-react';
 import { isPlatformAdmin } from '../types';
 import { useIntents } from '../lib/userIntent';
@@ -302,6 +303,17 @@ export const Header: React.FC<HeaderProps> = ({
                       </span>
                       <span className="flex-1 min-w-0">
                         <span className={MENU_TITLE}>App settings</span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                    </button>
+
+                    <button type="button" onClick={() => handleMenuClick('helpSupportOverlay')} className={MENU_ROW}>
+                      <span className={`${MENU_TILE} bg-[#FD550A]/12 text-[#FD550A]`}>
+                        <LifeBuoy className="w-4 h-4" />
+                      </span>
+                      <span className="flex-1 min-w-0">
+                        <span className={MENU_TITLE}>Help &amp; Support</span>
+                        <span className={MENU_SUB}>Need a hand? Reach support@radaa.app</span>
                       </span>
                       <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
                     </button>
