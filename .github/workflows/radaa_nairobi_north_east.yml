@@ -1,0 +1,71 @@
+name: Radaa Seeder - Nairobi North East
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Start or continue this region
+        type: choice
+        options: [start, continue]
+        default: continue
+  schedule:
+    - cron: '23 */6 * * *'
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: radaa-seeder-nairobi_north_east
+  cancel-in-progress: false
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: seeder/requirements.txt
+      - name: Install dependencies
+        run: pip install -r seeder/requirements.txt
+      - name: Seed Nairobi North East
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE: ${{ secrets.R2_PUBLIC_BASE }}
+          TOTAL_SPOT_CAP: ${{ vars.TOTAL_SPOT_CAP }}
+          DAILY_PLACE_CAP: ${{ vars.DAILY_PLACE_CAP }}
+          DAILY_PHOTO_CAP: ${{ vars.DAILY_PHOTO_CAP }}
+          MAX_SPOTS_PER_ANCHOR: ${{ vars.MAX_SPOTS_PER_ANCHOR }}
+          MAX_PHOTOS: ${{ vars.MAX_PHOTOS }}
+          GROUPS: ${{ vars.GROUPS }}
+          GMAPS_DEPTH: ${{ vars.GMAPS_DEPTH }}
+          GMAPS_CONCURRENCY: ${{ vars.GMAPS_CONCURRENCY }}
+          MIN_RATING: ${{ vars.MIN_RATING }}
+          MIN_REVIEWS: ${{ vars.MIN_REVIEWS }}
+        run: |
+          set -euo pipefail
+          ACTION="${{ inputs.action || 'continue' }}"
+          if [[ "$ACTION" == "start" ]]; then
+            python seeder/run_region.py nairobi_north_east --enable
+          else
+            python seeder/run_region.py nairobi_north_east
+          fi
+      - name: Check this region for remaining work
+        id: check
+        if: success()
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          DAILY_PLACE_CAP: ${{ vars.DAILY_PLACE_CAP }}
+          DAILY_PHOTO_CAP: ${{ vars.DAILY_PHOTO_CAP }}
+        run: python seeder/chain_check_region.py nairobi_north_east
+      - name: Continue this region only
+        if: steps.check.outputs.chain == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run radaa_nairobi_north_east.yml -R "${{ github.repository }}" --ref "${{ github.ref_name }}" -f action=continue
