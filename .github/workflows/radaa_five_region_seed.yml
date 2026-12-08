@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "start = enable and seed all five regions; continue = resume if enabled; stop = disable"
+        description: "start = enable and seed; continue = resume; stop = disable"
         type: choice
         options:
           - start
@@ -37,7 +37,7 @@ jobs:
 
       - run: pip install requests
 
-      - name: Turn off and verify the central kill switch
+      - name: Turn off central kill switch
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -68,9 +68,11 @@ jobs:
           cache: pip
           cache-dependency-path: seeder/requirements.txt
 
-      - run: pip install -r seeder/requirements.txt
+      - name: Install dependencies
+        run: pip install -r seeder/requirements.txt
 
-      - name: Run regional worker
+      - name: Execute regional seeder
+        shell: bash
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -89,9 +91,6 @@ jobs:
           DAILY_PHOTO_CAP: ${{ vars.DAILY_PHOTO_CAP }}
           MIN_RATING: ${{ vars.MIN_RATING }}
           MIN_REVIEWS: ${{ vars.MIN_REVIEWS }}
-
-      - name: Execute regional seeder
-        shell: bash
         run: |
           set -euo pipefail
 
@@ -116,9 +115,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install requests
+      - name: Install checker dependency
+        run: pip install requests
 
-      - name: Check whether another five-region cycle is needed
+      - name: Check remaining regional work
         id: check
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
