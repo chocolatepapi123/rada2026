@@ -1,58 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { isSupportOrInfoOverlay } from '../src/components/SupportAndInfoModal.tsx';
 
-test('SiteFooter contains required brand copy, sections, links, and avoids fabricated claims', () => {
-  const src = readFileSync('src/components/SiteFooter.tsx', 'utf8');
-
-  assert.equal(src.includes('BRAND_LOGO_TRANSPARENT'), true);
-  assert.equal(src.includes('Leo rada ni gani?'), true);
-  assert.equal(src.includes('Discover places, events and experiences. Find your next move.'), true);
-  assert.equal(src.includes('© 2026 Radaa. All rights reserved.'), true);
-
-  // Required section headers & links
-  for (const label of [
-    'EXPLORE',
-    'Discover Spots',
-    'Events',
-    'Movies',
-    'Outings',
-    'Your Next Move',
-    'GET INVOLVED',
-    'Suggest a Spot',
-    'Upload an Event',
-    'Share a Hangout',
-    'Create an Account',
-    'RADAA',
-    'About Radaa',
-    'Help & Support',
-    'Contact',
-    'LEGAL',
-    'Privacy Policy',
-    'Terms of Service',
-    'Community Guidelines',
-    'Content Reporting',
-    'NEED HELP?',
-    'support@radaa.app',
-    'mailto:support@radaa.app?subject=Radaa%20Support%20Request',
-  ]) {
-    assert.equal(src.includes(label), true, `Expected SiteFooter to include "${label}"`);
-  }
-
-  // Must not invent phone numbers or 24/7 promises
-  assert.equal(/24\/7/i.test(src), false);
-  assert.equal(/\+254/.test(src), false);
-});
-
-test('Header 3-dot menu includes Help & Support while keeping existing menu options', () => {
+test('Header places Help & Support as the very last item in the 3-dot menu while preserving existing items', () => {
   const src = readFileSync('src/components/Header.tsx', 'utf8');
 
   assert.equal(src.includes('LifeBuoy'), true);
   assert.equal(src.includes("handleMenuClick('helpSupportOverlay')"), true);
   assert.equal(src.includes('Help &amp; Support'), true);
 
-  // Existing menu options preserved
+  const helpIdx = src.lastIndexOf("handleMenuClick('helpSupportOverlay')");
+  const accountIdx = src.lastIndexOf('Account &amp; security');
+  const loginIdx = src.lastIndexOf('Log In / Sign Up');
+  const sosIdx = src.lastIndexOf('Emergency &amp; SOS Hub');
+
+  assert.equal(helpIdx > accountIdx, true, 'Help & Support should appear after Account & security');
+  assert.equal(helpIdx > loginIdx, true, 'Help & Support should appear after Log In / Sign Up');
+  assert.equal(helpIdx > sosIdx, true, 'Help & Support should appear after Emergency & SOS Hub');
+
   for (const existing of [
     'Suggest a Spot',
     'Add an Event',
@@ -66,17 +32,45 @@ test('Header 3-dot menu includes Help & Support while keeping existing menu opti
   }
 });
 
-test('SupportAndInfoModal provides required Help & Support copy, legal views, and no fake support claims', () => {
+test('Footer is removed from Home/main layout and SiteFooter file is removed', () => {
+  const appSrc = readFileSync('src/App.tsx', 'utf8');
+  const overlaysSrc = readFileSync('src/components/Overlays.tsx', 'utf8');
+
+  assert.equal(existsSync('src/components/SiteFooter.tsx'), false);
+  assert.equal(/<SiteFooter\b/.test(appSrc), false);
+  assert.equal(overlaysSrc.includes('<SupportAndInfoModal'), true);
+});
+
+test('SupportAndInfoModal hosts About, Contacts (support & admin), Privacy/Legal links, image removal notice, and compact Need a hand header without city mentions', () => {
   const src = readFileSync('src/components/SupportAndInfoModal.tsx', 'utf8');
 
+  // Compact Need a hand header (no big hero text-2xl)
   assert.equal(src.includes('Need a hand?'), true);
   assert.equal(src.includes("Having trouble with something on Radaa? We&apos;re here to help."), true);
-  assert.equal(src.includes('SUPPORT_MAILTO'), true);
-  assert.equal(src.includes('SUPPORT_EMAIL'), true);
-  assert.equal(src.includes("from '../data/legal.json'"), true);
-  assert.equal(src.includes('Draft Pending Owner Review'), true);
+  assert.equal(src.includes('text-2xl font-black tracking-tight">Need a hand?'), false);
 
-  // No fake live chat / chatbot / ticketing / 24-7 claims
+  // Required brand, contacts, image removal, legal, copyright
+  for (const label of [
+    'BRAND_LOGO_TRANSPARENT',
+    'Leo rada ni gani?',
+    'Discover places, events and experiences. Find your next move.',
+    'About Radaa',
+    'support@radaa.app',
+    'admin@radaa.app',
+    'mailto:support@radaa.app?subject=Radaa%20Support%20Request',
+    'mailto:admin@radaa.app?subject=Radaa%20Collabs%2C%20Events%20%26%20Business',
+    'Privacy Policy',
+    'Terms of Service',
+    'Community Guidelines',
+    'Content &amp; Image Removal',
+    '© 2026 Radaa. All rights reserved.',
+  ]) {
+    assert.equal(src.includes(label), true, `Expected SupportAndInfoModal to include "${label}"`);
+  }
+
+  // City-agnostic & no fake support claims
+  assert.equal(/nairobi/i.test(src), false, 'Should not mention Nairobi');
+  assert.equal(/\bcity\b/i.test(src), false, 'Should not mention city');
   assert.equal(/live chat/i.test(src), false);
   assert.equal(/chatbot/i.test(src), false);
   assert.equal(/24\/7/i.test(src), false);
@@ -96,18 +90,24 @@ test('SupportAndInfoModal provides required Help & Support copy, legal views, an
   assert.equal(isSupportOrInfoOverlay(null), false);
 });
 
-test('App mounts SiteFooter once inside main and connects Your Next Move + guest auth guards', () => {
-  const appSrc = readFileSync('src/App.tsx', 'utf8');
-  const homeSrc = readFileSync('src/components/HomeTab.tsx', 'utf8');
-  const overlaysSrc = readFileSync('src/components/Overlays.tsx', 'utf8');
+test('legal.json is city-agnostic and covers image removal, admin collabs/business contact, and liability protections', () => {
+  const legalSrc = readFileSync('src/data/legal.json', 'utf8');
+  const parsed = JSON.parse(legalSrc);
 
-  const footerMountCount = (appSrc.match(/<SiteFooter\b/g) || []).length;
-  assert.equal(footerMountCount, 1, 'SiteFooter should be mounted exactly once in App.tsx');
-
-  assert.equal(appSrc.includes("requireAuth('suggest a spot'"), true);
-  assert.equal(appSrc.includes("requireAuth('upload an event'"), true);
-  assert.equal(appSrc.includes("requireAuth('share a hangout'"), true);
-  assert.equal(homeSrc.includes('id="your-next-move"'), true);
-  assert.equal(homeSrc.includes('rada:focus-your-next-move'), true);
-  assert.equal(overlaysSrc.includes('<SupportAndInfoModal'), true);
+  assert.equal(parsed.support_email, 'support@radaa.app');
+  assert.equal(parsed.admin_email, 'admin@radaa.app');
+  assert.equal(/nairobi/i.test(legalSrc), false, 'legal.json should not mention Nairobi');
+  assert.equal(/\bcity\b/i.test(legalSrc), false, 'legal.json should not mention city');
+  assert.equal(legalSrc.includes('support@radaa.app'), true);
+  assert.equal(legalSrc.includes('admin@radaa.app'), true);
+  assert.equal(
+    parsed.docs.privacy.sections.some((s: any) => /image|removal|takedown/i.test(s.h)),
+    true,
+    'Privacy Policy should include an image/content removal section'
+  );
+  assert.equal(
+    parsed.docs.privacy.sections.some((s: any) => /liability/i.test(s.h)),
+    true,
+    'Privacy Policy should include a limitation of liability section'
+  );
 });

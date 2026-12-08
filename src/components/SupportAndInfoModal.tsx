@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  Briefcase,
   Check,
+  ChevronRight,
   Compass,
   Copy,
   FileText,
@@ -14,7 +16,11 @@ import {
 } from 'lucide-react';
 import legal from '../data/legal.json';
 import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand';
-import { SUPPORT_EMAIL, SUPPORT_MAILTO } from './SiteFooter';
+
+export const SUPPORT_EMAIL = 'support@radaa.app';
+export const SUPPORT_MAILTO = 'mailto:support@radaa.app?subject=Radaa%20Support%20Request';
+export const ADMIN_EMAIL = 'admin@radaa.app';
+export const ADMIN_MAILTO = 'mailto:admin@radaa.app?subject=Radaa%20Collabs%2C%20Events%20%26%20Business';
 
 export type SupportOverlayId =
   | 'helpSupportOverlay'
@@ -62,19 +68,27 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
   onClose,
   onSelectOverlay,
 }) => {
-  const [copied, setCopied] = useState(false);
+  const [copiedTarget, setCopiedTarget] = useState<'support' | 'admin' | null>(null);
 
   if (!isSupportOrInfoOverlay(activeOverlay)) return null;
 
-  const handleCopyEmail = async () => {
+  const handleCopyEmail = async (email: string, target: 'support' | 'admin') => {
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(SUPPORT_EMAIL);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 2000);
+        await navigator.clipboard.writeText(email);
+        setCopiedTarget(target);
+        window.setTimeout(() => setCopiedTarget((prev) => (prev === target ? null : prev)), 2000);
       }
     } catch {
       // Clipboard blocked in some restricted webviews; mailto remains primary action.
+    }
+  };
+
+  const handleBack = () => {
+    if (activeOverlay !== 'helpSupportOverlay') {
+      onSelectOverlay('helpSupportOverlay');
+    } else {
+      onClose();
     }
   };
 
@@ -85,7 +99,7 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
     legalPrivacyOverlay: 'Privacy Policy',
     legalTermsOverlay: 'Terms of Service',
     legalGuidelinesOverlay: 'Community Guidelines',
-    legalReportingOverlay: 'Content Reporting',
+    legalReportingOverlay: 'Content & Image Removal',
   };
 
   const iconMap: Record<SupportOverlayId, React.ReactNode> = {
@@ -109,9 +123,13 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
             Draft Pending Owner Review · Version {legal.version}
           </p>
           <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-            This document reflects RADAA&apos;s current draft policy and should be reviewed by the platform owner before formal commercial launch. Questions or corrections:{' '}
+            Support, privacy &amp; takedown requests:{' '}
             <a href={SUPPORT_MAILTO} className="font-bold text-[#FD550A] underline">
               {SUPPORT_EMAIL}
+            </a>
+            {' · '}Collabs, events &amp; business:{' '}
+            <a href={ADMIN_MAILTO} className="font-bold text-[#FD550A] underline">
+              {ADMIN_EMAIL}
             </a>
             .
           </p>
@@ -168,7 +186,7 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleBack}
               className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/15 flex items-center justify-center text-slate-700 dark:text-slate-200 transition cursor-pointer shrink-0"
               aria-label="Back"
             >
@@ -193,116 +211,229 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
       </div>
 
       {/* Body */}
-      <div className="max-w-2xl mx-auto w-full px-4 py-6 flex-1 space-y-5">
+      <div className="max-w-2xl mx-auto w-full px-4 py-5 flex-1 space-y-4">
         {/* HELP & SUPPORT */}
         {activeOverlay === 'helpSupportOverlay' && (
-          <div className="space-y-5">
-            {/* Hero */}
-            <div className="rounded-3xl bg-[#121113] text-white p-6 border border-white/10 relative overflow-hidden">
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -right-10 -top-10 w-44 h-44 rounded-full bg-[#FD550A]/25 blur-3xl"
-              />
-              <div className="relative space-y-2.5">
-                <div className="w-11 h-11 rounded-2xl bg-[#FD550A]/15 border border-[#FD550A]/30 flex items-center justify-center">
-                  <LifeBuoy className="w-5 h-5 text-[#FD550A]" />
-                </div>
-                <h2 className="text-2xl font-black tracking-tight">Need a hand?</h2>
-                <p className="text-sm text-slate-300 leading-relaxed max-w-md">
+          <div className="space-y-4">
+            {/* Compact Need a hand? strip */}
+            <div className="rounded-2xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 px-4 py-3 flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[#FD550A]/12 text-[#FD550A] flex items-center justify-center shrink-0">
+                <LifeBuoy className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-black text-slate-900 dark:text-white leading-tight">
+                  Need a hand?
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-snug mt-0.5">
                   Having trouble with something on Radaa? We&apos;re here to help.
                 </p>
               </div>
             </div>
 
-            {/* Email Support */}
-            <div className="rounded-3xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 p-5 space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-[#FD550A]/12 text-[#FD550A] flex items-center justify-center shrink-0">
-                  <Mail className="w-5 h-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                    Email Support
-                  </p>
-                  <p className="text-base font-black text-slate-900 dark:text-white mt-0.5 break-all">
+            {/* Contacts: Support & Admin */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Support Email */}
+              <div className="rounded-2xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 p-4 flex flex-col justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-[#FD550A]">
+                    <Mail className="w-4 h-4 shrink-0" />
+                    <span className="text-[10px] font-black uppercase tracking-widest">
+                      User Support &amp; Removals
+                    </span>
+                  </div>
+                  <p className="text-sm font-black text-slate-900 dark:text-white break-all">
                     {SUPPORT_EMAIL}
                   </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                    Tell us clearly what happened, which screen you were on (e.g. Spots, Events, Outings, Profile, or Chats), and your device so we can sort it out faster.
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Account help, bugs, safety reports, or removing/updating your image, spot, or event.
                   </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={SUPPORT_MAILTO}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-[#FD550A] hover:bg-[#e54b07] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
+                    <span>Email Support</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyEmail(SUPPORT_EMAIL, 'support')}
+                    className="py-2.5 px-3 rounded-xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:bg-slate-50 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer"
+                    aria-label="Copy support email"
+                  >
+                    {copiedTarget === 'support' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <a
-                  href={SUPPORT_MAILTO}
-                  className="flex-1 py-3 px-4 rounded-2xl bg-[#FD550A] hover:bg-[#e54b07] active:scale-[0.99] text-white text-xs font-black flex items-center justify-center gap-2 shadow-lg shadow-[#FD550A]/20 transition"
-                >
-                  <Mail className="w-4 h-4 shrink-0" />
-                  <span>Email Support</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={handleCopyEmail}
-                  className="py-3 px-4 rounded-2xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:bg-slate-50 dark:hover:bg-white/10 text-slate-800 dark:text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="w-4 h-4 text-emerald-500" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" />
-                      <span>Copy Email</span>
-                    </>
-                  )}
-                </button>
+              {/* Admin / Business / Collabs Email */}
+              <div className="rounded-2xl bg-[#121113] text-white border border-white/10 p-4 flex flex-col justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-[#FD550A]">
+                    <Briefcase className="w-4 h-4 shrink-0" />
+                    <span className="text-[10px] font-black uppercase tracking-widest">
+                      Collabs, Events &amp; Business
+                    </span>
+                  </div>
+                  <p className="text-sm font-black text-white break-all">
+                    {ADMIN_EMAIL}
+                  </p>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Partnerships, collaborations, event listings, brand promos &amp; business inquiries.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={ADMIN_MAILTO}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-white text-[#121113] hover:bg-slate-100 text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Mail className="w-3.5 h-3.5 shrink-0 text-[#FD550A]" />
+                    <span>Email Admin</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyEmail(ADMIN_EMAIL, 'admin')}
+                    className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer"
+                    aria-label="Copy admin email"
+                  >
+                    {copiedTarget === 'admin' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Helpful Links */}
-            <div className="rounded-3xl bg-white dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 overflow-hidden divide-y divide-slate-200/70 dark:divide-white/10">
-              <button
-                type="button"
-                onClick={() => onSelectOverlay('legalReportingOverlay')}
-                className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer"
-              >
-                <div>
-                  <p className="text-xs font-extrabold text-slate-900 dark:text-white">Content Reporting &amp; Safety</p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">How to report profiles, statuses, spots, or outings</p>
-                </div>
+            {/* Image & Content Removal Notice */}
+            <div className="rounded-2xl bg-[#FD550A]/8 border border-[#FD550A]/25 p-4 space-y-1.5">
+              <div className="flex items-center gap-2">
                 <Flag className="w-4 h-4 text-[#FD550A] shrink-0" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectOverlay('legalGuidelinesOverlay')}
-                className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer"
-              >
-                <div>
-                  <p className="text-xs font-extrabold text-slate-900 dark:text-white">Community Guidelines</p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Safety rules and standards across Radaa</p>
+                <p className="text-xs font-black text-slate-900 dark:text-white">
+                  See your image, spot, or event on Radaa?
+                </p>
+              </div>
+              <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                If you spot your photograph, likeness, venue listing, event poster, or any content anywhere on Radaa (in spots, events, cinemas, outings, or posts) and want it credited, updated, or removed, contact{' '}
+                <a
+                  href="mailto:support@radaa.app?subject=Radaa%20Image%20%2F%20Content%20Removal"
+                  className="font-extrabold text-[#FD550A] underline"
+                >
+                  {SUPPORT_EMAIL}
+                </a>{' '}
+                and our team will handle it promptly.
+              </p>
+            </div>
+
+            {/* About Radaa */}
+            <div className="rounded-3xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center dark:bg-white/95 dark:px-2.5 dark:py-1 dark:rounded-xl">
+                  <img
+                    src={BRAND_LOGO_TRANSPARENT}
+                    alt={BRAND_NAME}
+                    className="h-8 w-auto object-contain block"
+                    draggable={false}
+                  />
                 </div>
-                <Sparkles className="w-4 h-4 text-[#FD550A] shrink-0" />
-              </button>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FD550A]/10 text-[#FD550A] text-[11px] font-black">
+                  Leo rada ni gani?
+                </span>
+              </div>
+              <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                About Radaa — Discover places, events and experiences. Find your next move.
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Radaa is a social discovery platform built around going out and sharing real experiences. Explore curated spots, live events, cinema showtimes, open outings, and community spot diaries from people who actually went — or suggest a spot, host an outing, and plan your next move with friends.
+              </p>
+            </div>
+
+            {/* Legal & Policies */}
+            <div className="rounded-3xl bg-white dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 overflow-hidden divide-y divide-slate-200/70 dark:divide-white/10">
               <button
                 type="button"
                 onClick={() => onSelectOverlay('legalPrivacyOverlay')}
                 className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer"
               >
-                <div>
-                  <p className="text-xs font-extrabold text-slate-900 dark:text-white">Privacy Policy</p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">How your account, diary, and location data are handled</p>
+                <div className="flex items-center gap-3 min-w-0">
+                  <ShieldCheck className="w-4 h-4 text-[#FD550A] shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">Privacy Policy</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Data protection, third-party links, user content &amp; image removal rights
+                    </p>
+                  </div>
                 </div>
-                <ShieldCheck className="w-4 h-4 text-[#FD550A] shrink-0" />
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSelectOverlay('legalTermsOverlay')}
+                className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <FileText className="w-4 h-4 text-[#FD550A] shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">Terms of Service</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Usage rules, third-party listings disclaimer &amp; liability terms
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSelectOverlay('legalGuidelinesOverlay')}
+                className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Sparkles className="w-4 h-4 text-[#FD550A] shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">Community Guidelines</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Safety standards across spots, outings, diaries &amp; chats
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSelectOverlay('legalReportingOverlay')}
+                className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Flag className="w-4 h-4 text-[#FD550A] shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">Content &amp; Image Removal</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      How to report profiles/posts or request photo &amp; listing takedowns
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
               </button>
             </div>
+
+            <p className="text-center text-[11px] text-slate-400 dark:text-slate-500 pt-1">
+              © 2026 Radaa. All rights reserved.
+            </p>
           </div>
         )}
 
         {/* ABOUT RADAA */}
         {activeOverlay === 'aboutOverlay' && (
-          <div className="space-y-5">
+          <div className="space-y-4">
             <div className="rounded-3xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 p-6 space-y-4">
               <div className="inline-flex items-center dark:bg-white/95 dark:px-2.5 dark:py-1 dark:rounded-xl">
                 <img
@@ -319,77 +450,34 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
                 Discover places, events and experiences. Find your next move.
               </h2>
               <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                Radaa is a social discovery guide built around going out in Nairobi and across Kenya — helping you explore curated spots, live events, cinema showtimes, open outings, and real spot diary hangouts shared by people actually going there.
+                Radaa is a social discovery platform built around going out and making plans together — helping you explore curated spots, live events, cinema showtimes, open outings, and real spot diary hangouts shared by people actually going there.
               </p>
               <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                Whether you&apos;re picking a spot for tonight, joining a group outing, or recommending a hidden gem, Radaa brings the city&apos;s pulse together in one place.
+                Whether you&apos;re picking a spot, joining an outing, saving your favourite places, or recommending a hidden gem, Radaa brings discovery and planning together in one place.
               </p>
-            </div>
-
-            <div className="flex flex-wrap gap-2.5">
-              <button
-                type="button"
-                onClick={() => onSelectOverlay('helpSupportOverlay')}
-                className="px-4 py-2.5 rounded-2xl bg-[#FD550A] hover:bg-[#e54b07] text-white text-xs font-extrabold inline-flex items-center gap-2 transition cursor-pointer"
-              >
-                <LifeBuoy className="w-4 h-4" />
-                <span>Help &amp; Support</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectOverlay('contactOverlay')}
-                className="px-4 py-2.5 rounded-2xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer"
-              >
-                <Mail className="w-4 h-4 text-[#FD550A]" />
-                <span>Contact Us</span>
-              </button>
             </div>
           </div>
         )}
 
         {/* CONTACT */}
         {activeOverlay === 'contactOverlay' && (
-          <div className="space-y-5">
+          <div className="space-y-4">
             <div className="rounded-3xl bg-[#121113] text-white p-6 border border-white/10 space-y-3">
               <p className="text-[10px] font-black uppercase tracking-[0.16em] text-[#FD550A]">
-                GET IN TOUCH
+                CONTACT RADAA
               </p>
-              <h2 className="text-xl font-black tracking-tight">Contact Radaa</h2>
+              <h2 className="text-xl font-black tracking-tight">Reach the right team</h2>
               <p className="text-xs sm:text-[13px] text-slate-300 leading-relaxed">
-                For app help, spot or event listing corrections, venue inquiries, or safety reports, email our team directly.
-              </p>
-              <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
-                <a
-                  href={SUPPORT_MAILTO}
-                  className="py-3 px-4 rounded-2xl bg-[#FD550A] hover:bg-[#e54b07] text-white text-xs font-black inline-flex items-center justify-center gap-2 transition"
-                >
-                  <Mail className="w-4 h-4" />
-                  <span>{SUPPORT_EMAIL}</span>
+                For user support, bug reports, or image/spot/event removal requests, email{' '}
+                <a href={SUPPORT_MAILTO} className="font-bold text-[#FD550A] underline">
+                  {SUPPORT_EMAIL}
                 </a>
-                <button
-                  type="button"
-                  onClick={handleCopyEmail}
-                  className="py-3 px-4 rounded-2xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer"
-                >
-                  {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                  <span>{copied ? 'Copied' : 'Copy Address'}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="rounded-3xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 p-5 space-y-2.5">
-              <p className="text-xs font-black text-slate-900 dark:text-white">Need troubleshooting help?</p>
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Visit Help &amp; Support for quick guidance on what to include when reporting a technical issue.
+                . For collaborations, events, partnerships, and business inquiries, email{' '}
+                <a href={ADMIN_MAILTO} className="font-bold text-white underline">
+                  {ADMIN_EMAIL}
+                </a>
+                .
               </p>
-              <button
-                type="button"
-                onClick={() => onSelectOverlay('helpSupportOverlay')}
-                className="text-xs font-extrabold text-[#FD550A] hover:underline inline-flex items-center gap-1.5 cursor-pointer pt-1"
-              >
-                <LifeBuoy className="w-3.5 h-3.5" />
-                <span>Open Help &amp; Support</span>
-              </button>
             </div>
           </div>
         )}
@@ -399,7 +487,7 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
         {activeOverlay === 'legalTermsOverlay' && renderLegalDocument('terms')}
         {activeOverlay === 'legalGuidelinesOverlay' && renderLegalDocument('guidelines')}
 
-        {/* CONTENT REPORTING */}
+        {/* CONTENT & IMAGE REMOVAL */}
         {activeOverlay === 'legalReportingOverlay' && (
           <div className="space-y-4">
             <div className="rounded-2xl bg-[#FD550A]/8 border border-[#FD550A]/25 px-4 py-3 text-xs text-slate-700 dark:text-slate-200">
@@ -407,34 +495,42 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
                 Policy Notice · Requires Owner Review Before Launch
               </p>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                This summary describes Radaa&apos;s current in-app reporting tools and direct email escalation path. Formal legal review by the owner is recommended before launch.
+                This summary describes Radaa&apos;s in-app reporting tools and direct takedown contact channel.
               </p>
             </div>
 
             <div className="rounded-3xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 p-5 space-y-4">
               <h2 className="text-lg font-black text-slate-900 dark:text-white">
-                Content Reporting &amp; Takedown Requests
+                Content &amp; Image Removal Requests
               </h2>
               <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
                 You can report inappropriate content or safety concerns directly inside Radaa wherever a Report control appears — including user profiles, statuses and replies, spot listings, outings, and direct messages.
               </p>
               <div className="space-y-2 pt-2 border-t border-slate-200/60 dark:border-white/5">
-                <h4 className="text-sm font-black text-slate-900 dark:text-white">1. In-App Reporting</h4>
+                <h4 className="text-sm font-black text-slate-900 dark:text-white">
+                  1. Requesting Image, Spot, Event, or Likeness Removal
+                </h4>
                 <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Open the item&apos;s menu or profile actions and choose Report to send the item to Radaa moderation for review under the Community Guidelines.
-                </p>
-              </div>
-              <div className="space-y-2 pt-2 border-t border-slate-200/60 dark:border-white/5">
-                <h4 className="text-sm font-black text-slate-900 dark:text-white">2. Spot, Event, or Rights Corrections</h4>
-                <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  If you represent a venue, event organiser, or rights holder and need a listing updated, credited, or removed, write to{' '}
+                  If you see your image, likeness, venue listing, event poster, or any other content anywhere on Radaa (in spots, events, cinemas, outings, or posts) and want it credited, corrected, or removed, email{' '}
                   <a
-                    href="mailto:support@radaa.app?subject=Radaa%20Content%20Report"
+                    href="mailto:support@radaa.app?subject=Radaa%20Image%20%2F%20Content%20Removal"
                     className="font-bold text-[#FD550A] underline"
                   >
                     {SUPPORT_EMAIL}
                   </a>{' '}
-                  with the spot or event name and details of the request.
+                  with the item name or screenshot and we will act on it promptly.
+                </p>
+              </div>
+              <div className="space-y-2 pt-2 border-t border-slate-200/60 dark:border-white/5">
+                <h4 className="text-sm font-black text-slate-900 dark:text-white">
+                  2. Collaborations, Events &amp; Business Inquiries
+                </h4>
+                <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  For official partnerships, collaborations, sponsored events, or business accounts, email{' '}
+                  <a href={ADMIN_MAILTO} className="font-bold text-[#FD550A] underline">
+                    {ADMIN_EMAIL}
+                  </a>
+                  .
                 </p>
               </div>
               <div className="space-y-2 pt-2 border-t border-slate-200/60 dark:border-white/5">

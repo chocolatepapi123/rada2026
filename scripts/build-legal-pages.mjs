@@ -32,7 +32,7 @@ function page(key) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(doc.title)} | RADAA</title>
-<meta name="description" content="${esc(doc.title)} for RADAA, the Nairobi app for spots, events and outings.">
+<meta name="description" content="${esc(doc.title)} for RADAA, the social discovery app for places, events, experiences and outings.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
@@ -53,7 +53,7 @@ a{color:var(--brand)}
 <main>
 <header><a class="logo" href="/">RADAA</a></header>
 <h1>${esc(doc.title)}</h1>
-<p class="meta">Version ${esc(legal.version)} · Questions: <a href="mailto:${esc(legal.support_email)}">${esc(legal.support_email)}</a></p>
+<p class="meta">Version ${esc(legal.version)} · Support &amp; Removals: <a href="mailto:${esc(legal.support_email)}">${esc(legal.support_email)}</a>${legal.admin_email ? ` · Collabs &amp; Business: <a href="mailto:${esc(legal.admin_email)}">${esc(legal.admin_email)}</a>` : ''}</p>
 ${body}
 <nav>${nav}</nav>
 </main>

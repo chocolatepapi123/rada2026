@@ -27,7 +27,7 @@ test('users are never told about Pochi, and the payout number is not in the app'
 test('legal text: version, contact and key promises are present', () => {
   const legal = JSON.parse(read('src/data/legal.json'));
   assert.match(legal.version, /^2026-\d\d-draft-\d+$/);
-  assert.equal(legal.support_email, 'hello.rada.app@gmail.com');
+  assert.equal(legal.support_email, 'support@radaa.app');
   const all = JSON.stringify(legal);
   assert.match(all, /does not renew by itself|do not renew by themselves/);
   assert.match(all, /Free plan/);

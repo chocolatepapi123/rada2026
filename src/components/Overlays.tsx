@@ -2664,7 +2664,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
                     <div className="p-3.5 bg-white/70 dark:bg-black/20 text-[11px] text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
                       <p className="font-bold text-slate-800 dark:text-slate-100">Staying safe on RADAA</p>
                       <p>Meet at verified spots or public venues first, share live outings with trusted contacts from the SOS Hub, and report any suspicious accounts directly from their profile.</p>
-                      <p className="text-slate-500">Need support? Reach us at <span className="font-bold text-[#E0533C]">hello.rada.app@gmail.com</span>.</p>
+                      <p className="text-slate-500">Need support? Reach us at <span className="font-bold text-[#FD550A]">support@radaa.app</span>.</p>
                     </div>
                   )}
 

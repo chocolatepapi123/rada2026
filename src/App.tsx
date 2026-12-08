@@ -32,7 +32,6 @@ import { SuggestSpotModal } from './components/SuggestSpotModal.tsx';
 import { CreateEventModal } from './components/CreateEventModal.tsx';
 import { ShareCardModal } from './components/ShareCardModal.tsx';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt.tsx';
-import { SiteFooter } from './components/SiteFooter.tsx';
 import { usePWAInstall, hasDismissedInstallThisSession, dismissInstallForSession } from './lib/pwaInstall.ts';
 import { showPwaNotification, syncAppBadgeCount } from './lib/pwaNotifications.ts';
 import { useUnreadChatCount } from './lib/unreadChats.ts';
@@ -1644,7 +1643,6 @@ export default function App() {
   // Modals state for Account Settings and Saved Items
   const [isSavedModalOpen, setIsSavedModalOpen] = useState(false);
   const [isProfilePageOpen, setIsProfilePageOpen] = useState(false);
-  const [profileInitialTab, setProfileInitialTab] = useState<'diary' | 'collections' | 'settings'>('diary');
   // Profile page is loaded into state (not React.lazy) so it always appears the moment its code arrives.
   const [ProfilePageComp, setProfilePageComp] = useState<React.ComponentType<any> | null>(null);
   useEffect(() => {
@@ -3305,62 +3303,6 @@ export default function App() {
               </ErrorBoundary>
             )}
             </Suspense>
-
-            <SiteFooter
-              isGuest={isGuestMode || !session}
-              onExploreSpots={() => {
-                navigateToTab('spots');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              onExploreEvents={() => {
-                setViewAllTitle('All Events');
-                setViewAllCategory('events');
-              }}
-              onExploreMovies={() => {
-                setViewAllTitle('Movies & Cinema');
-                setViewAllCategory('cinemas');
-              }}
-              onExploreOutings={() => {
-                navigateToTab('outings');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              onExploreYourNextMove={() => {
-                navigateToTab('home');
-                window.setTimeout(() => {
-                  window.dispatchEvent(new CustomEvent('rada:focus-your-next-move'));
-                }, 80);
-              }}
-              onSuggestSpot={() => requireAuth('suggest a spot', () => setIsSuggestSpotModalOpen(true))}
-              onUploadEvent={() =>
-                requireAuth('upload an event', () => {
-                  setEditingEvent(null);
-                  setCreateEventInitialTitle('');
-                  setIsCreateEventOpen(true);
-                })
-              }
-              onShareHangout={() =>
-                requireAuth('share a hangout', () => {
-                  setProfileInitialTab('diary');
-                  setIsProfilePageOpen(true);
-                })
-              }
-              onCreateAccount={() => {
-                if (!session || isGuestMode) {
-                  setAuthModalMessage('');
-                  setIsAuthModalOpen(true);
-                } else {
-                  setProfileInitialTab('settings');
-                  setIsProfilePageOpen(true);
-                }
-              }}
-              onOpenAbout={() => setActiveOverlay('aboutOverlay')}
-              onOpenHelpSupport={() => setActiveOverlay('helpSupportOverlay')}
-              onOpenContact={() => setActiveOverlay('contactOverlay')}
-              onOpenPrivacy={() => setActiveOverlay('legalPrivacyOverlay')}
-              onOpenTerms={() => setActiveOverlay('legalTermsOverlay')}
-              onOpenGuidelines={() => setActiveOverlay('legalGuidelinesOverlay')}
-              onOpenReporting={() => setActiveOverlay('legalReportingOverlay')}
-            />
             </div>
           </main>
 
@@ -3618,11 +3560,7 @@ export default function App() {
             <ErrorBoundary overlay fallbackTitle="Profile unavailable" onReset={() => setIsProfilePageOpen(false)}>
               {ProfilePageComp ? (
                 <ProfilePageComp
-                  onClose={() => {
-                    setIsProfilePageOpen(false);
-                    setProfileInitialTab('diary');
-                  }}
-                  initialTab={profileInitialTab}
+                  onClose={() => setIsProfilePageOpen(false)}
                   session={session}
                   currentUserProfile={currentUserProfile}
                   showToast={showToast}
