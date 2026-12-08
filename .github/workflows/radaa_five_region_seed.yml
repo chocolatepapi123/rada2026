@@ -1,0 +1,118 @@
+name: Radaa Five-Region Spot Seeder
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "start = enable and seed all five regions; continue = resume if enabled; stop = disable"
+        type: choice
+        options: [start, continue, stop]
+        default: start
+  schedule:
+    - cron: "17 */6 * * *"
+
+# One workflow at a time. The five regional jobs are deliberately serialized so
+# the existing rolling-24h seed_runs counters remain a genuinely shared quota.
+concurrency:
+  group: rada-seeder
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  stop:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'stop' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Turn off and verify the central kill switch
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python seeder/seed.py --stop
+
+  seed:
+    if: ${{ github.event_name == 'schedule' || inputs.action != 'stop' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        region:
+          - nairobi_west
+          - nairobi_north_east
+          - kiambu
+          - kajiado
+          - machakos
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: seeder/requirements.txt
+
+      - run: pip install -r seeder/requirements.txt
+
+      - name: Run regional worker
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE: ${{ secrets.R2_PUBLIC_BASE }}
+          TOTAL_SPOT_CAP: ${{ vars.TOTAL_SPOT_CAP }}
+          MAX_SPOTS_PER_ANCHOR: ${{ vars.MAX_SPOTS_PER_ANCHOR }}
+          MAX_PHOTOS: ${{ vars.MAX_PHOTOS }}
+          GROUPS: ${{ vars.GROUPS }}
+          GMAPS_DEPTH: ${{ vars.GMAPS_DEPTH }}
+          GMAPS_CONCURRENCY: ${{ vars.GMAPS_CONCURRENCY }}
+          DAILY_PLACE_CAP: ${{ vars.DAILY_PLACE_CAP }}
+          DAILY_PHOTO_CAP: ${{ vars.DAILY_PHOTO_CAP }}
+          MIN_RATING: ${{ vars.MIN_RATING }}
+          MIN_REVIEWS: ${{ vars.MIN_REVIEWS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTION="${{ inputs.action || 'continue' }}"
+          if [[ "$ACTION" == "start" ]]; then
+            python seeder/run_region.py "${{ matrix.region }}" --enable
+          else
+            python seeder/run_region.py "${{ matrix.region }}"
+          fi
+
+  chain:
+    needs: [seed]
+    if: ${{ needs.seed.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Check whether another five-region cycle is needed
+        id: check
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          DAILY_PLACE_CAP: ${{ vars.DAILY_PLACE_CAP }}
+          DAILY_PHOTO_CAP: ${{ vars.DAILY_PHOTO_CAP }}
+        run: python seeder/chain_check.py
+      - name: Queue next five-region cycle
+        if: steps.check.outputs.chain == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run seed.yml -R "${{ github.repository }}" --ref "${{ github.ref_name }}" -f action=continue
