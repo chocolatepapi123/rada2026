@@ -627,7 +627,7 @@ export interface OutingPlan {
   hostAvatar: string;
   hostHandle?: string;
   isHostVerified?: boolean;
-  spotId?: number;
+  spotId?: number | string;
   spotTitle: string;
   spotAddress?: string;
   spotImage?: string;

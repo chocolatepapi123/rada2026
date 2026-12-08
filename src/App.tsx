@@ -44,6 +44,12 @@ import {
   isOwnStatus
 } from './utils/statusLifecycle';
 import { REVIEW_DELETED_EVENT, removeReviewFromSpot } from './lib/reviewUtils';
+import {
+  applyRevokedAttendeeToOuting,
+  buildUpdateOutingPayload,
+  mapUpdatedOutingResponse,
+  type UpdateOutingDraft,
+} from './lib/outingManagement';
 import type { ModeratedContentKind } from './lib/moderation';
 
 import { fetchCinemaShowings, CINEMA_UPDATED_EVENT } from './lib/cinema.ts';
@@ -1509,6 +1515,90 @@ export default function App() {
 
     socials.refresh().catch(() => {});
     showToast('You left this outing.');
+  };
+
+  const handleRevokeOutingAttendee = async (
+    outingId: string,
+    attendeeUserId: string
+  ): Promise<void> => {
+    if (isDemoMode() && isDemoId(outingId)) {
+      setDemoOutings(prev =>
+        prev.map(o => (o.id === outingId ? applyRevokedAttendeeToOuting(o, attendeeUserId) : o))
+      );
+      showToast('Approval revoked.');
+      return;
+    }
+
+    await cloud.revokeOutingAttendee(outingId, attendeeUserId);
+
+    setOutings(prev => {
+      const updatedList = prev.map(o =>
+        o.id === outingId ? applyRevokedAttendeeToOuting(o, attendeeUserId) : o
+      );
+      writeJSON('rada_outings_cache', updatedList);
+      return updatedList;
+    });
+
+    await socials.refresh().catch(() => {});
+    cloud.fetchOutings().then(res => {
+      if (res) setOutings(res);
+    }).catch(() => {});
+    showToast('Approval revoked.');
+  };
+
+  const handleUpdateOuting = async (
+    original: OutingPlan,
+    draft: UpdateOutingDraft,
+    fallbackSpot?: SpotItem | null
+  ): Promise<OutingPlan> => {
+    const params = buildUpdateOutingPayload(original, draft);
+    if (!params) return original;
+
+    if (isDemoMode() && isDemoId(original.id)) {
+      const updatedDemo = mapUpdatedOutingResponse(null, original, fallbackSpot, draft);
+      setDemoOutings(prev => prev.map(o => (o.id === original.id ? updatedDemo : o)));
+      showToast('Outing updated.');
+      return updatedDemo;
+    }
+
+    const rpcData = await cloud.updateOuting(params);
+    const updatedOuting = mapUpdatedOutingResponse(rpcData, original, fallbackSpot, draft);
+
+    setOutings(prev => {
+      const updatedList = prev.map(o => (o.id === original.id ? updatedOuting : o));
+      writeJSON('rada_outings_cache', updatedList);
+      return updatedList;
+    });
+
+    socials.refresh().catch(() => {});
+    showToast('Outing updated.');
+    return updatedOuting;
+  };
+
+  const handleDeleteOuting = async (outingId: string): Promise<void> => {
+    if (isDemoMode() && isDemoId(outingId)) {
+      setDemoOutings(prev => prev.filter(o => o.id !== outingId));
+      showToast('Outing deleted.');
+      return;
+    }
+
+    await cloud.deleteOuting(outingId);
+
+    setOutings(prev => {
+      const updatedList = prev.filter(o => o.id !== outingId);
+      writeJSON('rada_outings_cache', updatedList);
+      return updatedList;
+    });
+
+    if (targetChatId === `grp-outing-${outingId}`) {
+      setTargetChatId(null);
+    }
+
+    await socials.refresh().catch(() => {});
+    cloud.fetchOutings().then(res => {
+      if (res) setOutings(res);
+    }).catch(() => {});
+    showToast('Outing deleted.');
   };
 
   const handleOpenOutingChat = async (outing: OutingPlan) => {
@@ -3269,6 +3359,9 @@ export default function App() {
                 onRequestJoin={handleRequestJoin}
                 onLeaveOuting={handleLeaveOuting}
                 onUpdateAttendeeStatus={handleUpdateAttendeeStatus}
+                onRevokeAttendee={handleRevokeOutingAttendee}
+                onUpdateOuting={handleUpdateOuting}
+                onDeleteOuting={handleDeleteOuting}
                 onOpenOutingChat={handleOpenOutingChat}
                 onOpenSpotDetails={(spot) => setSelectedSpotModal(spot)}
                 onViewUserProfile={(profile) => setViewingProfile(profile)}

@@ -25,9 +25,20 @@ import {
   Loader2,
   Bookmark,
   Navigation,
-  LogOut
+  LogOut,
+  Pencil,
+  Trash2,
+  Tag,
+  UserMinus,
+  AlertCircle
 } from 'lucide-react';
 import { OutingPlan, OutingAttendee, SpotItem, UserProfile } from '../types.ts';
+import {
+  isOutingHost,
+  normalizeOutingTags,
+  buildUpdateOutingPayload,
+  type UpdateOutingDraft,
+} from '../lib/outingManagement.ts';
 import { shareContent } from '../utils/shareUtils.ts';
 import { NearYouControl } from './NearYouControl';
 import { optimizedUrl } from '../lib/imageOptimizer';
@@ -302,6 +313,9 @@ interface OutingsTabProps {
   onRequestJoin: (outingId: string, attendee: OutingAttendee) => Promise<void>;
   onLeaveOuting?: (outingId: string, attendeeId: string) => Promise<void>;
   onUpdateAttendeeStatus?: (outingId: string, attendeeId: string, status: 'approved' | 'declined') => Promise<void>;
+  onRevokeAttendee?: (outingId: string, attendeeUserId: string) => Promise<void>;
+  onUpdateOuting?: (original: OutingPlan, draft: UpdateOutingDraft, fallbackSpot?: SpotItem | null) => Promise<OutingPlan>;
+  onDeleteOuting?: (outingId: string) => Promise<void>;
   onOpenOutingChat?: (outing: OutingPlan) => void;
   onOpenSpotDetails?: (spot: SpotItem) => void;
   onViewUserProfile?: (profile: UserProfile) => void;
@@ -315,6 +329,17 @@ const OUTING_BTN_SMALL_PRIMARY = 'h-9 rounded-full px-4 bg-[#E0533C] text-white 
 const OUTING_BTN_SMALL_SOFT = 'h-9 rounded-full px-4 bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 text-[12px] font-bold active:scale-[0.97] transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50';
 const OUTING_BTN_STATUS = 'min-h-[44px] rounded-2xl px-3 text-[13px] font-extrabold flex items-center justify-center gap-1.5';
 
+const OUTING_SUGGESTED_TAGS = [
+  'Chill',
+  'Music',
+  'Foodie',
+  'Outdoors',
+  'Coffee',
+  'Games',
+  'Date Spot',
+  'Afterwork',
+] as const;
+
 export const OutingsTab: React.FC<OutingsTabProps> = ({
   outings,
   spots: spotsProp,
@@ -327,6 +352,9 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
   onRequestJoin,
   onLeaveOuting,
   onUpdateAttendeeStatus,
+  onRevokeAttendee,
+  onUpdateOuting,
+  onDeleteOuting,
   onOpenOutingChat,
   onOpenSpotDetails,
   onViewUserProfile,
@@ -379,6 +407,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
     }
   };
   const [isHostModalOpen, setIsHostModalOpen] = useState(false);
+  const [editingOuting, setEditingOuting] = useState<OutingPlan | null>(null);
   const [selectedOutingDetail, setSelectedOutingDetail] = useState<OutingPlan | null>(null);
   // Host analytics: one view per outing and one profile view per host, per session.
   useEffect(() => {
@@ -389,11 +418,22 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
   const [managingOuting, setManagingOuting] = useState<OutingPlan | null>(null);
   const [isProcessingAction, setIsProcessingAction] = useState<string | null>(null);
 
-  // Keep managingOuting in sync with fresh outings array
+  // Revoke attendee approval confirmation state
+  const [revokeTarget, setRevokeTarget] = useState<{ outing: OutingPlan; attendee: OutingAttendee } | null>(null);
+  const [revokeBusy, setRevokeBusy] = useState(false);
+  const [revokeError, setRevokeError] = useState('');
+
+  // Delete outing confirmation state
+  const [outingPendingDelete, setOutingPendingDelete] = useState<OutingPlan | null>(null);
+  const [deleteOutingBusy, setDeleteOutingBusy] = useState(false);
+  const [deleteOutingError, setDeleteOutingError] = useState('');
+
+  // Keep managingOuting in sync with fresh outings array (strictly creator-only)
   const activeManagingOuting = useMemo(() => {
     if (!managingOuting) return null;
-    return outings.find(o => o.id === managingOuting.id) || managingOuting;
-  }, [outings, managingOuting]);
+    const synced = outings.find(o => o.id === managingOuting.id) || managingOuting;
+    return isOutingHost(synced, currentUserId) ? synced : null;
+  }, [outings, managingOuting, currentUserId]);
 
   // Hosts see how many people saved the outing they are managing (a number only, never who).
   useEffect(() => {
@@ -587,13 +627,94 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
   );
   const attendeeMax = attendeeCeiling(myPlan);
   useEffect(() => {
-    setMaxAttendees((prev) => clampAttendees(myPlan, prev));
-  }, [myPlan]);
+    if (!editingOuting) {
+      setMaxAttendees((prev) => clampAttendees(myPlan, prev));
+    }
+  }, [myPlan, editingOuting]);
   const outingLimitMessage = 'You cannot create another outing right now.';
   const accessType = 'open' as const; // every plan is open
   const [description, setDescription] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
+  const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+
+  const openCreateOutingModal = () => {
+    setEditingOuting(null);
+    setVenueMode('catalog');
+    setSelectedSpotId(spots[0]?.id ?? null);
+    setSelectedOutsideSpot(null);
+    setSpotSearchQuery('');
+    setCustomSpotTitle('');
+    setCustomSpotAddress('');
+    setCustomSpotCategory('restaurants');
+    setCustomSpotImage('');
+    setPlanDate(new Date().toISOString().slice(0, 10));
+    setPlanTime('18:00');
+    setMaxAttendees(clampAttendees(myPlan, 6));
+    setDescription('');
+    setSelectedTags([]);
+    setTagInput('');
+    setFormError('');
+    setIsHostModalOpen(true);
+  };
+
+  const openEditOutingModal = (plan: OutingPlan) => {
+    if (!isOutingHost(plan, currentUserId)) return;
+    setEditingOuting(plan);
+    setFormError('');
+    setTagInput('');
+    setPlanDate(plan.date || new Date().toISOString().slice(0, 10));
+    setPlanTime(plan.time || '18:00');
+    setMaxAttendees(Math.max(2, Number(plan.maxAttendees || 6)));
+    setDescription(plan.description || '');
+    setSelectedTags(normalizeOutingTags(plan.tags));
+    setSelectedOutsideSpot(null);
+    setSpotSearchQuery('');
+    if (plan.spotId != null && String(plan.spotId) !== '') {
+      setVenueMode('catalog');
+      setSelectedSpotId(plan.spotId);
+    } else {
+      setVenueMode('custom');
+      setCustomSpotTitle(plan.spotTitle || '');
+      setCustomSpotAddress(plan.spotAddress || '');
+      setCustomSpotCategory(plan.spotCategory || 'restaurants');
+      setCustomSpotImage(plan.spotImage || '');
+      setSelectedSpotId(spots[0]?.id ?? null);
+    }
+    setIsHostModalOpen(true);
+  };
+
+  const toggleOutingTag = (tag: string) => {
+    const clean = tag.trim();
+    if (!clean) return;
+    setSelectedTags((prev) => {
+      const exists = prev.some((t) => t.toLowerCase() === clean.toLowerCase());
+      if (exists) {
+        return prev.filter((t) => t.toLowerCase() !== clean.toLowerCase());
+      }
+      if (prev.length >= 8) {
+        showToast('You can add up to 8 tags.');
+        return prev;
+      }
+      return [...prev, clean];
+    });
+  };
+
+  const addCustomOutingTag = () => {
+    const clean = tagInput.trim().replace(/^#+/, '').slice(0, 28);
+    if (!clean) return;
+    setSelectedTags((prev) => {
+      if (prev.some((t) => t.toLowerCase() === clean.toLowerCase())) return prev;
+      if (prev.length >= 8) {
+        showToast('You can add up to 8 tags.');
+        return prev;
+      }
+      return [...prev, clean];
+    });
+    setTagInput('');
+  };
 
   // Dynamically extracted locations from active spots and outings database
   const dynamicLocations = useMemo(() => {
@@ -724,13 +845,26 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
   });
 
   const combinedHostSpots = useMemo(() => {
-    if (hostDbExtraSpots.length === 0) return filteredSpotsForHosting;
-    return [...filteredSpotsForHosting, ...hostDbExtraSpots].slice(0, 12);
-  }, [filteredSpotsForHosting, hostDbExtraSpots]);
+    const base = hostDbExtraSpots.length === 0
+      ? filteredSpotsForHosting
+      : [...filteredSpotsForHosting, ...hostDbExtraSpots].slice(0, 12);
+    if (selectedSpotId != null && !spotSearchQuery.trim()) {
+      const match = spots.find(s => String(s.id) === String(selectedSpotId));
+      if (match && !base.some(s => String(s.id) === String(match.id))) {
+        return [match, ...base];
+      }
+    }
+    return base;
+  }, [filteredSpotsForHosting, hostDbExtraSpots, selectedSpotId, spotSearchQuery, spots]);
 
   const selectedSpot = useMemo(() => {
     if (selectedOutsideSpot) return selectedOutsideSpot;
-    return combinedHostSpots.find(s => s.id === selectedSpotId) || spots.find(s => s.id === selectedSpotId) || combinedHostSpots[0] || spots[0];
+    return (
+      combinedHostSpots.find(s => String(s.id) === String(selectedSpotId)) ||
+      spots.find(s => String(s.id) === String(selectedSpotId)) ||
+      combinedHostSpots[0] ||
+      spots[0]
+    );
   }, [selectedOutsideSpot, combinedHostSpots, spots, selectedSpotId]);
 
   // Format date readable
@@ -760,10 +894,9 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
     );
   };
 
-  // Check user attendee status for a plan
+  // Check user attendee status for a plan (strictly use outing.hostId === currentUserId for host ownership)
   const getAttendeeStatus = (plan: OutingPlan): 'host' | 'joined' | 'pending' | 'none' => {
-    const effectiveUserId = currentUserId || currentUserProfile.handle || 'current-user';
-    if (plan.hostId === effectiveUserId || (!!currentUserProfile.handle && plan.hostHandle === currentUserProfile.handle)) {
+    if (isOutingHost(plan, currentUserId)) {
       return 'host';
     }
     const myAttendee = findMyAttendee(plan);
@@ -831,21 +964,23 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
     showToast('Join request sent to host! Pending approval');
   };
 
-  // Submit Host Plan Form
+  // Submit Host Plan Form (handles both Create and Edit)
   const handleSubmitPlan = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || isSubmitting) return;
+
     if (!isUserSignedIn && !currentUserId) {
       showToast('Please sign in or create an account to host a plan');
       onOpenAuth();
       return;
     }
 
-    if (!quota.allowed) {
+    if (!editingOuting && !quota.allowed) {
       showToast(outingLimitMessage);
       return;
     }
 
-    if (quota.attendeeCap !== null && Number(maxAttendees) > quota.attendeeCap) {
+    if (!editingOuting && quota.attendeeCap !== null && Number(maxAttendees) > quota.attendeeCap) {
       showToast(`Outings can have up to ${quota.attendeeCap} attendees.`);
       return;
     }
@@ -879,17 +1014,63 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
       return;
     }
 
+    submittingRef.current = true;
     setIsSubmitting(true);
+    setFormError('');
     try {
       let resolvedSpot = selectedSpot;
       if (!isCustom && selectedSpot?.isOutsidePlace) {
         const res = await persistOutsideSpot(selectedSpot);
         if (!res.uuid) {
-          showToast(res.error || 'Could not save this place. Please try again.');
-          setIsSubmitting(false);
+          const msg = res.error || 'Could not save this place. Please try again.';
+          setFormError(msg);
+          showToast(msg, { type: 'error' });
           return;
         }
         resolvedSpot = res.spot;
+      }
+
+      if (editingOuting) {
+        if (!isOutingHost(editingOuting, currentUserId) || !onUpdateOuting) {
+          throw new Error('Only the outing creator can edit this outing.');
+        }
+
+        const draft: UpdateOutingDraft = {
+          date: planDate,
+          time: planTime,
+          description: description.trim(),
+          maxAttendees: Number(maxAttendees),
+          spotId: !isCustom && resolvedSpot?.id != null ? resolvedSpot.id : editingOuting.spotId,
+          tags: normalizeOutingTags(selectedTags),
+        };
+
+        const diff = buildUpdateOutingPayload(editingOuting, draft);
+        if (!diff) {
+          showToast('No changes to save.');
+          setIsHostModalOpen(false);
+          setEditingOuting(null);
+          return;
+        }
+
+        const updatedOuting = await onUpdateOuting(
+          editingOuting,
+          draft,
+          !isCustom ? resolvedSpot : null
+        );
+
+        setSelectedOutingDetail((prev) =>
+          prev && prev.id === updatedOuting.id ? updatedOuting : prev
+        );
+        setManagingOuting((prev) =>
+          prev && prev.id === updatedOuting.id ? updatedOuting : prev
+        );
+        setIsHostModalOpen(false);
+        setEditingOuting(null);
+        setDescription('');
+        setSelectedTags([]);
+        setTagInput('');
+        setSelectedOutsideSpot(null);
+        return;
       }
 
       const spotTitle = isCustom ? customSpotTitle.trim() : resolvedSpot.title;
@@ -917,7 +1098,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
         currentAttendeesCount: 1, // host
         description: description.trim(),
         accessType,
-        tags: Array.from(new Set(selectedTags.filter(t => !GENERIC_PLAN_TAGS.includes(t)))),
+        tags: normalizeOutingTags(selectedTags),
         status: 'active',
         createdAt: new Date().toISOString(),
         attendees: []
@@ -927,14 +1108,19 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
       showToast(`Outing Plan "${spotTitle}" Published!`);
       setIsHostModalOpen(false);
       setDescription('');
+      setSelectedTags([]);
+      setTagInput('');
       setCustomSpotTitle('');
       setCustomSpotAddress('');
       setCustomSpotImage('');
       setSelectedOutsideSpot(null);
       setVenueMode('catalog');
     } catch (err: any) {
-      showToast(err?.message || 'Could not publish outing plan');
+      const msg = err?.message || (editingOuting ? 'Could not update outing.' : 'Could not publish outing plan');
+      setFormError(msg);
+      showToast(msg, { type: 'error' });
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -970,7 +1156,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                 showToast(outingLimitMessage);
                 return;
               }
-              setIsHostModalOpen(true);
+              openCreateOutingModal();
             }}
             className="px-4 py-2.5 rounded-2xl bg-[#E0533C] hover:bg-orange-700 text-white text-xs font-black shadow-md shadow-orange-500/20 transition flex items-center gap-1.5 cursor-pointer active:scale-95 shrink-0"
           >
@@ -1152,15 +1338,48 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                   </button>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => handleToggleSave(plan, e)}
-                    aria-label={savedIds.has(plan.id) ? 'Remove from saved' : 'Save outing'}
-                    aria-pressed={savedIds.has(plan.id)}
-                    className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-[#E0533C] transition cursor-pointer"
-                  >
-                    <Bookmark className={`w-4 h-4 ${savedIds.has(plan.id) ? 'fill-[#E0533C] text-[#E0533C]' : ''}`} />
-                  </button>
+                    {attendeeStatus === 'host' && (
+                      <>
+                        {onUpdateOuting && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditOutingModal(plan);
+                            }}
+                            aria-label="Edit outing"
+                            title="Edit outing"
+                            className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-[#E0533C] transition cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {onDeleteOuting && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteOutingError('');
+                              setOutingPendingDelete(plan);
+                            }}
+                            aria-label="Delete outing"
+                            title="Delete outing"
+                            className="w-8 h-8 rounded-full flex items-center justify-center bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/70 transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => handleToggleSave(plan, e)}
+                      aria-label={savedIds.has(plan.id) ? 'Remove from saved' : 'Save outing'}
+                      aria-pressed={savedIds.has(plan.id)}
+                      className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-[#E0533C] transition cursor-pointer"
+                    >
+                      <Bookmark className={`w-4 h-4 ${savedIds.has(plan.id) ? 'fill-[#E0533C] text-[#E0533C]' : ''}`} />
+                    </button>
                   </div>
                 </div>
 
@@ -1322,7 +1541,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
             )}
             <button
               type="button"
-              onClick={() => setIsHostModalOpen(true)}
+              onClick={openCreateOutingModal}
               className="px-4 py-2 bg-[#E0533C] hover:bg-orange-700 text-white font-bold rounded-xl text-xs shadow-sm transition inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 stroke-[3]" />
@@ -1344,15 +1563,26 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#E0533C] shrink-0" />
-                    <h3 className="text-[22px] font-black leading-tight tracking-tight">Host a plan</h3>
+                    <h3 className="text-[22px] font-black leading-tight tracking-tight">
+                      {editingOuting ? 'Edit outing' : 'Host a plan'}
+                    </h3>
                   </div>
-                  <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1">Pick a spot, set the time and let people join.</p>
+                  <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1">
+                    {editingOuting
+                      ? 'Update the spot, schedule, capacity or vibe tags.'
+                      : 'Pick a spot, set the time and let people join.'}
+                  </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsHostModalOpen(false)}
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setIsHostModalOpen(false);
+                    setEditingOuting(null);
+                    setFormError('');
+                  }}
                   aria-label="Close"
-                  className="w-9 h-9 shrink-0 rounded-full bg-slate-100 dark:bg-white/[0.08] flex items-center justify-center active:scale-95 transition cursor-pointer"
+                  className="w-9 h-9 shrink-0 rounded-full bg-slate-100 dark:bg-white/[0.08] flex items-center justify-center active:scale-95 transition cursor-pointer disabled:opacity-50"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1369,22 +1599,24 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                     <MapPin className="w-3.5 h-3.5 text-[#E0533C]" />Where
                   </p>
 
-                  <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-white/[0.06]">
-                    <button
-                      type="button"
-                      onClick={() => setVenueMode('catalog')}
-                      className={`h-9 rounded-xl text-[12px] font-extrabold transition cursor-pointer ${venueMode === 'catalog' ? 'bg-white dark:bg-[#1C1A1E] text-[#E0533C] shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}
-                    >
-                      Browse spots
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVenueMode('custom')}
-                      className={`h-9 rounded-xl text-[12px] font-extrabold transition cursor-pointer flex items-center justify-center gap-1 ${venueMode === 'custom' ? 'bg-white dark:bg-[#1C1A1E] text-[#E0533C] shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}
-                    >
-                      <Plus className="w-3.5 h-3.5 stroke-[3]" />Custom venue
-                    </button>
-                  </div>
+                  {(!editingOuting || editingOuting.spotId == null) && (
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-white/[0.06]">
+                      <button
+                        type="button"
+                        onClick={() => setVenueMode('catalog')}
+                        className={`h-9 rounded-xl text-[12px] font-extrabold transition cursor-pointer ${venueMode === 'catalog' ? 'bg-white dark:bg-[#1C1A1E] text-[#E0533C] shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}
+                      >
+                        Browse spots
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVenueMode('custom')}
+                        className={`h-9 rounded-xl text-[12px] font-extrabold transition cursor-pointer flex items-center justify-center gap-1 ${venueMode === 'custom' ? 'bg-white dark:bg-[#1C1A1E] text-[#E0533C] shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}
+                      >
+                        <Plus className="w-3.5 h-3.5 stroke-[3]" />Custom venue
+                      </button>
+                    </div>
+                  )}
 
                   {venueMode === 'catalog' ? (
                     <div className="space-y-3">
@@ -1411,7 +1643,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
 
                       <div className="flex gap-2.5 overflow-x-auto hide-scrollbar -mx-5 px-5 py-1 snap-x">
                         {combinedHostSpots.map((spot) => {
-                          const isSelected = !selectedOutsideSpot && selectedSpotId === spot.id;
+                          const isSelected = !selectedOutsideSpot && String(selectedSpotId) === String(spot.id);
                           return (
                             <button
                               type="button"
@@ -1507,17 +1739,33 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                         <p className="text-[12px] text-slate-500 dark:text-slate-400 min-w-0 truncate">
                           Selected: <span className="font-extrabold text-slate-800 dark:text-slate-100">{selectedSpot?.title}</span>{selectedSpot?.neighborhood ? ` · ${selectedSpot.neighborhood}` : ''}
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVenueMode('custom');
-                            if (spotSearchQuery.trim()) setCustomSpotTitle(spotSearchQuery.trim());
-                          }}
-                          className="text-[12px] font-extrabold text-[#E0533C] shrink-0 cursor-pointer"
-                        >
-                          Not listed? Add it
-                        </button>
+                        {!editingOuting && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVenueMode('custom');
+                              if (spotSearchQuery.trim()) setCustomSpotTitle(spotSearchQuery.trim());
+                            }}
+                            className="text-[12px] font-extrabold text-[#E0533C] shrink-0 cursor-pointer"
+                          >
+                            Not listed? Add it
+                          </button>
+                        )}
                       </div>
+                    </div>
+                  ) : editingOuting ? (
+                    <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/10 p-4 space-y-2">
+                      <p className="text-[13px] font-extrabold text-slate-900 dark:text-slate-100">
+                        {editingOuting.spotTitle}
+                      </p>
+                      {editingOuting.spotAddress && (
+                        <p className="text-[12px] text-slate-500 dark:text-slate-400">
+                          {editingOuting.spotAddress}
+                        </p>
+                      )}
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Switch to &ldquo;Browse spots&rdquo; above if you want to move this outing to a RADAA spot.
+                      </p>
                     </div>
                   ) : (
                     <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/10 p-4 space-y-4">
@@ -1674,7 +1922,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                       <input
                         type="range"
                         min={2}
-                        max={attendeeMax}
+                        max={editingOuting ? Math.max(attendeeMax, editingOuting.maxAttendees) : attendeeMax}
                         value={maxAttendees}
                         onChange={(e) => setMaxAttendees(parseInt(e.target.value, 10))}
                         className="flex-1 accent-[#E0533C]"
@@ -1682,7 +1930,14 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                       <button
                         type="button"
                         aria-label="More attendees"
-                        onClick={() => setMaxAttendees(prev => Math.min(attendeeMax, prev + 1))}
+                        onClick={() =>
+                          setMaxAttendees((prev) =>
+                            Math.min(
+                              editingOuting ? Math.max(attendeeMax, editingOuting.maxAttendees) : attendeeMax,
+                              prev + 1
+                            )
+                          )
+                        }
                         className="w-9 h-9 shrink-0 rounded-full bg-white dark:bg-white/[0.08] shadow-sm text-slate-700 dark:text-slate-200 font-black text-base flex items-center justify-center active:scale-95 transition cursor-pointer"
                       >
                         +
@@ -1706,26 +1961,122 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                   />
                 </section>
 
-                <TemplatePicker
-                  userId={currentUserId}
-                  current={{ spotId: selectedSpotId, description, maxAttendees, accessType, tags: selectedTags }}
-                  onApply={(d) => {
-                    if (d.spotId != null) setSelectedSpotId(d.spotId);
-                    if (typeof d.description === 'string') setDescription(d.description);
-                    if (typeof d.maxAttendees === 'number') setMaxAttendees(clampAttendees(myPlan, d.maxAttendees));
-                    if (Array.isArray(d.tags)) setSelectedTags(d.tags);
-                  }}
-                />
+                {/* Tags */}
+                <section className="space-y-3">
+                  <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    <Tag className="w-3.5 h-3.5 text-[#E0533C]" />Tags
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {OUTING_SUGGESTED_TAGS.map((tag) => {
+                      const active = selectedTags.some((t) => t.toLowerCase() === tag.toLowerCase());
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => toggleOutingTag(tag)}
+                          className={`px-3 py-1.5 rounded-full text-[12px] font-bold border transition cursor-pointer ${
+                            active
+                              ? 'bg-[#E0533C] border-[#E0533C] text-white'
+                              : 'bg-slate-50 dark:bg-white/[0.04] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-[#E0533C]/50'
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedTags.some(
+                    (t) => !OUTING_SUGGESTED_TAGS.some((s) => s.toLowerCase() === t.toLowerCase())
+                  ) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedTags
+                        .filter((t) => !OUTING_SUGGESTED_TAGS.some((s) => s.toLowerCase() === t.toLowerCase()))
+                        .map((tag) => (
+                          <span
+                            key={tag}
+                            className="inline-flex items-center gap-1 pl-3 pr-2 py-1 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[12px] font-extrabold"
+                          >
+                            <span>#{tag}</span>
+                            <button
+                              type="button"
+                              aria-label={`Remove tag ${tag}`}
+                              onClick={() => toggleOutingTag(tag)}
+                              className="p-0.5 hover:opacity-75 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                    </div>
+                  )}
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addCustomOutingTag();
+                        }
+                      }}
+                      placeholder="Add custom tag (e.g. Jazz, Rooftop)"
+                      maxLength={28}
+                      className="flex-1 min-w-0 rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] px-3.5 py-2.5 text-[13px] font-semibold outline-none focus:border-[#E0533C] focus:ring-2 focus:ring-[#E0533C]/15 transition"
+                    />
+                    <button
+                      type="button"
+                      disabled={!tagInput.trim()}
+                      onClick={addCustomOutingTag}
+                      className="px-4 rounded-2xl bg-slate-100 dark:bg-white/[0.08] text-slate-800 dark:text-slate-100 text-[12px] font-extrabold disabled:opacity-40 cursor-pointer"
+                    >
+                      Add
+                    </button>
+                  </div>
+                </section>
+
+                {!editingOuting && (
+                  <TemplatePicker
+                    userId={currentUserId}
+                    current={{ spotId: selectedSpotId, description, maxAttendees, accessType, tags: selectedTags }}
+                    onApply={(d) => {
+                      if (d.spotId != null) setSelectedSpotId(d.spotId);
+                      if (typeof d.description === 'string') setDescription(d.description);
+                      if (typeof d.maxAttendees === 'number') setMaxAttendees(clampAttendees(myPlan, d.maxAttendees));
+                      if (Array.isArray(d.tags)) setSelectedTags(d.tags);
+                    }}
+                  />
+                )}
               </div>
 
               {/* Sticky footer */}
               <div
-                className="shrink-0 px-5 pt-3 border-t border-slate-100 dark:border-white/10 bg-white dark:bg-[#1C1A1E]"
+                className="shrink-0 px-5 pt-3 border-t border-slate-100 dark:border-white/10 bg-white dark:bg-[#1C1A1E] space-y-2.5"
                 style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
               >
+                {formError && (
+                  <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{formError}</span>
+                  </div>
+                )}
                 <button type="submit" disabled={isSubmitting} className={`${OUTING_BTN_PRIMARY} w-full`}>
-                  <CalendarPlus className="w-4 h-4 stroke-[2.5]" />
-                  <span>{isSubmitting ? 'Publishing...' : 'Publish plan'}</span>
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : editingOuting ? (
+                    <Pencil className="w-4 h-4 stroke-[2.5]" />
+                  ) : (
+                    <CalendarPlus className="w-4 h-4 stroke-[2.5]" />
+                  )}
+                  <span>
+                    {isSubmitting
+                      ? editingOuting
+                        ? 'Saving...'
+                        : 'Publishing...'
+                      : editingOuting
+                        ? 'Save changes'
+                        : 'Publish plan'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -1815,6 +2166,20 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                   </div>
                 )}
 
+                {/* Tags */}
+                {Array.isArray(plan.tags) && normalizeOutingTags(plan.tags).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {normalizeOutingTags(plan.tags).map((tag) => (
+                      <span
+                        key={tag}
+                        className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 text-[11px] font-bold"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 {/* Who is going */}
                 <div>
                   <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">Going ({joined.length + 1})</p>
@@ -1891,6 +2256,33 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                     </button>
                   )}
                 </div>
+                {status === 'host' && (onUpdateOuting || onDeleteOuting) && (
+                  <div className="flex items-stretch gap-2">
+                    {onUpdateOuting && (
+                      <button
+                        type="button"
+                        onClick={() => openEditOutingModal(plan)}
+                        className={`${OUTING_BTN_SOFT} flex-1`}
+                      >
+                        <Pencil className="w-4 h-4 text-[#E0533C]" />
+                        <span>Edit outing</span>
+                      </button>
+                    )}
+                    {onDeleteOuting && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteOutingError('');
+                          setOutingPendingDelete(plan);
+                        }}
+                        className="min-h-[44px] rounded-2xl px-3 flex-1 bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/20 text-[13px] font-bold active:scale-[0.98] transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span>Delete outing</span>
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-stretch gap-2">
                   <button type="button" onClick={() => handleShareOutingLink(plan)} className={`${OUTING_BTN_SOFT} flex-1`}>
                     <Share2 className="w-4 h-4 text-[#E0533C]" /><span>Share plan</span>
@@ -2134,7 +2526,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                       {confirmedList.map((att) => (
                         <div
                           key={att.id}
-                          className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between"
+                          className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2"
                         >
                           <button
                             type="button"
@@ -2154,10 +2546,26 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                               <span className="text-[10px] text-slate-400 truncate block">{att.userHandle || '@explorer'}</span>
                             </div>
                           </button>
-                          <span className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[10px] font-extrabold tracking-wide shrink-0">
-                            <Check className="w-3 h-3 stroke-[3]" />
-                            Approved
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full bg-[#E0533C]/10 text-[#E0533C] text-[10px] font-extrabold tracking-wide">
+                              <Check className="w-3 h-3 stroke-[3]" />
+                              Approved
+                            </span>
+                            {onRevokeAttendee && att.userId && (
+                              <button
+                                type="button"
+                                disabled={revokeBusy && revokeTarget?.attendee.id === att.id}
+                                onClick={() => {
+                                  setRevokeError('');
+                                  setRevokeTarget({ outing: activeManagingOuting, attendee: att });
+                                }}
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/20 text-[10px] font-extrabold transition cursor-pointer disabled:opacity-50"
+                              >
+                                <UserMinus className="w-3 h-3" />
+                                <span>Revoke approval</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -2186,6 +2594,226 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                 className="py-3 px-4 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-2xl transition cursor-pointer text-xs"
               >
                 Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          REVOKE APPROVAL CONFIRMATION DIALOG
+          ========================================================================= */}
+      {revokeTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="revoke-attendee-dialog-title"
+          className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => {
+            if (!revokeBusy) {
+              setRevokeTarget(null);
+              setRevokeError('');
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <UserMinus className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="revoke-attendee-dialog-title" className="text-sm font-black text-slate-900 dark:text-white">
+                    Revoke approval?
+                  </h3>
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
+                    {revokeTarget.attendee.userHandle || revokeTarget.attendee.userName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={revokeBusy}
+                aria-label="Close"
+                onClick={() => {
+                  setRevokeTarget(null);
+                  setRevokeError('');
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 flex items-center justify-center cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              <span className="font-bold text-slate-900 dark:text-white">
+                {revokeTarget.attendee.userHandle || revokeTarget.attendee.userName}
+              </span>{' '}
+              will be moved back to pending for <span className="font-bold text-slate-900 dark:text-white">{revokeTarget.outing.spotTitle}</span> and will lose approved access to the group chat.
+            </p>
+
+            {revokeError && (
+              <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-3 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{revokeError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={revokeBusy}
+                onClick={() => {
+                  setRevokeTarget(null);
+                  setRevokeError('');
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={revokeBusy}
+                onClick={async () => {
+                  if (!onRevokeAttendee || revokeBusy) return;
+                  setRevokeBusy(true);
+                  setRevokeError('');
+                  try {
+                    await onRevokeAttendee(revokeTarget.outing.id, revokeTarget.attendee.userId);
+                    setRevokeTarget(null);
+                  } catch (err: any) {
+                    const msg = err?.message || 'Could not revoke approval. Please try again.';
+                    setRevokeError(msg);
+                    showToast(msg, { type: 'error' });
+                  } finally {
+                    setRevokeBusy(false);
+                  }
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {revokeBusy ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Revoking...</span>
+                  </>
+                ) : (
+                  <span>Revoke approval</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          DELETE OUTING CONFIRMATION DIALOG
+          ========================================================================= */}
+      {outingPendingDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-outing-dialog-title"
+          className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => {
+            if (!deleteOutingBusy) {
+              setOutingPendingDelete(null);
+              setDeleteOutingError('');
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="delete-outing-dialog-title" className="text-sm font-black text-slate-900 dark:text-white">
+                    Delete outing?
+                  </h3>
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
+                    {outingPendingDelete.spotTitle}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deleteOutingBusy}
+                aria-label="Close"
+                onClick={() => {
+                  setOutingPendingDelete(null);
+                  setDeleteOutingError('');
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 flex items-center justify-center cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Deleting <span className="font-bold text-slate-900 dark:text-white">{outingPendingDelete.spotTitle}</span> will permanently remove this outing and all of its participants. This cannot be undone.
+            </p>
+
+            {deleteOutingError && (
+              <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-3 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{deleteOutingError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={deleteOutingBusy}
+                onClick={() => {
+                  setOutingPendingDelete(null);
+                  setDeleteOutingError('');
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteOutingBusy}
+                onClick={async () => {
+                  if (!onDeleteOuting || deleteOutingBusy) return;
+                  const targetId = outingPendingDelete.id;
+                  setDeleteOutingBusy(true);
+                  setDeleteOutingError('');
+                  try {
+                    await onDeleteOuting(targetId);
+                    setOutingPendingDelete(null);
+                    setSelectedOutingDetail((prev) => (prev && prev.id === targetId ? null : prev));
+                    setManagingOuting((prev) => (prev && prev.id === targetId ? null : prev));
+                    if (editingOuting && editingOuting.id === targetId) {
+                      setIsHostModalOpen(false);
+                      setEditingOuting(null);
+                    }
+                  } catch (err: any) {
+                    const msg = err?.message || 'Could not delete this outing. Please try again.';
+                    setDeleteOutingError(msg);
+                    showToast(msg, { type: 'error' });
+                  } finally {
+                    setDeleteOutingBusy(false);
+                  }
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {deleteOutingBusy ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <span>Delete outing</span>
+                )}
               </button>
             </div>
           </div>

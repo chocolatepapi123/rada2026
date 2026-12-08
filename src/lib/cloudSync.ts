@@ -8,6 +8,12 @@ import { logPlatformEvent } from './platformAnalytics';
 import { unlockMessageText } from './systemMessage';
 import { mapOfferRow, isOfferActive } from './offers';
 import { executeDeleteMyReview, type DeleteMyReviewResult } from './reviewUtils';
+import {
+  executeRevokeOutingAttendee,
+  executeUpdateOuting,
+  executeDeleteOuting,
+  type UpdateOutingRpcParams,
+} from './outingManagement';
 
 
 export type ListingKind = 'spot' | 'event' | 'offer';
@@ -2009,7 +2015,11 @@ export async function fetchOutings(): Promise<OutingPlan[] | null> {
       .select('*')
       .order('created_at', { ascending: false });
 
-    if (!outingsError && outingsData && outingsData.length > 0) {
+    if (!outingsError && outingsData) {
+      if (outingsData.length === 0) {
+        try { localStorage.setItem(OUTINGS_LOCAL_KEY, JSON.stringify([])); } catch {}
+        return [];
+      }
       const outingIds = outingsData.map(o => o.id);
       const { data: attendeesData } = await supabase
         .from('outing_attendees')
@@ -2057,7 +2067,7 @@ export async function fetchOutings(): Promise<OutingPlan[] | null> {
           date: row.date || d.date || '2026-10-24',
           time: row.time || d.time || '18:00',
           maxAttendees: Number(row.max_attendees || d.maxAttendees || 6),
-          currentAttendeesCount: attList.filter((a: any) => a.status === 'joined').length + 1,
+          currentAttendeesCount: attList.filter((a: any) => a.status === 'joined' || a.status === 'approved').length + 1,
           description: row.description || d.description || '',
           accessType: 'open',
           tags: (row.tags || d.tags || []).filter((t: string) => !['All Plans', 'Group Hangouts', 'Singles Only', 'Open Plan'].includes(t)),
@@ -2331,6 +2341,30 @@ export async function leaveOuting(
   } catch (err: any) {
     return { error: err?.message || String(err) };
   }
+}
+
+export async function revokeOutingAttendee(
+  outingId: string,
+  attendeeUserId: string
+): Promise<any> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Could not connect to server. Please try again.');
+  }
+  return executeRevokeOutingAttendee(supabase as any, outingId, attendeeUserId);
+}
+
+export async function updateOuting(params: UpdateOutingRpcParams): Promise<any> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Could not connect to server. Please try again.');
+  }
+  return executeUpdateOuting(supabase as any, params);
+}
+
+export async function deleteOuting(outingId: string): Promise<any> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Could not connect to server. Please try again.');
+  }
+  return executeDeleteOuting(supabase as any, outingId);
 }
 
 /**
