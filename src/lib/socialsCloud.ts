@@ -227,22 +227,26 @@ export async function sendMessage(
   msg: OutgoingMessage
 ): Promise<{ row: any | null; error: string | null }> {
   if (!isCloudReady()) return { row: null, error: 'You are offline. Try again when you are back online.' };
-  const { data, error } = await supabase
-    .from('messages')
-    .insert({
-      conversation_id: conversationId,
-      client_id: msg.clientId || `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      sender_id: myId,
-      sender_handle: cleanHandle(myHandle),
-      kind: msg.kind,
-      content: msg.content || '',
-      media: msg.media || null,
-      reply_to: msg.replyTo || null,
-    })
-    .select('*')
-    .single();
-  if (error) return { row: null, error: error.message };
-  return { row: data, error: null };
+  try {
+    const { data, error } = await supabase
+      .from('messages')
+      .insert({
+        conversation_id: conversationId,
+        client_id: msg.clientId || `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        sender_id: myId,
+        sender_handle: cleanHandle(myHandle),
+        kind: msg.kind,
+        content: msg.content || '',
+        media: msg.media || null,
+        reply_to: msg.replyTo || null,
+      })
+      .select('*')
+      .single();
+    if (error) return { row: null, error: error.message };
+    return { row: data, error: null };
+  } catch (err: any) {
+    return { row: null, error: err?.message || 'Message failed to send' };
+  }
 }
 
 export async function editMessageRow(
@@ -252,23 +256,27 @@ export async function editMessageRow(
 ): Promise<{ row: any | null; error: string | null }> {
   if (!isCloudReady()) return { row: null, error: 'You are offline.' };
 
-  const { data, error } = await supabase
-    .from('messages')
-    .update({ content: newContent })
-    .eq('id', messageId)
-    .eq('sender_id', myId)
-    .select('*')
-    .maybeSingle();
+  try {
+    const { data, error } = await supabase
+      .from('messages')
+      .update({ content: newContent })
+      .eq('id', messageId)
+      .eq('sender_id', myId)
+      .select('*')
+      .maybeSingle();
 
-  if (error) return { row: null, error: error.message };
-  if (!data) {
-    return {
-      row: null,
-      error: "Couldn't save your edit. Messages can only be edited within 10 minutes of sending.",
-    };
+    if (error) return { row: null, error: error.message };
+    if (!data) {
+      return {
+        row: null,
+        error: "Couldn't save your edit. Messages can only be edited within 10 minutes of sending.",
+      };
+    }
+
+    return { row: data, error: null };
+  } catch (err: any) {
+    return { row: null, error: err?.message || "Couldn't save your edit." };
   }
-
-  return { row: data, error: null };
 }
 
 export async function deleteMessagesForEveryoneRows(

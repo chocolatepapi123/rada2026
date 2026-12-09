@@ -637,6 +637,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     setSelectedMsgIds([]);
 
     let sentCount = 0;
+    let firstErr: string | null = null;
     for (const chatId of targetIds) {
       for (const m of msgsToSend) {
         if (m.photos && m.photos.length > 0) {
@@ -646,6 +647,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             media: { photos: m.photos },
           });
           if (!err) sentCount += 1;
+          else if (!firstErr) firstErr = err;
         } else if (m.audioUrl) {
           const err = await onSendMessage(chatId, {
             kind: 'voice',
@@ -653,6 +655,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             media: { url: m.audioUrl, duration: m.audioDuration || 0 },
           });
           if (!err) sentCount += 1;
+          else if (!firstErr) firstErr = err;
         } else if (m.videoUrl || m.videoNoteUrl) {
           const err = await onSendMessage(chatId, {
             kind: m.videoNoteUrl ? 'video_note' : 'video',
@@ -660,13 +663,18 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
             media: { url: m.videoNoteUrl || m.videoUrl, duration: m.videoDuration || 0 },
           });
           if (!err) sentCount += 1;
+          else if (!firstErr) firstErr = err;
         } else {
           const body = m.text || (m.dateInvite ? `Date invitation: ${m.dateInvite.spotTitle} (${m.dateInvite.date} at ${m.dateInvite.time})` : '');
           if (!body) continue;
           const err = await onSendMessage(chatId, { kind: 'text', content: body });
           if (!err) sentCount += 1;
+          else if (!firstErr) firstErr = err;
         }
       }
+    }
+    if (firstErr) {
+      showToast(friendlySendError(firstErr), { type: 'error' });
     }
     if (sentCount > 0) {
       showToast(`Forwarded to ${targetIds.length} chat${targetIds.length > 1 ? 's' : ''}`);
@@ -688,7 +696,9 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
         try {
           const err = await onEditMessage(activeChat.id, targetId, trimmed);
           if (err) {
-            showToast(err, { type: 'error' });
+            const msg = friendlySendError(err);
+            setSendErrorBanner(msg);
+            showToast(msg, { type: 'error' });
             return;
           }
         } finally {
@@ -711,6 +721,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     const chatId = activeChat.id;
     const text = chatInputText.trim();
     const photos = attachedPhotos;
+    const replySnapshot = replyingTo;
     const reply = replyPayload();
     setChatInputText('');
     setAttachedPhotos([]);
@@ -722,7 +733,8 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       const err = await onSendMessage(chatId, { kind: 'text', content: text, replyTo: reply });
       if (err) {
         const msg = friendlySendError(err);
-        setChatInputText(text);
+        setChatInputText(prev => prev || text);
+        if (replySnapshot) setReplyingTo(prev => prev ?? replySnapshot);
         setSendErrorBanner(msg);
         showToast(msg, { type: 'error' });
       }
@@ -767,14 +779,21 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       updateProgress(100);
       const err = await onSendMessage(chatId, { kind: 'photo', content: text, media: { photos: urls }, replyTo: reply });
       if (err) {
-        setChatInputText(text);
-        setAttachedPhotos(photos);
-        showToast(friendlySendError(err), { type: 'error' });
+        const msg = friendlySendError(err);
+        setChatInputText(prev => prev || text);
+        setAttachedPhotos(prev => (prev.length > 0 ? prev : photos));
+        if (replySnapshot) setReplyingTo(prev => prev ?? replySnapshot);
+        setSendErrorBanner(msg);
+        showToast(msg, { type: 'error' });
       }
-    } catch {
-      setChatInputText(text);
-      setAttachedPhotos(photos);
-      showToast("Couldn't upload your photos. Please try again.", { type: 'error' });
+    } catch (ex: any) {
+      const raw = ex instanceof Error && ex.message && ex.message !== 'upload' ? ex.message : '';
+      const msg = raw ? friendlySendError(raw) : "Couldn't upload your photos. Please try again.";
+      setChatInputText(prev => prev || text);
+      setAttachedPhotos(prev => (prev.length > 0 ? prev : photos));
+      if (replySnapshot) setReplyingTo(prev => prev ?? replySnapshot);
+      setSendErrorBanner(msg);
+      showToast(msg, { type: 'error' });
     } finally {
       setUploadingMedia(prev => prev.filter(u => u.id !== uploadId));
       setIsSending(false);
@@ -804,8 +823,10 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     const chatId = activeChat.id;
     const uploadId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const previewUrl = (kind === 'video' || kind === 'video_note') ? URL.createObjectURL(blob) : undefined;
+    const replySnapshot = replyingTo;
     const reply = replyPayload();
     setReplyingTo(null);
+    setSendErrorBanner(null);
     setIsSending(true);
     setUploadingMedia(prev => [
       ...prev,
@@ -830,7 +851,12 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
         }
       );
       if (!up.url) {
-        showToast("Couldn't upload that. Please try again.", { type: 'error' });
+        const msg = up.error && up.error !== 'upload'
+          ? friendlySendError(up.error)
+          : "Couldn't upload that. Please try again.";
+        if (replySnapshot) setReplyingTo(prev => prev ?? replySnapshot);
+        setSendErrorBanner(msg);
+        showToast(msg, { type: 'error' });
         return;
       }
       const err = await onSendMessage(chatId, {
@@ -839,7 +865,12 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
         media: { url: up.url, duration: extra.duration },
         replyTo: reply,
       });
-      if (err) showToast(friendlySendError(err), { type: 'error' });
+      if (err) {
+        const msg = friendlySendError(err);
+        if (replySnapshot) setReplyingTo(prev => prev ?? replySnapshot);
+        setSendErrorBanner(msg);
+        showToast(msg, { type: 'error' });
+      }
     } finally {
       setUploadingMedia(prev => prev.filter(u => u.id !== uploadId));
       if (previewUrl) {
@@ -1036,7 +1067,11 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       kind: 'text',
       content: `Date accepted: ${d.spotTitle} on ${d.date} at ${d.time}`,
     });
-    if (err) showToast(friendlySendError(err), { type: 'error' });
+    if (err) {
+      const msg = friendlySendError(err);
+      setSendErrorBanner(msg);
+      showToast(msg, { type: 'error' });
+    }
   };
 
   const formatChatTime = (iso?: string) => {

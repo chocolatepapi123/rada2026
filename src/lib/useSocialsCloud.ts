@@ -54,6 +54,75 @@ const previewOf = (m: OutgoingMessage): string => {
   }
 };
 
+export const messagePreview = (m: ChatMessage): string =>
+  m.text ||
+  (m.audioUrl
+    ? 'Voice note'
+    : m.videoNoteUrl
+    ? 'Video note'
+    : m.videoUrl
+    ? 'Video'
+    : m.photos?.length
+    ? 'Photo'
+    : m.dateInvite
+    ? `Date invitation: ${m.dateInvite.spotTitle}`
+    : '');
+
+export interface OptimisticRollbackSnapshot {
+  lastMessage: string;
+  lastMessageAt?: string;
+}
+
+export function applyOptimisticMessage(
+  conversations: ChatConversation[],
+  conversationId: string,
+  optimistic: ChatMessage,
+  nextPreview: string,
+  snapshots?: Map<string, OptimisticRollbackSnapshot>
+): ChatConversation[] {
+  const idx = conversations.findIndex(c => c.id === conversationId);
+  if (idx < 0) return conversations;
+  const conv = conversations[idx];
+  snapshots?.set(optimistic.id, {
+    lastMessage: conv.lastMessage,
+    lastMessageAt: (conv as any).lastMessageAt,
+  });
+  const updated: ChatConversation = {
+    ...conv,
+    messages: [...conv.messages, optimistic],
+    lastMessage: nextPreview || conv.lastMessage,
+  };
+  if (optimistic.createdAt) {
+    (updated as any).lastMessageAt = optimistic.createdAt;
+  }
+  return [updated, ...conversations.filter((_, i) => i !== idx)];
+}
+
+export function rollbackOptimisticMessage(
+  conversations: ChatConversation[],
+  conversationId: string,
+  optimisticId: string,
+  snapshot?: OptimisticRollbackSnapshot
+): ChatConversation[] {
+  return conversations.map(c => {
+    if (c.id !== conversationId) return c;
+    const nextMsgs = c.messages.filter(m => m.id !== optimisticId);
+    const last = nextMsgs[nextMsgs.length - 1];
+    const restoredLast = last ? messagePreview(last) : (snapshot?.lastMessage ?? '');
+    const nextConv: ChatConversation = {
+      ...c,
+      messages: nextMsgs,
+      lastMessage: restoredLast,
+    };
+    if (last?.createdAt) {
+      (nextConv as any).lastMessageAt = last.createdAt;
+    } else if (snapshot?.lastMessageAt !== undefined) {
+      (nextConv as any).lastMessageAt = snapshot.lastMessageAt;
+    }
+    return nextConv;
+  });
+}
+
 /**
  * Real chats for the signed-in user.
  * Pass userId = undefined for guests (everything stays empty).
@@ -65,6 +134,7 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const uidRef = useRef<string | undefined>(userId);
   const handleRef = useRef(myHandle);
+  const optimisticRollbackRef = useRef(new Map<string, OptimisticRollbackSnapshot>());
   handleRef.current = myHandle;
   uidRef.current = userId;
 
@@ -343,23 +413,17 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
       return null;
     }
 
-    setConversations(prev => {
-      const idx = prev.findIndex(c => c.id === conversationId);
-      if (idx < 0) return prev;
-      const conv = prev[idx];
-      const updated = { ...conv, messages: [...conv.messages, optimistic], lastMessage: previewOf(msg) || conv.lastMessage };
-      return [updated, ...prev.filter((_, i) => i !== idx)];
-    });
+    const snapshots = optimisticRollbackRef.current;
+    setConversations(prev => applyOptimisticMessage(prev, conversationId, optimistic, previewOf(msg), snapshots));
 
     const { row, error } = await sendMessageRow(conversationId, uid, handleRef.current, { ...msg, clientId });
     if (error || !row) {
-      setConversations(prev =>
-        prev.map(c =>
-          c.id === conversationId ? { ...c, messages: c.messages.filter(m => m.id !== optimistic.id) } : c
-        )
-      );
+      const snap = snapshots.get(optimistic.id);
+      snapshots.delete(optimistic.id);
+      setConversations(prev => rollbackOptimisticMessage(prev, conversationId, optimistic.id, snap));
       return error || 'Message failed to send';
     }
+    snapshots.delete(optimistic.id);
     logPlatformEvent('message_sent');
     setConversations(prev =>
       prev.map(c => {
