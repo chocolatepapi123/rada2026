@@ -37,7 +37,7 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
   const [showFullModal, setShowFullModal] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const modalVideoRef = useRef<HTMLVideoElement | null>(null);
-  const autoRetriedUrlRef = useRef<string | null>(null);
+  const autoRetryCountRef = useRef(0);
 
   useEffect(() => {
     if (videoDuration && videoDuration > 0) {
@@ -73,6 +73,7 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
     if (videoRef.current && !isNaN(videoRef.current.duration) && isFinite(videoRef.current.duration)) {
       setDuration(Math.max(1, Math.round(videoRef.current.duration)));
     }
+    autoRetryCountRef.current = 0;
     setHasError(false);
   };
 
@@ -83,8 +84,8 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
 
   const handleError = () => {
     if (!videoUrl) return;
-    if (onRefreshUrl && autoRetriedUrlRef.current !== videoUrl) {
-      autoRetriedUrlRef.current = videoUrl;
+    if (onRefreshUrl && autoRetryCountRef.current < 1) {
+      autoRetryCountRef.current = 1;
       Promise.resolve(onRefreshUrl()).then((refreshed) => {
         if (refreshed === false) {
           setHasError(true);
@@ -103,6 +104,7 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
   const handleRetry = async () => {
     setHasError(false);
     if (onRefreshUrl) {
+      autoRetryCountRef.current = 1;
       try {
         const refreshed = await onRefreshUrl();
         if (refreshed === false) {

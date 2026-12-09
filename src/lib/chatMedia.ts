@@ -2,8 +2,10 @@ import { isSupabaseConfigured, supabase, supabaseUrl } from './supabase';
 import type { ChatMessage } from '../types.ts';
 
 export const CHAT_MEDIA_BUCKET = 'chat-media';
-export const CHAT_MEDIA_SIGNED_URL_TTL_SECONDS = 3600;
-export const CHAT_MEDIA_REFRESH_BUFFER_MS = 5 * 60 * 1000;
+export const CHAT_MEDIA_IMAGE_TTL_SECONDS = 300;
+export const CHAT_MEDIA_AUDIO_VIDEO_TTL_SECONDS = 900;
+export const CHAT_MEDIA_SIGNED_URL_TTL_SECONDS = CHAT_MEDIA_AUDIO_VIDEO_TTL_SECONDS;
+export const CHAT_MEDIA_REFRESH_BUFFER_MS = 60 * 1000;
 const MAX_SIGN_BATCH_SIZE = 50;
 
 const STORAGE_OBJECT_PATH_RE =
@@ -317,6 +319,7 @@ interface CacheEntry {
   signedUrl: string;
   expiresAtMs: number;
   createdAtMs: number;
+  ttlSeconds: number;
 }
 
 const LEGACY_MIGRATION_FLAG_WARNED = new Set<string>();
@@ -329,14 +332,46 @@ export function flagLegacyExternalMediaRef(url: string): void {
   }
 }
 
+const AV_EXTENSION_RE = /\.(?:mp3|m4a|aac|ogg|oga|opus|wav|flac|webm|mp4|mov|m4v)(?:[?#]|$)/i;
+const IMAGE_EXTENSION_RE = /\.(?:jpg|jpeg|png|webp|gif|heic|heif|avif)(?:[?#]|$)/i;
+
+function inferMediaPayloadKind(msg: ChatMessage, singleRef?: string): 'photo' | 'video' {
+  if (msg.audioUrl || msg.videoUrl || msg.videoNoteUrl) return 'video';
+  if (Array.isArray(msg.photos) && msg.photos.length > 0) return 'photo';
+  const m = (msg.media && typeof msg.media === 'object' ? msg.media : {}) as Record<string, unknown>;
+  if (Array.isArray(m.photos) || Array.isArray(m.paths)) return 'photo';
+  const explicitKind = String((msg as any).kind || m.kind || '').toLowerCase();
+  if (explicitKind === 'voice' || explicitKind === 'audio' || explicitKind === 'video' || explicitKind === 'video_note') {
+    return 'video';
+  }
+  if (explicitKind === 'photo' || explicitKind === 'image') return 'photo';
+  if (
+    typeof m.duration === 'number' ||
+    typeof msg.audioDuration === 'number' ||
+    typeof msg.videoDuration === 'number'
+  ) {
+    return 'video';
+  }
+  if (singleRef) {
+    if (AV_EXTENSION_RE.test(singleRef)) return 'video';
+    if (IMAGE_EXTENSION_RE.test(singleRef)) return 'photo';
+  }
+  return 'photo';
+}
+
 export function createChatMediaResolver(options?: {
   signBatch?: SignBatchFn;
   getCurrentSupabaseUrl?: () => string;
   now?: () => number;
   ttlSeconds?: number;
+  imageTtlSeconds?: number;
+  audioVideoTtlSeconds?: number;
   refreshBufferMs?: number;
 }) {
-  const ttlSeconds = options?.ttlSeconds ?? CHAT_MEDIA_SIGNED_URL_TTL_SECONDS;
+  const imageTtlSeconds =
+    options?.imageTtlSeconds ?? options?.ttlSeconds ?? CHAT_MEDIA_IMAGE_TTL_SECONDS;
+  const audioVideoTtlSeconds =
+    options?.audioVideoTtlSeconds ?? options?.ttlSeconds ?? CHAT_MEDIA_AUDIO_VIDEO_TTL_SECONDS;
   const refreshBufferMs = options?.refreshBufferMs ?? CHAT_MEDIA_REFRESH_BUFFER_MS;
   const now = options?.now ?? (() => Date.now());
   const getCurrentSupabaseUrl = options?.getCurrentSupabaseUrl ?? (() => supabaseUrl);
@@ -446,8 +481,9 @@ export function createChatMediaResolver(options?: {
     const legacyMigrationSet = new Set<string>();
     const failedSet = new Set<string>();
     const pathToRawRefs = new Map<string, Set<string>>();
+    const pathToTtlSeconds = new Map<string, number>();
 
-    const registerRawRef = (raw: unknown) => {
+    const registerRawRef = (raw: unknown, requiredTtlSeconds: number) => {
       if (typeof raw !== 'string' || !raw.trim()) return;
       const trimmed = raw.trim();
       const c = classifyChatMediaRef(trimmed, currentSupaUrl);
@@ -471,33 +507,41 @@ export function createChatMediaResolver(options?: {
         }
         set.add(trimmed);
         set.add(c.path);
+        const prevTtl = pathToTtlSeconds.get(c.path);
+        pathToTtlSeconds.set(
+          c.path,
+          prevTtl === undefined ? requiredTtlSeconds : Math.min(prevTtl, requiredTtlSeconds)
+        );
       }
     };
 
     for (const msg of messages) {
-      registerRawRef(msg.audioUrl);
-      registerRawRef(msg.videoNoteUrl);
-      registerRawRef(msg.videoUrl);
+      registerRawRef(msg.audioUrl, audioVideoTtlSeconds);
+      registerRawRef(msg.videoNoteUrl, audioVideoTtlSeconds);
+      registerRawRef(msg.videoUrl, audioVideoTtlSeconds);
       if (Array.isArray(msg.photos)) {
-        for (const p of msg.photos) registerRawRef(p);
+        for (const p of msg.photos) registerRawRef(p, imageTtlSeconds);
       }
       if (msg.media && typeof msg.media === 'object') {
-        const extracted = extractMediaPayloadRefs(
-          Array.isArray((msg.media as any).photos) || Array.isArray((msg.media as any).paths)
-            ? 'photo'
-            : 'video',
-          msg.media,
-          currentSupaUrl
+        const rawMediaSingle = pickMediaString(
+          (msg.media as any).path ?? (msg.media as any).storagePath ?? (msg.media as any).url
         );
-        if (extracted.singleRef) registerRawRef(extracted.singleRef);
+        const payloadKind = inferMediaPayloadKind(msg, rawMediaSingle || undefined);
+        const extracted = extractMediaPayloadRefs(payloadKind, msg.media, currentSupaUrl);
+        if (extracted.singleRef) {
+          registerRawRef(
+            extracted.singleRef,
+            payloadKind === 'photo' ? imageTtlSeconds : audioVideoTtlSeconds
+          );
+        }
         if (extracted.photoRefs) {
-          for (const p of extracted.photoRefs) registerRawRef(p);
+          for (const p of extracted.photoRefs) registerRawRef(p, imageTtlSeconds);
         }
       }
     }
 
     const currentNow = now();
-    const uncachedPaths: string[] = [];
+    const uncachedByTtl = new Map<number, string[]>();
     const inflightWaiters: Array<{ path: string; promise: Promise<string | null> }> = [];
     let nextRefreshAtMs: number | null = null;
 
@@ -510,13 +554,20 @@ export function createChatMediaResolver(options?: {
 
     for (const path of pathToRawRefs.keys()) {
       const key = cacheKey(userId, conversationId, path);
+      const requiredTtl = pathToTtlSeconds.get(path) ?? imageTtlSeconds;
       if (!forcePaths.has(path)) {
         const cached = cache.get(key);
-        if (cached && cached.expiresAtMs - refreshBufferMs > currentNow) {
-          const refs = pathToRawRefs.get(path)!;
-          for (const r of refs) urlsByRef[r] = cached.signedUrl;
-          recordNextRefresh(cached.expiresAtMs);
-          continue;
+        if (cached) {
+          const effectiveExpiresAtMs =
+            cached.ttlSeconds > requiredTtl
+              ? Math.min(cached.expiresAtMs, cached.createdAtMs + requiredTtl * 1000)
+              : cached.expiresAtMs;
+          if (effectiveExpiresAtMs - refreshBufferMs > currentNow) {
+            const refs = pathToRawRefs.get(path)!;
+            for (const r of refs) urlsByRef[r] = cached.signedUrl;
+            recordNextRefresh(effectiveExpiresAtMs);
+            continue;
+          }
         }
       } else {
         cache.delete(key);
@@ -526,52 +577,57 @@ export function createChatMediaResolver(options?: {
       if (existingInflight && !forcePaths.has(path)) {
         inflightWaiters.push({ path, promise: existingInflight });
       } else {
-        uncachedPaths.push(path);
+        const list = uncachedByTtl.get(requiredTtl) || [];
+        list.push(path);
+        uncachedByTtl.set(requiredTtl, list);
       }
     }
 
-    if (uncachedPaths.length > 0) {
-      for (let i = 0; i < uncachedPaths.length; i += MAX_SIGN_BATCH_SIZE) {
-        const chunk = uncachedPaths.slice(i, i + MAX_SIGN_BATCH_SIZE);
-        const batchPromise = (async () => {
-          try {
-            const { items, error } = await signBatch(chunk, ttlSeconds);
-            if (error || !Array.isArray(items)) {
+    if (uncachedByTtl.size > 0) {
+      for (const [groupTtlSeconds, groupPaths] of uncachedByTtl.entries()) {
+        for (let i = 0; i < groupPaths.length; i += MAX_SIGN_BATCH_SIZE) {
+          const chunk = groupPaths.slice(i, i + MAX_SIGN_BATCH_SIZE);
+          const batchPromise = (async () => {
+            try {
+              const { items, error } = await signBatch(chunk, groupTtlSeconds);
+              if (error || !Array.isArray(items)) {
+                return new Map<string, { signedUrl: string; expiresAtMs: number }>();
+              }
+              const signedMap = new Map<string, { signedUrl: string; expiresAtMs: number }>();
+              const fallbackExp = now() + groupTtlSeconds * 1000;
+              for (const item of items) {
+                if (!item.path || !item.signedUrl || item.error) continue;
+                const normalized = normalizeStorageObjectPath(item.path) || item.path;
+                const expiresAtMs = parseSignedUrlExpiryMs(item.signedUrl, fallbackExp);
+                signedMap.set(normalized, { signedUrl: item.signedUrl, expiresAtMs });
+              }
+              return signedMap;
+            } catch {
               return new Map<string, { signedUrl: string; expiresAtMs: number }>();
             }
-            const signedMap = new Map<string, { signedUrl: string; expiresAtMs: number }>();
-            const fallbackExp = now() + ttlSeconds * 1000;
-            for (const item of items) {
-              if (!item.path || !item.signedUrl || item.error) continue;
-              const normalized = normalizeStorageObjectPath(item.path) || item.path;
-              const expiresAtMs = parseSignedUrlExpiryMs(item.signedUrl, fallbackExp);
-              signedMap.set(normalized, { signedUrl: item.signedUrl, expiresAtMs });
-            }
-            return signedMap;
-          } catch {
-            return new Map<string, { signedUrl: string; expiresAtMs: number }>();
-          }
-        })();
+          })();
 
-        for (const p of chunk) {
-          const key = cacheKey(userId, conversationId, p);
-          const itemPromise = batchPromise.then((signedMap) => {
-            const hit = signedMap.get(p);
-            if (!hit) return null;
-            cache.set(key, {
-              signedUrl: hit.signedUrl,
-              expiresAtMs: hit.expiresAtMs,
-              createdAtMs: now(),
+          for (const p of chunk) {
+            const key = cacheKey(userId, conversationId, p);
+            const itemPromise = batchPromise.then((signedMap) => {
+              const hit = signedMap.get(p);
+              if (!hit) return null;
+              cache.set(key, {
+                signedUrl: hit.signedUrl,
+                expiresAtMs: hit.expiresAtMs,
+                createdAtMs: now(),
+                ttlSeconds: groupTtlSeconds,
+              });
+              return hit.signedUrl;
             });
-            return hit.signedUrl;
-          });
-          inflight.set(key, itemPromise);
-          inflightWaiters.push({ path: p, promise: itemPromise });
-          void itemPromise.finally(() => {
-            if (inflight.get(key) === itemPromise) {
-              inflight.delete(key);
-            }
-          });
+            inflight.set(key, itemPromise);
+            inflightWaiters.push({ path: p, promise: itemPromise });
+            void itemPromise.finally(() => {
+              if (inflight.get(key) === itemPromise) {
+                inflight.delete(key);
+              }
+            });
+          }
         }
       }
     }
@@ -589,7 +645,14 @@ export function createChatMediaResolver(options?: {
         if (signedUrl) {
           for (const r of refs) urlsByRef[r] = signedUrl;
           const entry = cache.get(cacheKey(userId, conversationId, path));
-          if (entry) recordNextRefresh(entry.expiresAtMs);
+          if (entry) {
+            const requiredTtl = pathToTtlSeconds.get(path) ?? entry.ttlSeconds;
+            const effectiveExpiresAtMs =
+              entry.ttlSeconds > requiredTtl
+                ? Math.min(entry.expiresAtMs, entry.createdAtMs + requiredTtl * 1000)
+                : entry.expiresAtMs;
+            recordNextRefresh(effectiveExpiresAtMs);
+          }
         } else {
           failedSet.add(path);
         }

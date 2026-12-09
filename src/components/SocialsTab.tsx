@@ -260,12 +260,13 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
   const [resolvedChatMedia, setResolvedChatMedia] = useState<Record<string, string>>({});
   const [failedChatMedia, setFailedChatMedia] = useState<Record<string, true>>({});
   const [mediaRefreshTick, setMediaRefreshTick] = useState(0);
-  const autoRefreshedRefsRef = useRef<Map<string, number>>(new Map());
+  const autoRetryExhaustedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setResolvedChatMedia({});
     setFailedChatMedia({});
     setViewerPhoto(null);
+    autoRetryExhaustedRef.current.clear();
   }, [activeChat?.id]);
 
   useEffect(() => {
@@ -326,17 +327,31 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     };
   }, [activeChat?.id, myUserId, isActiveChatParticipant]);
 
+  const clearAutoRetry = useCallback(
+    (rawRef: string) => {
+      if (!activeChat || !rawRef) return;
+      const canonical = toCanonicalChatMediaRef(rawRef) || rawRef;
+      autoRetryExhaustedRef.current.delete(`${activeChat.id}::${canonical}`);
+    },
+    [activeChat]
+  );
+
   const refreshMediaRef = useCallback(
     async (rawRef: string, opts?: { manual?: boolean }): Promise<boolean> => {
       if (!activeChat || !myUserId || !isActiveChatParticipant || !rawRef) return false;
       const canonical = toCanonicalChatMediaRef(rawRef) || rawRef;
       const guardKey = `${activeChat.id}::${canonical}`;
-      const now = Date.now();
-      if (!opts?.manual) {
-        const lastAttempt = autoRefreshedRefsRef.current.get(guardKey) || 0;
-        if (now - lastAttempt < 30_000) return false;
+      if (!opts?.manual && autoRetryExhaustedRef.current.has(guardKey)) {
+        setResolvedChatMedia(prev => {
+          const next = { ...prev };
+          delete next[canonical];
+          delete next[rawRef];
+          return next;
+        });
+        setFailedChatMedia(prev => ({ ...prev, [canonical]: true, [rawRef]: true }));
+        return false;
       }
-      autoRefreshedRefsRef.current.set(guardKey, now);
+      autoRetryExhaustedRef.current.add(guardKey);
       chatMediaResolver.invalidateRef(myUserId, activeChat.id, rawRef);
       try {
         const res = await chatMediaResolver.resolveForConversation({
@@ -1774,6 +1789,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                                     <img
                                       src={photoState.src}
                                       alt={`Attachment ${pIdx + 1}`}
+                                      onLoad={() => clearAutoRetry(photoRef)}
                                       onError={() => {
                                         void refreshMediaRef(photoRef);
                                       }}
@@ -2251,6 +2267,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                   src={viewerState.src}
                   alt="Photo"
                   onClick={(e) => e.stopPropagation()}
+                  onLoad={() => clearAutoRetry(viewerPhoto)}
                   onError={() => { void refreshMediaRef(viewerPhoto); }}
                   className="max-w-full max-h-full object-contain"
                 />

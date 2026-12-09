@@ -5,6 +5,9 @@ import path from 'node:path';
 
 import type { ChatMessage } from '../src/types.ts';
 import {
+  CHAT_MEDIA_AUDIO_VIDEO_TTL_SECONDS,
+  CHAT_MEDIA_IMAGE_TTL_SECONDS,
+  CHAT_MEDIA_REFRESH_BUFFER_MS,
   classifyChatMediaRef,
   createChatMediaResolver,
   extractMediaPayloadRefs,
@@ -228,18 +231,20 @@ test('rowToMessage preserves existing messages.media while normalizing refs and 
   assert.deepEqual(msg.media, { url: oldUrl, duration: 12 });
 });
 
-test('createChatMediaResolver enforces participant access, caches, deduplicates, refreshes expired URLs, and evicts on removal', async () => {
+test('createChatMediaResolver enforces participant access, groups 300s/900s TTLs, caches, refreshes 60s before expiry, and evicts on removal', async () => {
+  assert.equal(CHAT_MEDIA_IMAGE_TTL_SECONDS, 300);
+  assert.equal(CHAT_MEDIA_AUDIO_VIDEO_TTL_SECONDS, 900);
+  assert.equal(CHAT_MEDIA_REFRESH_BUFFER_MS, 60_000);
+
   let fakeNow = 1_700_000_000_000;
-  let signCalls: string[][] = [];
+  let signCalls: Array<{ paths: string[]; expiresIn: number }> = [];
   let tokenVersion = 0;
 
   const resolver = createChatMediaResolver({
     getCurrentSupabaseUrl: () => CURRENT_SUPABASE,
     now: () => fakeNow,
-    ttlSeconds: 3600,
-    refreshBufferMs: 300_000, // 5 min
     signBatch: async (paths, expiresIn) => {
-      signCalls.push([...paths]);
+      signCalls.push({ paths: [...paths], expiresIn });
       tokenVersion += 1;
       const v = tokenVersion;
       const expSec = Math.floor(fakeNow / 1000) + expiresIn;
@@ -295,7 +300,7 @@ test('createChatMediaResolver enforces participant access, caches, deduplicates,
   assert.deepEqual(signedOut.urlsByRef, {});
   assert.equal(signCalls.length, 0);
 
-  // 2. Participant resolves storage paths (deduplicated batch, old-project URL untouched)
+  // 2. Participant resolves storage paths grouped by 300s (images) & 900s (voice/audio/video), deduplicated concurrently
   const [resA, resB] = await Promise.all([
     resolver.resolveForConversation({
       userId: 'u1',
@@ -310,37 +315,59 @@ test('createChatMediaResolver enforces participant access, caches, deduplicates,
       messages,
     }),
   ]);
-  assert.equal(signCalls.length, 1);
-  assert.deepEqual(signCalls[0].sort(), ['u1/chat/v1.webm', 'u2/chat/cur-legacy.jpg', 'u2/chat/p1.jpg']);
+  assert.equal(signCalls.length, 2);
+  const imgCall = signCalls.find((c) => c.expiresIn === 300);
+  const avCall = signCalls.find((c) => c.expiresIn === 900);
+  assert.ok(imgCall, 'Expected image batch with 300s TTL');
+  assert.ok(avCall, 'Expected audio/video batch with 900s TTL');
+  assert.deepEqual(imgCall.paths.sort(), ['u2/chat/cur-legacy.jpg', 'u2/chat/p1.jpg']);
+  assert.deepEqual(avCall.paths, ['u1/chat/v1.webm']);
   assert.ok(resA.urlsByRef['u2/chat/p1.jpg'].includes('/object/sign/chat-media/u2/chat/p1.jpg?token='));
   assert.ok(resA.urlsByRef[legacyCurUrl].includes('/object/sign/chat-media/u2/chat/cur-legacy.jpg?token='));
   assert.equal(resA.urlsByRef[oldUrl], oldUrl);
   assert.deepEqual(resA.legacyMigrationRefs, [oldUrl]);
   assert.equal(resB.urlsByRef['u2/chat/p1.jpg'], resA.urlsByRef['u2/chat/p1.jpg']);
 
-  // 3. Repeated call within validity window uses cache without extra signBatch calls
-  fakeNow += 10 * 60 * 1000; // +10 min
+  // 3. At +239s (61s before image expiry): both image and voice note stay valid from cache
+  fakeNow += 239 * 1000;
   const cachedRes = await resolver.resolveForConversation({
     userId: 'u1',
     conversationId: 'conv-1',
     isParticipant: true,
     messages,
   });
-  assert.equal(signCalls.length, 1);
+  assert.equal(signCalls.length, 2);
   assert.equal(cachedRes.urlsByRef['u2/chat/p1.jpg'], resA.urlsByRef['u2/chat/p1.jpg']);
+  assert.equal(cachedRes.urlsByRef['u1/chat/v1.webm'], resA.urlsByRef['u1/chat/v1.webm']);
 
-  // 4. Within refresh buffer (< 5 min remaining) -> automatically re-signs with fresh token
-  fakeNow += 46 * 60 * 1000; // total +56 min -> inside 5-min refresh buffer
-  const refreshedRes = await resolver.resolveForConversation({
+  // 4. At +241s (59s before 300s image expiry): ONLY images refresh (at 300s); voice note (900s) remains cached!
+  fakeNow += 2 * 1000;
+  const imgRefreshedRes = await resolver.resolveForConversation({
     userId: 'u1',
     conversationId: 'conv-1',
     isParticipant: true,
     messages,
   });
-  assert.equal(signCalls.length, 2);
-  assert.notEqual(refreshedRes.urlsByRef['u2/chat/p1.jpg'], resA.urlsByRef['u2/chat/p1.jpg']);
+  assert.equal(signCalls.length, 3);
+  assert.equal(signCalls[2].expiresIn, 300);
+  assert.deepEqual(signCalls[2].paths.sort(), ['u2/chat/cur-legacy.jpg', 'u2/chat/p1.jpg']);
+  assert.notEqual(imgRefreshedRes.urlsByRef['u2/chat/p1.jpg'], resA.urlsByRef['u2/chat/p1.jpg']);
+  assert.equal(imgRefreshedRes.urlsByRef['u1/chat/v1.webm'], resA.urlsByRef['u1/chat/v1.webm']);
 
-  // 5. Manual invalidation refreshes only the invalidated ref
+  // 5. At +841s total (59s before 900s voice note expiry): voice note refreshes with 900s
+  fakeNow += 600 * 1000; // +600s -> images also expired at +541s, so both groups refresh here
+  await resolver.resolveForConversation({
+    userId: 'u1',
+    conversationId: 'conv-1',
+    isParticipant: true,
+    messages,
+  });
+  const avRefreshCall = signCalls.slice(3).find((c) => c.expiresIn === 900);
+  assert.ok(avRefreshCall);
+  assert.deepEqual(avRefreshCall.paths, ['u1/chat/v1.webm']);
+
+  // 6. Manual invalidation refreshes only the invalidated ref with its proper TTL
+  const countBeforeInv = signCalls.length;
   resolver.invalidateRef('u1', 'conv-1', 'u1/chat/v1.webm');
   await resolver.resolveForConversation({
     userId: 'u1',
@@ -348,16 +375,17 @@ test('createChatMediaResolver enforces participant access, caches, deduplicates,
     isParticipant: true,
     messages,
   });
-  assert.equal(signCalls.length, 3);
-  assert.deepEqual(signCalls[2], ['u1/chat/v1.webm']);
+  assert.equal(signCalls.length, countBeforeInv + 1);
+  assert.equal(signCalls[countBeforeInv].expiresIn, 900);
+  assert.deepEqual(signCalls[countBeforeInv].paths, ['u1/chat/v1.webm']);
 
-  // 6. Leaving or losing conversation access evicts cached signed URLs immediately
+  // 7. Leaving or losing conversation access evicts cached signed URLs immediately
   assert.equal(resolver.hasCachedEntry('u1', 'conv-1', 'u2/chat/p1.jpg'), true);
   resolver.pruneConversations('u1', []);
   assert.equal(resolver.hasCachedEntry('u1', 'conv-1', 'u2/chat/p1.jpg'), false);
   assert.equal(resolver.getCacheSize(), 0);
 
-  // 7. Re-populating and then switching user evicts previous user's cache
+  // 8. Re-populating and then switching user evicts previous user's cache
   await resolver.resolveForConversation({
     userId: 'u1',
     conversationId: 'conv-1',
@@ -368,6 +396,250 @@ test('createChatMediaResolver enforces participant access, caches, deduplicates,
   resolver.pruneUser('u2');
   assert.equal(resolver.hasCachedEntry('u1', 'conv-1', 'u2/chat/p1.jpg'), false);
   assert.equal(resolver.getCacheSize(), 0);
+});
+
+test('mixed media types classify accurately, group by expiry, and shared paths use shortest applicable expiry', async () => {
+  let fakeNow = 1_700_100_000_000;
+  const signCalls: Array<{ paths: string[]; expiresIn: number }> = [];
+
+  const resolver = createChatMediaResolver({
+    getCurrentSupabaseUrl: () => CURRENT_SUPABASE,
+    now: () => fakeNow,
+    signBatch: async (paths, expiresIn) => {
+      signCalls.push({ paths: [...paths], expiresIn });
+      const expSec = Math.floor(fakeNow / 1000) + expiresIn;
+      const token = makeJwtWithExp(expSec);
+      return {
+        items: paths.map((p) => ({
+          path: p,
+          signedUrl: `${CURRENT_SUPABASE}/storage/v1/object/sign/chat-media/${p}?token=${token}`,
+          error: null,
+        })),
+        error: null,
+      };
+    },
+  });
+
+  // Include all media message structures, including legacy { url } photo rows via rowToMessage and un-extensioned media
+  const legacySingleUrlPhoto = rowToMessage(
+    {
+      id: 'm-legacy-photo',
+      conversation_id: 'conv-mix',
+      sender_id: 'u2',
+      kind: 'photo',
+      content: '',
+      created_at: '2026-12-09T02:00:00.000Z',
+      media: { url: `${CURRENT_SUPABASE}/storage/v1/object/public/chat-media/u2/chat/legacy-single.bin` },
+    },
+    'u1'
+  );
+  const voiceMsg: ChatMessage = {
+    id: 'm-voice',
+    sender: 'me',
+    text: 'Voice note',
+    time: '10:00',
+    audioUrl: 'u1/chat/voice-note.bin',
+    media: { path: 'u1/chat/voice-note.bin', duration: 8 },
+  };
+  const audioMsg = rowToMessage(
+    {
+      id: 'm-audio',
+      conversation_id: 'conv-mix',
+      sender_id: 'u2',
+      kind: 'audio',
+      content: 'Audio',
+      created_at: '2026-12-09T02:01:00.000Z',
+      media: { url: 'u2/chat/audio-track.bin', duration: 22 },
+    },
+    'u1'
+  );
+  const videoMsg: ChatMessage = {
+    id: 'm-video',
+    sender: 'them',
+    text: 'Video',
+    time: '10:02',
+    videoUrl: 'u2/chat/clip.mp4',
+    media: { url: 'u2/chat/clip.mp4', duration: 15 },
+  };
+  const videoNoteMsg: ChatMessage = {
+    id: 'm-vnote',
+    sender: 'me',
+    text: 'Video note',
+    time: '10:03',
+    videoNoteUrl: 'u1/chat/circle-note.webm',
+    media: { path: 'u1/chat/circle-note.webm', duration: 6 },
+  };
+  // Shared path referenced by both a video message (900s) and a photo message (300s) -> must use 300s!
+  const sharedAsVideo: ChatMessage = {
+    id: 'm-shared-vid',
+    sender: 'me',
+    text: '',
+    time: '10:04',
+    videoUrl: 'u1/chat/shared-asset.bin',
+    media: { path: 'u1/chat/shared-asset.bin', duration: 4 },
+  };
+  const sharedAsPhoto: ChatMessage = {
+    id: 'm-shared-img',
+    sender: 'me',
+    text: '',
+    time: '10:05',
+    photos: ['u1/chat/shared-asset.bin'],
+    media: { photos: ['u1/chat/shared-asset.bin'] },
+  };
+
+  await resolver.resolveForConversation({
+    userId: 'u1',
+    conversationId: 'conv-mix',
+    isParticipant: true,
+    messages: [
+      legacySingleUrlPhoto,
+      voiceMsg,
+      audioMsg,
+      videoMsg,
+      videoNoteMsg,
+      sharedAsVideo,
+      sharedAsPhoto,
+    ],
+  });
+
+  assert.equal(signCalls.length, 2);
+  const imgBatch = signCalls.find((c) => c.expiresIn === 300)!;
+  const avBatch = signCalls.find((c) => c.expiresIn === 900)!;
+  assert.ok(imgBatch);
+  assert.ok(avBatch);
+
+  assert.deepEqual(imgBatch.paths.sort(), ['u1/chat/shared-asset.bin', 'u2/chat/legacy-single.bin']);
+  assert.deepEqual(avBatch.paths.sort(), [
+    'u1/chat/circle-note.webm',
+    'u1/chat/voice-note.bin',
+    'u2/chat/audio-track.bin',
+    'u2/chat/clip.mp4',
+  ]);
+  // Ensure no path was signed twice across both groups
+  assert.ok(!avBatch.paths.includes('u1/chat/shared-asset.bin'));
+});
+
+test('actual JWT exp claim drives refresh timing even when shorter than requested TTL, and expired URLs refresh cleanly', async () => {
+  let fakeNow = 1_700_200_000_000;
+  let calls = 0;
+
+  const resolver = createChatMediaResolver({
+    getCurrentSupabaseUrl: () => CURRENT_SUPABASE,
+    now: () => fakeNow,
+    signBatch: async (paths) => {
+      calls += 1;
+      // Server issues a shorter 180s token despite client asking for 300s/900s
+      const expSec = Math.floor(fakeNow / 1000) + 180;
+      const token = makeJwtWithExp(expSec);
+      return {
+        items: paths.map((p) => ({
+          path: p,
+          signedUrl: `${CURRENT_SUPABASE}/storage/v1/object/sign/chat-media/${p}?token=${token}&c=${calls}`,
+          error: null,
+        })),
+        error: null,
+      };
+    },
+  });
+
+  const msgs: ChatMessage[] = [
+    { id: 'm1', sender: 'me', text: '', time: '10:00', photos: ['u1/chat/short.jpg'] },
+  ];
+
+  const first = await resolver.resolveForConversation({
+    userId: 'u1',
+    conversationId: 'conv-jwt',
+    isParticipant: true,
+    messages: msgs,
+  });
+  assert.equal(calls, 1);
+  // 180s expiry with 60s buffer -> nextRefreshAtMs should be at +120s
+  assert.equal(first.nextRefreshAtMs, fakeNow + 120_000);
+
+  // At +119s: still valid, reused from cache
+  fakeNow += 119_000;
+  const cached = await resolver.resolveForConversation({
+    userId: 'u1',
+    conversationId: 'conv-jwt',
+    isParticipant: true,
+    messages: msgs,
+  });
+  assert.equal(calls, 1);
+  assert.equal(cached.urlsByRef['u1/chat/short.jpg'], first.urlsByRef['u1/chat/short.jpg']);
+
+  // At +121s (within 60s of 180s JWT exp) or after expiry: refreshed
+  fakeNow += 2_000;
+  const refreshed = await resolver.resolveForConversation({
+    userId: 'u1',
+    conversationId: 'conv-jwt',
+    isParticipant: true,
+    messages: msgs,
+  });
+  assert.equal(calls, 2);
+  assert.notEqual(refreshed.urlsByRef['u1/chat/short.jpg'], first.urlsByRef['u1/chat/short.jpg']);
+
+  // Forced refresh after simulated expired URL playback error
+  fakeNow += 5_000;
+  resolver.invalidateRef('u1', 'conv-jwt', 'u1/chat/short.jpg');
+  const forced = await resolver.resolveForConversation({
+    userId: 'u1',
+    conversationId: 'conv-jwt',
+    isParticipant: true,
+    messages: msgs,
+    forceRefreshRefs: ['u1/chat/short.jpg'],
+  });
+  assert.equal(calls, 3);
+  assert.notEqual(forced.urlsByRef['u1/chat/short.jpg'], refreshed.urlsByRef['u1/chat/short.jpg']);
+});
+
+test('previously cached 900s path tightens refresh window when also referenced by a 300s photo message', async () => {
+  let fakeNow = 1_700_300_000_000;
+  const signCalls: Array<{ paths: string[]; expiresIn: number }> = [];
+
+  const resolver = createChatMediaResolver({
+    getCurrentSupabaseUrl: () => CURRENT_SUPABASE,
+    now: () => fakeNow,
+    signBatch: async (paths, expiresIn) => {
+      signCalls.push({ paths: [...paths], expiresIn });
+      const expSec = Math.floor(fakeNow / 1000) + expiresIn;
+      const token = makeJwtWithExp(expSec);
+      return {
+        items: paths.map((p) => ({
+          path: p,
+          signedUrl: `${CURRENT_SUPABASE}/storage/v1/object/sign/chat-media/${p}?token=${token}&ttl=${expiresIn}`,
+          error: null,
+        })),
+        error: null,
+      };
+    },
+  });
+
+  const videoOnly: ChatMessage[] = [
+    { id: 'v1', sender: 'me', text: '', time: '10:00', videoUrl: 'u1/chat/shared.bin' },
+  ];
+  await resolver.resolveForConversation({
+    userId: 'u1',
+    conversationId: 'conv-tighten',
+    isParticipant: true,
+    messages: videoOnly,
+  });
+  assert.equal(signCalls.length, 1);
+  assert.equal(signCalls[0].expiresIn, 900);
+
+  // At +245s (past 300s - 60s window), add a photo message using the same path -> must re-sign at 300s
+  fakeNow += 245_000;
+  const videoAndPhoto: ChatMessage[] = [
+    ...videoOnly,
+    { id: 'p1', sender: 'me', text: '', time: '10:04', photos: ['u1/chat/shared.bin'] },
+  ];
+  await resolver.resolveForConversation({
+    userId: 'u1',
+    conversationId: 'conv-tighten',
+    isParticipant: true,
+    messages: videoAndPhoto,
+  });
+  assert.equal(signCalls.length, 2);
+  assert.equal(signCalls[1].expiresIn, 300);
 });
 
 test('parseSignedUrlExpiryMs reads JWT exp claim safely', () => {
@@ -408,11 +680,15 @@ test('frontend chat-media wiring preserves privacy invariants and leaves non-cha
   assert.ok(socialsTab.includes('getMessageCanonicalSingleRef'));
   assert.ok(!socialsTab.includes('getPublicUrl'));
 
-  // Players support loading skeletons and expired-URL refresh
+  // Players & photo view support loading skeletons, single expired-URL retry (no endless loops), and retry placeholders
   assert.ok(videoPlayer.includes('onRefreshUrl'));
   assert.ok(videoPlayer.includes('isLoading'));
+  assert.ok(videoPlayer.includes('autoRetryCountRef.current < 1'));
   assert.ok(audioPlayer.includes('onRefreshUrl'));
   assert.ok(audioPlayer.includes('isLoading'));
+  assert.ok(audioPlayer.includes('autoRetryCountRef.current < 1'));
+  assert.ok(socialsTab.includes('autoRetryExhaustedRef'));
+  assert.ok(socialsTab.includes('clearAutoRetry'));
 
   // No service role credentials anywhere in src/
   const walk = (dir: string): string[] =>

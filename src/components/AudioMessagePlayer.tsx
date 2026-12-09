@@ -30,7 +30,7 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
   const [hasError, setHasError] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const autoRetriedUrlRef = useRef<string | null>(null);
+  const autoRetryCountRef = useRef(0);
 
   // Synchronize duration if prop changes
   useEffect(() => {
@@ -90,6 +90,7 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
     if (audioRef.current && !isNaN(audioRef.current.duration) && isFinite(audioRef.current.duration)) {
       setDuration(Math.max(1, Math.round(audioRef.current.duration)));
     }
+    autoRetryCountRef.current = 0;
     setHasError(false);
     setIsLoading(false);
   };
@@ -101,8 +102,8 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
 
   const handleError = () => {
     if (!audioUrl) return;
-    if (onRefreshUrl && autoRetriedUrlRef.current !== audioUrl) {
-      autoRetriedUrlRef.current = audioUrl;
+    if (onRefreshUrl && autoRetryCountRef.current < 1) {
+      autoRetryCountRef.current = 1;
       Promise.resolve(onRefreshUrl()).then((refreshed) => {
         if (refreshed === false) {
           setHasError(true);
@@ -125,6 +126,7 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
     setHasError(false);
     setIsLoading(true);
     if (onRefreshUrl) {
+      autoRetryCountRef.current = 1;
       try {
         const refreshed = await onRefreshUrl();
         if (refreshed === false) {
