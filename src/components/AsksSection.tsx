@@ -3,7 +3,7 @@ import { BadgeCheck, Calendar, Flag, Heart, MapPin, Navigation, Plus, Reply, Shi
 import AskComposer from './AskComposer.tsx';
 import PullUpSheet from './PullUpSheet.tsx';
 import { NearYouControl } from './NearYouControl.tsx';
-import { acceptReply, blockUser, closeAsk, declineReply, fetchAsks, fetchReplies, getMyArea, likeAsk, passAsk, reportAsk, setMyArea, timeLeft, type Ask, type AskReply } from '../lib/asks.ts';
+import { acceptReply, blockUser, closeAsk, declineReply, fetchAsks, fetchReplies, getMyArea, likeAsk, passAsk, reportAsk, restoreAskToFeed, setMyArea, timeLeft, type Ask, type AskReply } from '../lib/asks.ts';
 import { resolveLocationTextCoords } from '../lib/geo.ts';
 import { formatKm, hasRealCoords, haversineKm, useNearYou } from '../lib/spotRanking.ts';
 import { buildGoogleMapsUrl } from '../lib/photon.ts';
@@ -35,8 +35,8 @@ const SwipeCard: React.FC<{ ask: Ask; distanceKm?: number | null; mapCoords?: { 
     <div
       className="absolute inset-0 rounded-[28px] overflow-hidden shadow-xl bg-slate-200 dark:bg-[#26232A] select-none"
       style={style}
-      onPointerDown={top ? (e) => { start.current = e.clientX; (e.target as Element).setPointerCapture?.(e.pointerId); } : undefined}
-      onPointerMove={top ? move : undefined} onPointerUp={top ? end : undefined} onPointerCancel={top ? end : undefined}
+      onPointerDown={top && !fly ? (e) => { start.current = e.clientX; (e.target as Element).setPointerCapture?.(e.pointerId); } : undefined}
+      onPointerMove={top && !fly ? move : undefined} onPointerUp={top && !fly ? end : undefined} onPointerCancel={top && !fly ? end : undefined}
     >
       {ask.media_url
         ? (ask.media_type === 'video'
@@ -111,13 +111,17 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
 
   const [offline, setOffline] = useState(false);
   const inflight = useRef<AbortController | null>(null);
+  const feedEpochRef = useRef(0);
+  const activeLikesRef = useRef<Set<string>>(new Set());
+  const [cardResetCounts, setCardResetCounts] = useState<Record<string, number>>({});
   const load = useCallback(async () => {
     inflight.current?.abort(); // a newer search replaces an older one, so slow answers never overwrite fresh ones
-    if (!signedIn) { setAsks([]); return; }
+    if (!signedIn) { feedEpochRef.current += 1; setAsks([]); return; }
     const ctl = new AbortController(); inflight.current = ctl;
     const res = await fetchAsks(area, ctl.signal);
     if (ctl.signal.aborted) return;
     if (res === null) { setOffline(true); setAsks((p) => p ?? []); return; } // keep what is already on screen
+    feedEpochRef.current += 1;
     setOffline(false); setAsks(res);
   }, [area, signedIn]);
   useEffect(() => { const t = setTimeout(() => void load(), 350); return () => { clearTimeout(t); inflight.current?.abort(); }; }, [load]);
@@ -161,11 +165,29 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
   const mine = (asks || []).filter((a) => a.mine);
   const drop = (id: string) => setAsks((p) => (p || []).filter((a) => a.id !== id));
 
-  const swiped = (a: Ask, dir: 'left' | 'right') => {
+  const swiped = async (a: Ask, dir: 'left' | 'right') => {
     if (dir === 'left') { void passAsk(a.id); drop(a.id); return; }
+    if (activeLikesRef.current.has(a.id)) return;
+    activeLikesRef.current.add(a.id);
+    const swipeEpoch = feedEpochRef.current;
+    const originalIndex = (asks || []).findIndex((x) => x.id === a.id);
+
     setBurst(Date.now());
-    void likeAsk(a.id);
     drop(a.id);
+
+    try {
+      const err = await likeAsk(a.id);
+      if (err) {
+        setBurst(0);
+        if (feedEpochRef.current === swipeEpoch) {
+          setAsks((prev) => restoreAskToFeed(prev, a, originalIndex));
+          setCardResetCounts((prev) => ({ ...prev, [a.id]: (prev[a.id] || 0) + 1 }));
+        }
+        showToast(err);
+      }
+    } finally {
+      activeLikesRef.current.delete(a.id);
+    }
   };
   const pulledUp = (a: Ask) => { drop(a.id); setPullingUp(null); };
   const accept = async (r: AskReply) => {
@@ -231,7 +253,7 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
                   : resolveAskCoords(a);
                 return (
                   <SwipeCard
-                    key={a.id}
+                    key={`${a.id}-${cardResetCounts[a.id] || 0}`}
                     ask={a}
                     distanceKm={distanceKm}
                     mapCoords={mapCoords}

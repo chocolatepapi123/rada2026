@@ -27,7 +27,7 @@ export interface PlanHit { kind: 'event' | 'spot'; ref: string; title: string; s
 export type PlanLink = { kind: 'event' | 'spot'; ref: string; title: string };
 export interface AskReply { id: string; user_id: string; handle: string | null; avatar: string | null; verified: boolean; message: string; status: 'pending' | 'accepted' | 'declined'; created_at: string }
 
-const clean = (m?: string) => String(m || 'Something went wrong. Please try again.').replace(/^.*?:\s*/, '').trim();
+const clean = (m?: string) => String(m || '').replace(/^.*?:\s*/, '').trim() || 'Something went wrong. Please try again.';
 const AREA_KEY = 'rada_asks_area';
 export const getMyArea = (): string => { try { return localStorage.getItem(AREA_KEY) || ''; } catch { return ''; } };
 export const setMyArea = (a: string) => { try { localStorage.setItem(AREA_KEY, a); } catch { /* private mode */ } };
@@ -130,11 +130,39 @@ export async function searchPlans(q: string): Promise<PlanHit[]> {
   return error ? [] : ((data as PlanHit[]) || []);
 }
 export async function passAsk(id: string): Promise<void> { if (isDemoMode()) return demoPassAsk(id); await supabase.rpc('pass_ask', { p_ask: id }); }
-/** Like an ask. It leaves the deck like a pass. No count is shown to anyone. */
-export async function likeAsk(id: string): Promise<void> {
-  if (isDemoMode()) return demoPassAsk(id);
-  const { error } = await supabase.rpc('like_ask', { p_ask: id });
-  if (error) await supabase.rpc('pass_ask', { p_ask: id }); // like function not installed yet: still move on
+/** Like an ask. Returns null on success (and leaves the deck) or a readable error message on failure. No count is shown to anyone. */
+export async function likeAsk(
+  id: string,
+  deps?: {
+    demo?: boolean;
+    rpc?: (fn: string, args: Record<string, any>) => Promise<{ error?: { message?: string } | null }>;
+    onDemoPass?: (askId: string) => Promise<void>;
+  }
+): Promise<string | null> {
+  const demo = deps?.demo ?? isDemoMode();
+  if (demo) {
+    await (deps?.onDemoPass ?? demoPassAsk)(id);
+    return null;
+  }
+  try {
+    const rpc = deps?.rpc ?? ((fn: string, args: Record<string, any>) => supabase.rpc(fn, args));
+    const { error } = await rpc('like_ask', { p_ask: id });
+    if (!error) return null;
+    const raw = String(error.message || '');
+    if (/row-level security|permission denied/i.test(raw)) {
+      return "You can't like this rada.";
+    }
+    return clean(raw);
+  } catch (err: any) {
+    return clean(err?.message);
+  }
+}
+
+export function restoreAskToFeed(list: Ask[] | null, ask: Ask, index: number): Ask[] | null {
+  if (!list) return [ask];
+  if (list.some((a) => a.id === ask.id)) return list;
+  const insertAt = index >= 0 ? Math.min(index, list.length) : 0;
+  return [...list.slice(0, insertAt), ask, ...list.slice(insertAt)];
 }
 /** Same rules the server enforces, so people get a friendly message before sending. */
 export function pullUpLineProblem(text: string): string | null {
