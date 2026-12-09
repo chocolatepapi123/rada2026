@@ -98,7 +98,7 @@ export function rowToMessage(row: any, myId: string): ChatMessage {
   } else if (kind === 'video') {
     msg.videoUrl = extracted.singleRef ?? media.url;
     msg.videoDuration = media.duration;
-  } else if (kind === 'photo') {
+  } else if (kind === 'photo' || kind === 'image') {
     msg.photos = extracted.photoRefs ?? (Array.isArray(media.photos) ? media.photos : []);
   } else if (kind === 'date_invite') {
     msg.dateInvite = media.dateInvite;
@@ -317,8 +317,18 @@ export async function uploadChatMedia(
   ext: string
 ): Promise<{ path: string | null; error: string | null }> {
   if (!isCloudReady() || !myId) return { path: null, error: 'Not connected' };
+  let authUserId = '';
+  try {
+    const { data } = await supabase.auth.getSession();
+    authUserId = data?.session?.user?.id || '';
+  } catch { /* checked below */ }
+  if (!authUserId) return { path: null, error: 'Sign in to upload chat media.' };
+  if (myId !== authUserId || /[\\/]|\.\./.test(authUserId)) {
+    return { path: null, error: 'Authenticated user mismatch for chat upload.' };
+  }
+
   const safeExt = (ext || 'bin').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'bin';
-  const path = `${myId}/chat/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
+  const path = `${authUserId}/chat/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
   // Recorders label files like "audio/webm;codecs=opus"; the bucket checks the plain type
   const plainType = (blobOrFile.type || '').split(';')[0].trim() || undefined;
   const { error } = await supabase.storage
@@ -338,21 +348,26 @@ export async function uploadChatMediaWithProgress(
   if (!isCloudReady() || !myId) return { path: null, error: 'Not connected' };
   onProgress?.(0);
 
-  const safeExt = (ext || 'bin').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'bin';
-  const path = `${myId}/chat/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
-  const plainType = (blobOrFile.type || '').split(';')[0].trim() || 'application/octet-stream';
-
   let accessToken = '';
+  let authUserId = '';
   try {
     const { data } = await supabase.auth.getSession();
     if (data?.session?.access_token) accessToken = data.session.access_token;
+    if (data?.session?.user?.id) authUserId = data.session.user.id;
   } catch { /* check below */ }
-  if (!accessToken) {
+  if (!accessToken || !authUserId) {
     return { path: null, error: 'Sign in to upload chat media.' };
   }
+  if (myId !== authUserId || /[\\/]|\.\./.test(authUserId)) {
+    return { path: null, error: 'Authenticated user mismatch for chat upload.' };
+  }
+
+  const safeExt = (ext || 'bin').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'bin';
+  const path = `${authUserId}/chat/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
+  const plainType = (blobOrFile.type || '').split(';')[0].trim() || 'application/octet-stream';
 
   if (typeof XMLHttpRequest === 'undefined') {
-    const res = await uploadChatMedia(myId, blobOrFile, ext);
+    const res = await uploadChatMedia(authUserId, blobOrFile, ext);
     if (res.path) onProgress?.(100);
     return res;
   }

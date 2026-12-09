@@ -11,6 +11,7 @@ const STORAGE_OBJECT_PATH_RE =
 
 const UNSAFE_SCHEME_RE = /^(?:javascript|vbscript|file):/i;
 const SAFE_DATA_URI_RE = /^data:(?:image|audio|video)\//i;
+const LEGACY_OLD_SUPABASE_HOSTS = new Set(['yobauhydhkptiuwvrntm.supabase.co']);
 
 export type ClassifiedChatMediaRef =
   | { kind: 'empty' }
@@ -95,6 +96,16 @@ export function classifyChatMediaRef(
       return { kind: 'invalid', reason: 'malformed-url' };
     }
 
+    const host = parsed.hostname.toLowerCase();
+    if (LEGACY_OLD_SUPABASE_HOSTS.has(host)) {
+      return {
+        kind: 'legacy-external',
+        url: trimmed,
+        needsManualMigration: true,
+        isOtherSupabaseProject: true,
+      };
+    }
+
     const currentOrigin = safeOriginOf(currentSupabaseUrl);
     const match = parsed.pathname.match(STORAGE_OBJECT_PATH_RE);
 
@@ -111,7 +122,7 @@ export function classifyChatMediaRef(
     }
 
     const isOtherSupabaseStorage =
-      (Boolean(match) || (parsed.hostname.endsWith('.supabase.co') && parsed.pathname.includes('/storage/v1/'))) &&
+      (Boolean(match) || (host.endsWith('.supabase.co') && parsed.pathname.includes('/storage/v1/'))) &&
       (!currentOrigin || parsed.origin !== currentOrigin);
 
     return {
@@ -182,7 +193,7 @@ export function extractMediaPayloadRefs(
     }
   };
 
-  if (kind === 'photo') {
+  if (kind === 'photo' || kind === 'image') {
     const rawList = Array.isArray(m.paths)
       ? m.paths
       : Array.isArray(m.photos)

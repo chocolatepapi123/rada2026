@@ -263,6 +263,12 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
   const autoRefreshedRefsRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
+    setResolvedChatMedia({});
+    setFailedChatMedia({});
+    setViewerPhoto(null);
+  }, [activeChat?.id]);
+
+  useEffect(() => {
     if (!activeChat || !myUserId || !isActiveChatParticipant) {
       setResolvedChatMedia({});
       setFailedChatMedia({});
@@ -340,7 +346,15 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
           messages: activeChat.messages,
           forceRefreshRefs: [rawRef],
         });
-        setResolvedChatMedia(prev => ({ ...prev, ...res.urlsByRef }));
+        setResolvedChatMedia(prev => {
+          const next = { ...prev, ...res.urlsByRef };
+          for (const f of res.failedRefs) delete next[f];
+          if (res.failedRefs.includes(canonical) || (!res.urlsByRef[canonical] && !res.urlsByRef[rawRef])) {
+            delete next[canonical];
+            delete next[rawRef];
+          }
+          return next;
+        });
         setFailedChatMedia(prev => {
           const next = { ...prev };
           for (const key of Object.keys(res.urlsByRef)) delete next[key];
@@ -349,6 +363,13 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
         });
         return Boolean(res.urlsByRef[rawRef] || res.urlsByRef[canonical]);
       } catch {
+        setResolvedChatMedia(prev => {
+          const next = { ...prev };
+          delete next[canonical];
+          delete next[rawRef];
+          return next;
+        });
+        setFailedChatMedia(prev => ({ ...prev, [canonical]: true, [rawRef]: true }));
         return false;
       }
     },

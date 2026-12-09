@@ -104,11 +104,14 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
     setHasError(false);
     if (onRefreshUrl) {
       try {
-        await onRefreshUrl();
+        const refreshed = await onRefreshUrl();
+        if (refreshed === false) {
+          setHasError(true);
+        }
       } catch {
         setHasError(true);
-        return;
       }
+      return;
     }
     if (videoRef.current && videoUrl) {
       videoRef.current.load();

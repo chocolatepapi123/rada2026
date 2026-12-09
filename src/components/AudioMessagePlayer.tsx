@@ -126,12 +126,16 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
     setIsLoading(true);
     if (onRefreshUrl) {
       try {
-        await onRefreshUrl();
+        const refreshed = await onRefreshUrl();
+        if (refreshed === false) {
+          setHasError(true);
+        }
       } catch {
         setHasError(true);
+      } finally {
         setIsLoading(false);
-        return;
       }
+      return;
     }
     if (audioRef.current && audioUrl) {
       audioRef.current.load();

@@ -16,7 +16,7 @@ import {
 import { rowToMessage } from '../src/lib/socialsCloud.ts';
 
 const CURRENT_SUPABASE = 'https://currentproj.supabase.co';
-const OLD_SUPABASE = 'https://oldinaccessibleproj.supabase.co';
+const OLD_SUPABASE = 'https://yobauhydhkptiuwvrntm.supabase.co';
 
 function makeJwtWithExp(expSeconds: number): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
@@ -95,13 +95,28 @@ test('classifyChatMediaRef handles storage paths, current-project URLs, old-proj
     }
   );
 
-  // Legacy old-project URL -> preserved intact & flagged for manual migration
+  // Legacy old-project URL -> preserved intact & flagged for manual migration (even if current URL matches or is placeholder)
   const oldUrl = `${OLD_SUPABASE}/storage/v1/object/public/chat-media/user-9/chat/legacy.jpg`;
   assert.deepEqual(classifyChatMediaRef(oldUrl, CURRENT_SUPABASE), {
     kind: 'legacy-external',
     url: oldUrl,
     needsManualMigration: true,
     isOtherSupabaseProject: true,
+  });
+  assert.deepEqual(classifyChatMediaRef(oldUrl, 'https://placeholder.supabase.co'), {
+    kind: 'legacy-external',
+    url: oldUrl,
+    needsManualMigration: true,
+    isOtherSupabaseProject: true,
+  });
+
+  // Non-chat bucket URL on the current project -> preserved untouched without signing
+  const nonChatBucketUrl = `${CURRENT_SUPABASE}/storage/v1/object/public/hangout-media/spot-1/cover.jpg`;
+  assert.deepEqual(classifyChatMediaRef(nonChatBucketUrl, CURRENT_SUPABASE), {
+    kind: 'legacy-external',
+    url: nonChatBucketUrl,
+    needsManualMigration: false,
+    isOtherSupabaseProject: false,
   });
 
   // External non-Supabase URL (e.g. demo Unsplash) -> preserved intact without migration flag
@@ -373,8 +388,11 @@ test('frontend chat-media wiring preserves privacy invariants and leaves non-cha
   const videoPlayer = read('src/components/VideoMessagePlayer.tsx');
   const audioPlayer = read('src/components/AudioMessagePlayer.tsx');
 
-  // Chat uploads store storage paths, never public URLs
+  // Chat uploads store storage paths, never public URLs, and enforce upsert: false under <authUserId>/chat/
   assert.ok(!socialsCloud.includes('getPublicUrl'), 'socialsCloud.ts must not use getPublicUrl');
+  assert.ok(socialsCloud.includes('upsert: false'));
+  assert.ok(socialsCloud.includes("'x-upsert', 'false'"));
+  assert.ok(socialsCloud.includes('`${authUserId}/chat/'));
   assert.ok(socialsCloud.includes("event: '*', schema: 'public', table: 'conversation_members'"));
   assert.ok(socialsCloud.includes('uploadChatMedia'));
   assert.ok(socialsCloud.includes('uploadChatMediaWithProgress'));
@@ -413,3 +431,46 @@ test('frontend chat-media wiring preserves privacy invariants and leaves non-cha
   assert.ok(read('src/lib/hangouts.ts').includes('getPublicUrl'));
   assert.ok(read('src/lib/asks.ts').includes('getPublicUrl'));
 });
+
+test('access-denied signing failures produce failedRefs with zero public URL fallback', async () => {
+  const deniedResolver = createChatMediaResolver({
+    getCurrentSupabaseUrl: () => CURRENT_SUPABASE,
+    signBatch: async (paths) => ({
+      items: paths.map((p) => ({
+        path: p,
+        signedUrl: null,
+        error: 'new row violates row-level security policy',
+      })),
+      error: null,
+    }),
+  });
+
+  const legacyPublicSameProject = `${CURRENT_SUPABASE}/storage/v1/object/public/chat-media/u2/chat/denied.jpg`;
+  const oldProjectUrl = `${OLD_SUPABASE}/storage/v1/object/public/chat-media/u2/chat/legacy.jpg`;
+
+  const res = await deniedResolver.resolveForConversation({
+    userId: 'u1',
+    conversationId: 'conv-denied',
+    isParticipant: true,
+    messages: [
+      {
+        id: 'm-denied',
+        sender: 'them',
+        text: '',
+        time: '12:00',
+        photos: ['u2/chat/private.jpg', legacyPublicSameProject, oldProjectUrl],
+      },
+    ],
+  });
+
+  // Denied current-project attachments must NEVER fall back to public URLs
+  assert.equal(res.urlsByRef['u2/chat/private.jpg'], undefined);
+  assert.equal(res.urlsByRef['u2/chat/denied.jpg'], undefined);
+  assert.equal(res.urlsByRef[legacyPublicSameProject], undefined);
+  assert.deepEqual(res.failedRefs.sort(), ['u2/chat/denied.jpg', 'u2/chat/private.jpg']);
+
+  // Old-project URL remains preserved untouched
+  assert.equal(res.urlsByRef[oldProjectUrl], oldProjectUrl);
+  assert.deepEqual(res.legacyMigrationRefs, [oldProjectUrl]);
+});
+
