@@ -182,7 +182,7 @@ interface OverlaysProps {
   authenticatedUserId?: string | null;
   isUserSignedIn?: boolean;
   onViewUserProfile?: (profile: UserProfile) => void;
-  onUpdateAttendeeStatus?: (outingId: string, attendeeId: string, status: 'approved' | 'declined') => Promise<void>;
+  onUpdateAttendeeStatus?: (outingId: string, attendeeId: string, status: 'approved' | 'declined') => Promise<boolean | void>;
   onOpenOutingChat?: (outing: OutingPlan) => Promise<void>;
   onRefreshOutings?: () => void;
   onEnsureOutsideSpotSaved?: (spot: SpotItem) => Promise<SpotItem | null>;

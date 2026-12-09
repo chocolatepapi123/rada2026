@@ -60,6 +60,14 @@ import {
   type UpdateOutingDraft,
 } from './lib/outingManagement';
 import {
+  applyOptimisticAttendeeStatus,
+  applyOptimisticJoinRequest,
+  cloneOutingSnapshot,
+  formatOutingActionError,
+  rollbackAttendeeStatusUpdate,
+  rollbackOutingSnapshot,
+} from './lib/outingBlocking';
+import {
   mergeOutingsIntoVaultTickets,
   stripLegacyOutingTickets,
 } from './lib/vaultOutingSync';
@@ -1483,98 +1491,101 @@ export default function App() {
     }
   };
 
-  const handleRequestJoin = async (outingId: string, attendee: OutingAttendee) => {
+  const handleRequestJoin = async (outingId: string, attendee: OutingAttendee): Promise<boolean> => {
     if (isDemoMode() && isDemoId(outingId)) {
-      setDemoOutings(prev => prev.map(o => {
-        if (o.id !== outingId) return o;
-        const atts = [...(o.attendees || []).filter(a => a.userId !== attendee.userId && a.id !== attendee.id), attendee];
-        return { ...o, attendees: atts, currentAttendeesCount: atts.filter(a => a.status === 'joined' || a.status === 'approved').length + 1 };
-      }));
-      return;
+      setDemoOutings(prev => applyOptimisticJoinRequest(prev, outingId, attendee).updated);
+      return true;
     }
-    setOutings(prev => prev.map(o => {
-      if (o.id === outingId) {
-        const existing = o.attendees || [];
-        const filtered = existing.filter(a => a.userId !== attendee.userId && a.id !== attendee.id);
-        const updatedAtts = [...filtered, attendee];
-        return {
-          ...o,
-          attendees: updatedAtts,
-          currentAttendeesCount: updatedAtts.filter(a => a.status === 'joined' || a.status === 'approved').length + 1
-        };
-      }
-      return o;
-    }));
+
+    const matched = outings.find(o => o.id === outingId);
+    let previousOuting: OutingPlan | null = matched ? cloneOutingSnapshot(matched) : null;
+
+    setOutings(prev => {
+      const { updated, previousOuting: snap } = applyOptimisticJoinRequest(prev, outingId, attendee);
+      if (snap) previousOuting = snap;
+      writeJSON('rada_outings_cache', updated);
+      return updated;
+    });
+
     const res = await cloud.requestJoinOuting(outingId, attendee);
     if (res.error) {
-      setOutings(prev => prev.map(o => o.id === outingId
-        ? { ...o, attendees: (o.attendees || []).filter(a => a.id !== attendee.id) }
-        : o));
-      showToast("Your request couldn't be sent. Please try again.", { type: 'error' });
+      setOutings(prev => {
+        const restored = rollbackOutingSnapshot(prev, outingId, previousOuting, attendee.id);
+        writeJSON('rada_outings_cache', restored);
+        return restored;
+      });
+      showToast(
+        formatOutingActionError(res.error, "Your request couldn't be sent. Please try again."),
+        { type: 'error' }
+      );
+      return false;
     }
+    return true;
   };
 
   const handleUpdateAttendeeStatus = async (
     outingId: string,
     attendeeId: string,
     status: 'approved' | 'declined'
-  ) => {
+  ): Promise<boolean> => {
     if (isDemoMode() && isDemoId(outingId)) {
-      setDemoOutings(prev => prev.map(o => {
-        if (o.id !== outingId) return o;
-        const atts = (o.attendees || []).map(a => (a.id === attendeeId ? { ...a, status } : a));
-        return { ...o, attendees: atts, currentAttendeesCount: atts.filter(a => a.status === 'joined' || a.status === 'approved').length + 1 };
-      }));
+      setDemoOutings(prev => applyOptimisticAttendeeStatus(prev, outingId, attendeeId, status).updated);
       if (status === 'approved') await socials.openOutingChat(outingId);
-      return;
+      return true;
     }
-    let targetApplicant: OutingAttendee | undefined;
+
+    const matched = outings.find(o => o.id === outingId);
+    let previousOuting: OutingPlan | null = matched ? cloneOutingSnapshot(matched) : null;
+    const matchedAtt = matched?.attendees?.find(a => a.id === attendeeId);
+    let previousAttendee: OutingAttendee | null = matchedAtt ? { ...matchedAtt } : null;
 
     setOutings(prev => {
-      const updatedList = prev.map(o => {
-        if (o.id === outingId) {
-          const updatedAttendees = (o.attendees || []).map(a => {
-            if (a.id === attendeeId) {
-              targetApplicant = { ...a, status };
-              return targetApplicant;
-            }
-            return a;
-          });
-          const confirmedCount = updatedAttendees.filter(a => a.status === 'joined' || a.status === 'approved').length + 1;
-          const updatedPlan: OutingPlan = {
-            ...o,
-            attendees: updatedAttendees,
-            currentAttendeesCount: confirmedCount
-          };
-          return updatedPlan;
-        }
-        return o;
-      });
-      writeJSON('rada_outings_cache', updatedList);
-      return updatedList;
+      const {
+        updated,
+        previousOuting: snap,
+        previousAttendee: attSnap,
+      } = applyOptimisticAttendeeStatus(prev, outingId, attendeeId, status);
+      if (snap) previousOuting = snap;
+      if (attSnap) previousAttendee = attSnap;
+      writeJSON('rada_outings_cache', updated);
+      return updated;
     });
 
     // Supabase update for outing_attendees status
     const upd = await cloud.updateOutingAttendeeStatus(attendeeId, status);
     if (upd.error) {
-      // Put the guest back to pending so the host can try again
-      setOutings(prev => prev.map(o => o.id === outingId
-        ? { ...o, attendees: (o.attendees || []).map(a => a.id === attendeeId ? { ...a, status: 'pending' as const } : a) }
-        : o));
-      showToast("That request couldn't be updated. Please try again.", { type: 'error' });
-      return;
+      setOutings(prev => {
+        const restored = rollbackAttendeeStatusUpdate(
+          prev,
+          outingId,
+          attendeeId,
+          previousAttendee,
+          previousOuting
+        );
+        writeJSON('rada_outings_cache', restored);
+        return restored;
+      });
+      showToast(
+        formatOutingActionError(upd.error, "That request couldn't be updated. Please try again."),
+        { type: 'error' }
+      );
+      return false;
     }
 
     if (status === 'approved' && upd.status === 'awaiting_payment') {
-      setOutings(prev => prev.map(o => {
-        if (o.id !== outingId) return o;
-        const atts = (o.attendees || []).map(a => a.id === attendeeId ? { ...a, status: 'approved' as const } : a);
-        return { ...o, attendees: atts, currentAttendeesCount: atts.filter(a => a.status === 'joined' || a.status === 'approved').length + 1 };
-      }));
+      setOutings(prev => {
+        const updatedList = prev.map(o => {
+          if (o.id !== outingId) return o;
+          const atts = (o.attendees || []).map(a => a.id === attendeeId ? { ...a, status: 'approved' as const } : a);
+          return { ...o, attendees: atts, currentAttendeesCount: atts.filter(a => a.status === 'joined' || a.status === 'approved').length + 1 };
+        });
+        writeJSON('rada_outings_cache', updatedList);
+        return updatedList;
+      });
       const res = await socials.openOutingChat(outingId);
       if (res.error) showToast('Approved, but the group chat could not be set up: ' + res.error, { type: 'error' });
       else showToast('Approved!');
-      return;
+      return true;
     }
 
     // If approved, automatically create / link temporary Group Chat and add host + confirmed members
@@ -1582,6 +1593,7 @@ export default function App() {
       const res = await socials.openOutingChat(outingId);
       if (res.error) showToast('Approved, but the group chat could not be set up: ' + res.error, { type: 'error' });
     }
+    return true;
   };
 
   const handleLeaveOuting = async (outingId: string, attendeeId: string) => {

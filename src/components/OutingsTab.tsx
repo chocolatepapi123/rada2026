@@ -310,9 +310,9 @@ interface OutingsTabProps {
   onCreateOuting: (outing: OutingPlan) => Promise<void>;
   /** Opens the account area where plans live (Creator Hub > Plan). */
   onOpenPlans?: () => void;
-  onRequestJoin: (outingId: string, attendee: OutingAttendee) => Promise<void>;
+  onRequestJoin: (outingId: string, attendee: OutingAttendee) => Promise<boolean | void>;
   onLeaveOuting?: (outingId: string, attendeeId: string) => Promise<void>;
-  onUpdateAttendeeStatus?: (outingId: string, attendeeId: string, status: 'approved' | 'declined') => Promise<void>;
+  onUpdateAttendeeStatus?: (outingId: string, attendeeId: string, status: 'approved' | 'declined') => Promise<boolean | void>;
   onRevokeAttendee?: (outingId: string, attendeeUserId: string) => Promise<void>;
   onUpdateOuting?: (original: OutingPlan, draft: UpdateOutingDraft, fallbackSpot?: SpotItem | null) => Promise<OutingPlan>;
   onDeleteOuting?: (outingId: string) => Promise<void>;
@@ -554,7 +554,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
     try {
       await onUpdateAttendeeStatus(outingId, attendeeId, 'approved');
     } catch (err: any) {
-      showToast(err?.message || 'Could not approve applicant');
+      showToast(err?.message || 'Could not approve applicant', { type: 'error' });
     } finally {
       setIsProcessingAction(null);
     }
@@ -566,7 +566,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
     try {
       await onUpdateAttendeeStatus(outingId, attendeeId, 'declined');
     } catch (err: any) {
-      showToast(err?.message || 'Could not decline applicant');
+      showToast(err?.message || 'Could not decline applicant', { type: 'error' });
     } finally {
       setIsProcessingAction(null);
     }
@@ -917,26 +917,26 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
     }
   };
 
-  const handleJoinClick = async (e: React.MouseEvent, plan: OutingPlan) => {
+  const handleJoinClick = async (e: React.MouseEvent, plan: OutingPlan): Promise<boolean> => {
     e.stopPropagation();
     if (!isUserSignedIn && !currentUserId) {
       showToast('Please sign in or create an account to request to join outings');
       onOpenAuth();
-      return;
+      return false;
     }
 
     const currentStatus = getAttendeeStatus(plan);
     if (currentStatus === 'host') {
       showToast('You are the host of this plan!');
-      return;
+      return false;
     }
     if (currentStatus === 'joined') {
       showToast('You are already a confirmed attendee for this outing!');
-      return;
+      return false;
     }
     if (currentStatus === 'pending') {
       showToast('Your request is already pending host approval');
-      return;
+      return false;
     }
 
     // Check available slots
@@ -944,7 +944,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
     const remainingSlots = Math.max(0, plan.maxAttendees - joinedCount - 1);
     if (remainingSlots <= 0) {
       showToast('This outing has reached maximum attendee capacity.');
-      return;
+      return false;
     }
     track('rsvp', 'outing', plan.id);
     logPlatformEvent('outing_join');
@@ -960,8 +960,18 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
       requestedAt: new Date().toISOString()
     };
 
-    await onRequestJoin(plan.id, newAttendee);
-    showToast('Join request sent to host! Pending approval');
+    let requested = true;
+    try {
+      const result = await onRequestJoin(plan.id, newAttendee);
+      if (result === false) requested = false;
+    } catch (err: any) {
+      requested = false;
+      showToast(err?.message || "Your request couldn't be sent. Please try again.", { type: 'error' });
+    }
+    if (requested) {
+      showToast('Join request sent to host! Pending approval');
+    }
+    return requested;
   };
 
   // Submit Host Plan Form (handles both Create and Edit)
@@ -1497,7 +1507,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
 
                   {attendeeStatus === 'none' && (
                     isFull ? (
-                      <div className="flex-1"><WaitlistButton outingId={String(plan.id)} /></div>
+                      <div className="flex-1"><WaitlistButton outingId={String(plan.id)} onError={(msg) => showToast(msg, { type: 'error' })} /></div>
                     ) : (
                       <button type="button" onClick={(e) => handleJoinClick(e, plan)} className={`${OUTING_BTN_PRIMARY} flex-1`}>
                         <Users className="w-4 h-4" />
@@ -2251,7 +2261,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
                     </div>
                   )}
                   {status === 'none' && (
-                    <button type="button" disabled={spotsLeft === 0} onClick={(e) => { handleJoinClick(e, plan); close(); }} className={`${OUTING_BTN_PRIMARY} flex-1`}>
+                    <button type="button" disabled={spotsLeft === 0} onClick={async (e) => { const ok = await handleJoinClick(e, plan); if (ok) close(); }} className={`${OUTING_BTN_PRIMARY} flex-1`}>
                       <Users className="w-4 h-4" /><span>{spotsLeft === 0 ? 'Plan full' : 'Request to join'}</span>
                     </button>
                   )}

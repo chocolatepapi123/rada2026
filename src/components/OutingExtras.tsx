@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { BookmarkPlus, Clock, Trash2 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
+import { formatOutingActionError } from '../lib/outingBlocking';
+
 /** Shown on a full outing: join the waitlist (hosts on Pro or Elite) and get notified when a spot opens. */
-export const WaitlistButton: React.FC<{ outingId: string }> = ({ outingId }) => {
+export const WaitlistButton: React.FC<{ outingId: string; onError?: (msg: string) => void }> = ({ outingId, onError }) => {
   const [state, setState] = useState<{ on: boolean; position?: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -20,30 +22,63 @@ export const WaitlistButton: React.FC<{ outingId: string }> = ({ outingId }) => 
   const join = async () => {
     setBusy(true);
     setErr('');
-    const { data, error } = await supabase.rpc('join_outing_waitlist', { p_outing: outingId });
-    setBusy(false);
-    if (error) return setErr(error.message);
-    setState({ on: true, position: (data as any)?.position });
+    try {
+      const { data, error } = await supabase.rpc('join_outing_waitlist', { p_outing: outingId });
+      if (error) {
+        const msg = formatOutingActionError(error.message, "Couldn't join the waitlist. Please try again.");
+        setErr(msg);
+        onError?.(msg);
+        return;
+      }
+      setState({ on: true, position: (data as any)?.position });
+    } catch (e: any) {
+      const msg = formatOutingActionError(e, "Couldn't join the waitlist. Please try again.");
+      setErr(msg);
+      onError?.(msg);
+    } finally {
+      setBusy(false);
+    }
   };
   const leave = async () => {
     setBusy(true);
-    await supabase.rpc('leave_outing_waitlist', { p_outing: outingId });
-    setBusy(false);
-    setState({ on: false });
+    setErr('');
+    try {
+      const { error } = await supabase.rpc('leave_outing_waitlist', { p_outing: outingId });
+      if (error) {
+        const msg = formatOutingActionError(error.message, "Couldn't leave the waitlist. Please try again.");
+        setErr(msg);
+        onError?.(msg);
+        return;
+      }
+      setState({ on: false });
+    } catch (e: any) {
+      const msg = formatOutingActionError(e, "Couldn't leave the waitlist. Please try again.");
+      setErr(msg);
+      onError?.(msg);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="mt-1.5 space-y-1">
+    <div className="mt-1.5 space-y-1.5">
       {state?.on ? (
-        <button type="button" disabled={busy} onClick={(e) => { e.stopPropagation(); leave(); }} className="px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 text-[11px] font-black flex items-center gap-1.5 cursor-pointer">
+        <button type="button" disabled={busy} onClick={(e) => { e.stopPropagation(); leave(); }} className="px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 text-[11px] font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50">
           <Clock className="w-3.5 h-3.5" /> On the waitlist{state.position ? ` (#${state.position})` : ''} · Leave
         </button>
       ) : (
-        <button type="button" disabled={busy} onClick={(e) => { e.stopPropagation(); join(); }} className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-[11px] font-black flex items-center gap-1.5 cursor-pointer">
+        <button type="button" disabled={busy} onClick={(e) => { e.stopPropagation(); join(); }} className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-[11px] font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50">
           <Clock className="w-3.5 h-3.5" /> {busy ? '…' : 'Join waitlist'}
         </button>
       )}
-      {err && <p className="text-[10px] text-slate-500">{err}</p>}
+      {err && (
+        <p
+          role="alert"
+          className="text-[11px] font-bold leading-snug text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 border border-rose-200/80 dark:border-rose-500/20 rounded-xl px-2.5 py-1.5"
+        >
+          {err}
+        </p>
+      )}
     </div>
   );
 };

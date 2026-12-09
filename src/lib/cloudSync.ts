@@ -15,6 +15,11 @@ import {
   executeDeleteOuting,
   type UpdateOutingRpcParams,
 } from './outingManagement';
+import {
+  applyOptimisticJoinRequest,
+  restoreOutingsCache,
+  writeOptimisticOutingsCache,
+} from './outingBlocking';
 
 
 export type ListingKind = 'spot' | 'event' | 'offer';
@@ -2174,26 +2179,10 @@ export async function requestJoinOuting(
 ): Promise<{ error: string | null; attendee?: OutingAttendee }> {
   const attH = toHandle(rawAttendee.userHandle);
   const attendee: OutingAttendee = { ...rawAttendee, userHandle: attH, userName: attH };
-  try {
-    const cached = localStorage.getItem(OUTINGS_LOCAL_KEY);
-    if (cached) {
-      const list: OutingPlan[] = JSON.parse(cached);
-      const updated = list.map(o => {
-        if (o.id === outingId) {
-          const existingAtts = o.attendees || [];
-          const filtered = existingAtts.filter(a => a.userId !== attendee.userId && a.id !== attendee.id);
-          const newAtts = [...filtered, attendee];
-          return {
-            ...o,
-            attendees: newAtts,
-            currentAttendeesCount: newAtts.filter(a => a.status === 'joined').length + 1
-          };
-        }
-        return o;
-      });
-      localStorage.setItem(OUTINGS_LOCAL_KEY, JSON.stringify(updated));
-    }
-  } catch (e) {}
+  const storage = typeof localStorage !== 'undefined' ? localStorage : null;
+  const previousCachedRaw = writeOptimisticOutingsCache(storage, OUTINGS_LOCAL_KEY, (list) =>
+    applyOptimisticJoinRequest(list, outingId, attendee).updated
+  );
 
   if (!isSupabaseConfigured) {
     return { error: null, attendee };
@@ -2213,11 +2202,13 @@ export async function requestJoinOuting(
 
     const { error } = await supabase.from('outing_attendees').upsert(row, { onConflict: 'id' });
     if (error) {
+      restoreOutingsCache(storage, OUTINGS_LOCAL_KEY, previousCachedRaw);
       console.warn('requestJoinOuting save failed:', error.message);
       return { error: error.message, attendee };
     }
     return { error: null, attendee };
   } catch (err: any) {
+    restoreOutingsCache(storage, OUTINGS_LOCAL_KEY, previousCachedRaw);
     console.warn('requestJoinOuting error:', err);
     return { error: err?.message || 'Save failed', attendee };
   }
@@ -2228,35 +2219,37 @@ export async function updateOutingAttendeeStatus(
   status: 'pending' | 'joined' | 'approved' | 'declined'
 ): Promise<{ error: string | null; status?: string; payBy?: string | null }> {
   // Update local storage cache
-  try {
-    const cached = localStorage.getItem(OUTINGS_LOCAL_KEY);
-    if (cached) {
-      const list: OutingPlan[] = JSON.parse(cached);
-      const updated = list.map(o => {
-        if (o.attendees && o.attendees.some(a => a.id === attendeeId)) {
-          const updatedAtts = o.attendees.map(a => a.id === attendeeId ? { ...a, status } : a);
-          return {
-            ...o,
-            attendees: updatedAtts,
-            currentAttendeesCount: updatedAtts.filter(a => a.status === 'joined' || a.status === 'approved').length + 1
-          };
-        }
-        return o;
-      });
-      localStorage.setItem(OUTINGS_LOCAL_KEY, JSON.stringify(updated));
-    }
-  } catch (e) {}
+  const storage = typeof localStorage !== 'undefined' ? localStorage : null;
+  const previousCachedRaw = writeOptimisticOutingsCache(storage, OUTINGS_LOCAL_KEY, (list) =>
+    list.map((o) => {
+      if (o.attendees && o.attendees.some((a) => a.id === attendeeId)) {
+        const updatedAtts = o.attendees.map((a) => (a.id === attendeeId ? { ...a, status } : a));
+        return {
+          ...o,
+          attendees: updatedAtts,
+          currentAttendeesCount: updatedAtts.filter((a) => a.status === 'joined' || a.status === 'approved').length + 1
+        };
+      }
+      return o;
+    })
+  );
 
   if (!isSupabaseConfigured) return { error: null };
   try {
     // The database may turn "approved" into "awaiting_payment" when the host asked guests to buy a ticket
     const { data, error } = await supabase.from('outing_attendees').update({ status }).eq('id', attendeeId).select('status,pay_by').maybeSingle();
     if (error) {
+      restoreOutingsCache(storage, OUTINGS_LOCAL_KEY, previousCachedRaw);
       console.warn('updateOutingAttendeeStatus Supabase error:', error.message);
       return { error: error.message };
     }
+    if (!data) {
+      restoreOutingsCache(storage, OUTINGS_LOCAL_KEY, previousCachedRaw);
+      return { error: 'Could not update this request. Please try again.' };
+    }
     return { error: null, status: (data as any)?.status, payBy: (data as any)?.pay_by ?? null };
   } catch (err: any) {
+    restoreOutingsCache(storage, OUTINGS_LOCAL_KEY, previousCachedRaw);
     return { error: err?.message || String(err) };
   }
 }
