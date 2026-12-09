@@ -22,6 +22,7 @@ import {
 } from './socialsCloud';
 import { DECLINED_DM_MESSAGE, type DirectChatRequestStatus } from './chatRequests';
 import { canDeleteAllForEveryone, canEditMessage } from './chatActions';
+import { chatMediaResolver } from './chatMedia';
 import { isDemoMode } from './demoMode';
 import { syncUnreadChats } from './unreadChats';
 import { fetchBlockedIds, getCachedBlockedIds, onBlockedChanged } from './safety';
@@ -173,6 +174,20 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
     const blocked = new Set(blockedIds);
     return requests.filter(r => !blocked.has(r.fromUser) && !blocked.has(r.toUser));
   }, [requests, blockedIds]);
+
+  // Evict cached signed URLs when switching accounts, signing out, or losing conversation access
+  useEffect(() => {
+    if (demo) return;
+    chatMediaResolver.pruneUser(userId);
+  }, [userId, demo]);
+
+  useEffect(() => {
+    if (demo || !userId) return;
+    const activeIds = conversations
+      .filter(c => c.requestStatus !== 'declined')
+      .map(c => c.id);
+    chatMediaResolver.pruneConversations(userId, activeIds);
+  }, [conversations, userId, demo]);
 
   const refresh = useCallback(async () => {
     if (demo) return; // Demo Mode keeps everything local
@@ -360,7 +375,9 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
     const uid = uidRef.current;
     if (!uid) return 'Sign in to send messages.';
     const clientId = msg.clientId || `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const mediaUrl = msg.media?.url as string | undefined;
+    const mediaRef = (msg.media?.path || msg.media?.url) as string | undefined;
+    const optimisticMediaUrl = msg.localPreviewUrl || mediaRef;
+    const optimisticPhotos = msg.localPreviewPhotos || msg.media?.photos || [];
     const nowIso = new Date().toISOString();
     const optimistic: ChatMessage & { pending?: boolean; clientId?: string } = {
       id: `tmp-${clientId}`,
@@ -368,13 +385,14 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
       text: msg.content || '',
       time: new Date(nowIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       createdAt: nowIso,
+      media: msg.media,
       replyTo: msg.replyTo || undefined,
       pending: true,
       clientId,
-      ...(msg.kind === 'voice' || msg.kind === 'audio' ? { audioUrl: mediaUrl, audioDuration: msg.media?.duration } : {}),
-      ...(msg.kind === 'video_note' ? { videoNoteUrl: mediaUrl, videoDuration: msg.media?.duration } : {}),
-      ...(msg.kind === 'video' ? { videoUrl: mediaUrl, videoDuration: msg.media?.duration } : {}),
-      ...(msg.kind === 'photo' ? { photos: msg.media?.photos || [] } : {}),
+      ...(msg.kind === 'voice' || msg.kind === 'audio' ? { audioUrl: optimisticMediaUrl, audioDuration: msg.media?.duration } : {}),
+      ...(msg.kind === 'video_note' ? { videoNoteUrl: optimisticMediaUrl, videoDuration: msg.media?.duration } : {}),
+      ...(msg.kind === 'video' ? { videoUrl: optimisticMediaUrl, videoDuration: msg.media?.duration } : {}),
+      ...(msg.kind === 'photo' ? { photos: optimisticPhotos } : {}),
       ...(msg.kind === 'date_invite' ? { dateInvite: msg.media?.dateInvite } : {}),
     };
     if (demo) {

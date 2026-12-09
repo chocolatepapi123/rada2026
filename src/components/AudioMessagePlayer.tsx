@@ -4,6 +4,8 @@ import { formatMediaDuration } from '../utils/mediaUtils.ts';
 
 interface AudioMessagePlayerProps {
   audioUrl: string;
+  isLoading?: boolean;
+  onRefreshUrl?: () => Promise<boolean | void> | void;
   durationSeconds?: number;
   isMyMessage: boolean;
   time?: string;
@@ -15,6 +17,8 @@ interface AudioMessagePlayerProps {
 
 export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
   audioUrl,
+  isLoading: isUrlLoading = false,
+  onRefreshUrl,
   durationSeconds = 12,
   isMyMessage,
   time,
@@ -26,6 +30,7 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
   const [hasError, setHasError] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const autoRetriedUrlRef = useRef<string | null>(null);
 
   // Synchronize duration if prop changes
   useEffect(() => {
@@ -39,17 +44,21 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
     setHasError(false);
     setIsPlaying(false);
     setCurrentTime(0);
-    if (audioRef.current) {
+    if (audioRef.current && audioUrl) {
       audioRef.current.load();
     }
   }, [audioUrl]);
 
   const handleTogglePlay = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!audioRef.current) return;
+    if (isUrlLoading) return;
+    if (!audioRef.current || !audioUrl) {
+      if (hasError || !audioUrl) await handleRetry();
+      return;
+    }
 
     if (hasError) {
-      handleRetry();
+      await handleRetry();
       return;
     }
 
@@ -91,15 +100,40 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
   };
 
   const handleError = () => {
+    if (!audioUrl) return;
+    if (onRefreshUrl && autoRetriedUrlRef.current !== audioUrl) {
+      autoRetriedUrlRef.current = audioUrl;
+      Promise.resolve(onRefreshUrl()).then((refreshed) => {
+        if (refreshed === false) {
+          setHasError(true);
+          setIsPlaying(false);
+          setIsLoading(false);
+        }
+      }).catch(() => {
+        setHasError(true);
+        setIsPlaying(false);
+        setIsLoading(false);
+      });
+      return;
+    }
     setHasError(true);
     setIsPlaying(false);
     setIsLoading(false);
   };
 
-  const handleRetry = () => {
+  const handleRetry = async () => {
     setHasError(false);
     setIsLoading(true);
-    if (audioRef.current) {
+    if (onRefreshUrl) {
+      try {
+        await onRefreshUrl();
+      } catch {
+        setHasError(true);
+        setIsLoading(false);
+        return;
+      }
+    }
+    if (audioRef.current && audioUrl) {
       audioRef.current.load();
       audioRef.current.play()
         .then(() => {
@@ -111,6 +145,8 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
           setIsPlaying(false);
           setIsLoading(false);
         });
+    } else {
+      setIsLoading(false);
     }
   };
 
@@ -134,15 +170,17 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
   return (
     <div className="space-y-1.5 w-full min-w-[210px] max-w-[280px]">
       {/* Hidden audio element */}
-      <audio
-        ref={audioRef}
-        src={audioUrl}
-        preload="metadata"
-        onTimeUpdate={handleTimeUpdate}
-        onLoadedMetadata={handleLoadedMetadata}
-        onEnded={handleEnded}
-        onError={handleError}
-      />
+      {audioUrl ? (
+        <audio
+          ref={audioRef}
+          src={audioUrl}
+          preload="metadata"
+          onTimeUpdate={handleTimeUpdate}
+          onLoadedMetadata={handleLoadedMetadata}
+          onEnded={handleEnded}
+          onError={handleError}
+        />
+      ) : null}
 
       {replyTo && (
         <div className="p-1.5 bg-black/20 rounded-lg text-[10px] border-l-2 border-white/60 mb-1">
@@ -151,7 +189,7 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
         </div>
       )}
 
-      {hasError ? (
+      {(hasError || (!audioUrl && !isUrlLoading)) ? (
         /* Fallback Error State: Clean, inline, never crashes container */
         <div className="flex items-center justify-between gap-2 p-2 bg-black/25 rounded-xl border border-white/20 text-white">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -176,8 +214,8 @@ export const AudioMessagePlayer: React.FC<AudioMessagePlayerProps> = ({
           <button
             type="button"
             onClick={handleTogglePlay}
-            disabled={isLoading}
-            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition shadow-xs cursor-pointer ${
+            disabled={isLoading || isUrlLoading}
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition shadow-xs cursor-pointer disabled:opacity-60 ${
               isMyMessage 
                 ? 'bg-white text-[#E0533C] dark:text-[#D17A68] hover:bg-white/90' 
                 : 'bg-[#E0533C] dark:bg-[#A94F3E] text-white hover:bg-orange-700'

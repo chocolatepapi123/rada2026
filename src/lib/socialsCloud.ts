@@ -3,6 +3,11 @@ import { isDemoMode } from './demoMode';
 import { DEMO_PROFILE_HITS } from '../data/demoData';
 import type { ChatConversation, ChatMessage } from '../types.ts';
 import { normalizeStartDirectChatResult, type StartDirectChatResult } from './chatRequests';
+import {
+  CHAT_MEDIA_BUCKET,
+  extractMediaPayloadRefs,
+  flagLegacyExternalMediaRef,
+} from './chatMedia';
 
 /**
  * Real, shared Socials backend (chats, match requests, search, group chats).
@@ -77,17 +82,24 @@ export function rowToMessage(row: any, myId: string): ChatMessage {
   if (row.sender_id !== myId && row.sender_handle) (msg as any).senderHandle = row.sender_handle;
   if (row.sender_id) (msg as any).senderId = row.sender_id;
   if (row.reply_to) msg.replyTo = row.reply_to;
+
+  const extracted = extractMediaPayloadRefs(kind, media);
+  if (extracted.legacyMigrationRefs.length > 0) {
+    (msg as any).legacyMigrationRefs = extracted.legacyMigrationRefs;
+    extracted.legacyMigrationRefs.forEach(flagLegacyExternalMediaRef);
+  }
+
   if (kind === 'voice' || kind === 'audio') {
-    msg.audioUrl = media.url;
+    msg.audioUrl = extracted.singleRef ?? media.url;
     msg.audioDuration = media.duration;
   } else if (kind === 'video_note') {
-    msg.videoNoteUrl = media.url;
+    msg.videoNoteUrl = extracted.singleRef ?? media.url;
     msg.videoDuration = media.duration;
   } else if (kind === 'video') {
-    msg.videoUrl = media.url;
+    msg.videoUrl = extracted.singleRef ?? media.url;
     msg.videoDuration = media.duration;
   } else if (kind === 'photo') {
-    msg.photos = Array.isArray(media.photos) ? media.photos : [];
+    msg.photos = extracted.photoRefs ?? (Array.isArray(media.photos) ? media.photos : []);
   } else if (kind === 'date_invite') {
     msg.dateInvite = media.dateInvite;
   }
@@ -218,6 +230,9 @@ export interface OutgoingMessage {
   media?: Record<string, any>;
   replyTo?: { id: string; sender: string; text: string } | null;
   clientId?: string;
+  /** Client-only optimistic preview URLs (never sent to database). */
+  localPreviewUrl?: string;
+  localPreviewPhotos?: string[];
 }
 
 export async function sendMessage(
@@ -295,23 +310,22 @@ export async function deleteMessagesForEveryoneRows(
   return { error: null };
 }
 
-/** Upload a recorded/picked file (photo, voice note, video) to the chat-media bucket and return its public URL. */
+/** Upload a recorded/picked file (photo, voice note, video) to the private chat-media bucket and return its storage path. */
 export async function uploadChatMedia(
   myId: string,
   blobOrFile: Blob,
   ext: string
-): Promise<{ url: string | null; error: string | null }> {
-  if (!isCloudReady()) return { url: null, error: 'Not connected' };
+): Promise<{ path: string | null; error: string | null }> {
+  if (!isCloudReady() || !myId) return { path: null, error: 'Not connected' };
   const safeExt = (ext || 'bin').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'bin';
   const path = `${myId}/chat/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
   // Recorders label files like "audio/webm;codecs=opus"; the bucket checks the plain type
   const plainType = (blobOrFile.type || '').split(';')[0].trim() || undefined;
   const { error } = await supabase.storage
-    .from('chat-media')
+    .from(CHAT_MEDIA_BUCKET)
     .upload(path, blobOrFile, { contentType: plainType, upsert: false });
-  if (error) return { url: null, error: error.message };
-  const { data } = supabase.storage.from('chat-media').getPublicUrl(path);
-  return { url: data.publicUrl, error: null };
+  if (error) return { path: null, error: error.message };
+  return { path, error: null };
 }
 
 /** Upload media with live 0–100% progress callback via XHR, falling back to standard upload if needed. */
@@ -320,30 +334,33 @@ export async function uploadChatMediaWithProgress(
   blobOrFile: Blob,
   ext: string,
   onProgress?: (pct: number) => void
-): Promise<{ url: string | null; error: string | null }> {
-  if (!isCloudReady()) return { url: null, error: 'Not connected' };
+): Promise<{ path: string | null; error: string | null }> {
+  if (!isCloudReady() || !myId) return { path: null, error: 'Not connected' };
   onProgress?.(0);
 
   const safeExt = (ext || 'bin').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'bin';
   const path = `${myId}/chat/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
   const plainType = (blobOrFile.type || '').split(';')[0].trim() || 'application/octet-stream';
 
-  let accessToken = supabaseAnonKey;
+  let accessToken = '';
   try {
     const { data } = await supabase.auth.getSession();
     if (data?.session?.access_token) accessToken = data.session.access_token;
-  } catch { /* fallback to anon key */ }
+  } catch { /* check below */ }
+  if (!accessToken) {
+    return { path: null, error: 'Sign in to upload chat media.' };
+  }
 
   if (typeof XMLHttpRequest === 'undefined') {
     const res = await uploadChatMedia(myId, blobOrFile, ext);
-    if (res.url) onProgress?.(100);
+    if (res.path) onProgress?.(100);
     return res;
   }
 
   return await new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
     const encodedPath = path.split('/').map(encodeURIComponent).join('/');
-    xhr.open('POST', `${supabaseUrl}/storage/v1/object/chat-media/${encodedPath}`, true);
+    xhr.open('POST', `${supabaseUrl}/storage/v1/object/${CHAT_MEDIA_BUCKET}/${encodedPath}`, true);
     xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
     xhr.setRequestHeader('apikey', supabaseAnonKey);
     xhr.setRequestHeader('x-upsert', 'false');
@@ -359,20 +376,19 @@ export async function uploadChatMediaWithProgress(
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         onProgress?.(100);
-        const { data } = supabase.storage.from('chat-media').getPublicUrl(path);
-        resolve({ url: data.publicUrl, error: null });
+        resolve({ path, error: null });
       } else {
         let msg = `Upload failed (${xhr.status})`;
         try {
           const parsed = JSON.parse(xhr.responseText || '{}');
           if (parsed?.message || parsed?.error) msg = String(parsed.message || parsed.error);
         } catch { /* ignore */ }
-        resolve({ url: null, error: msg });
+        resolve({ path: null, error: msg });
       }
     };
 
     xhr.onerror = () => {
-      resolve({ url: null, error: 'Network error while uploading media.' });
+      resolve({ path: null, error: 'Network error while uploading media.' });
     };
 
     xhr.send(blobOrFile);
@@ -536,7 +552,7 @@ export function subscribeSocials(
         handlers.onConversationChange?.(ev, ev === 'DELETE' ? payload.old : payload.new);
         handlers.onStructure();
       })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversation_members' }, () =>
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversation_members' }, () =>
         handlers.onStructure()
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'match_requests' }, () => handlers.onStructure())

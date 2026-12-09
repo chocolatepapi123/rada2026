@@ -1,4 +1,4 @@
-import React, { useState, useRef, useLayoutEffect, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useLayoutEffect, useEffect, useMemo, useCallback } from 'react';
 import { markChatRead, markChatsRead, markChatsUnread, isChatUnread, useUnreadChatCount } from '../lib/unreadChats.ts';
 import {
   canEditMessage,
@@ -79,6 +79,13 @@ import {
   searchProfiles,
   uploadChatMediaWithProgress,
 } from '../lib/socialsCloud.ts';
+import {
+  chatMediaResolver,
+  classifyChatMediaRef,
+  getMessageCanonicalPhotoRefs,
+  getMessageCanonicalSingleRef,
+  toCanonicalChatMediaRef,
+} from '../lib/chatMedia.ts';
 
 interface UploadingMediaItem {
   id: string;
@@ -243,6 +250,131 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       setActiveChatId(null);
     }
   }, [activeChat]);
+
+  const isActiveChatParticipant = Boolean(
+    myUserId &&
+      activeChat &&
+      activeChat.requestStatus !== 'declined' &&
+      conversations.some(c => c.id === activeChat.id)
+  );
+  const [resolvedChatMedia, setResolvedChatMedia] = useState<Record<string, string>>({});
+  const [failedChatMedia, setFailedChatMedia] = useState<Record<string, true>>({});
+  const [mediaRefreshTick, setMediaRefreshTick] = useState(0);
+  const autoRefreshedRefsRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    if (!activeChat || !myUserId || !isActiveChatParticipant) {
+      setResolvedChatMedia({});
+      setFailedChatMedia({});
+      setViewerPhoto(null);
+      return;
+    }
+    let cancelled = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const convId = activeChat.id;
+
+    chatMediaResolver
+      .resolveForConversation({
+        userId: myUserId,
+        conversationId: convId,
+        isParticipant: isActiveChatParticipant,
+        messages: activeChat.messages,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setResolvedChatMedia(res.urlsByRef);
+        const nextFailed: Record<string, true> = {};
+        for (const f of res.failedRefs) nextFailed[f] = true;
+        setFailedChatMedia(nextFailed);
+
+        if (res.nextRefreshAtMs !== null) {
+          const delay = Math.max(1000, res.nextRefreshAtMs - Date.now());
+          refreshTimer = setTimeout(() => {
+            if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+              setMediaRefreshTick(t => t + 1);
+            }
+          }, delay);
+        }
+      })
+      .catch(() => {
+        /* ignore transient resolution errors */
+      });
+
+    return () => {
+      cancelled = true;
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, [activeChat?.id, activeChat?.messages, myUserId, isActiveChatParticipant, mediaRefreshTick]);
+
+  useEffect(() => {
+    if (!activeChat || !myUserId || !isActiveChatParticipant) return;
+    const triggerRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      setMediaRefreshTick(t => t + 1);
+    };
+    window.addEventListener('focus', triggerRefresh);
+    document.addEventListener('visibilitychange', triggerRefresh);
+    return () => {
+      window.removeEventListener('focus', triggerRefresh);
+      document.removeEventListener('visibilitychange', triggerRefresh);
+    };
+  }, [activeChat?.id, myUserId, isActiveChatParticipant]);
+
+  const refreshMediaRef = useCallback(
+    async (rawRef: string, opts?: { manual?: boolean }): Promise<boolean> => {
+      if (!activeChat || !myUserId || !isActiveChatParticipant || !rawRef) return false;
+      const canonical = toCanonicalChatMediaRef(rawRef) || rawRef;
+      const guardKey = `${activeChat.id}::${canonical}`;
+      const now = Date.now();
+      if (!opts?.manual) {
+        const lastAttempt = autoRefreshedRefsRef.current.get(guardKey) || 0;
+        if (now - lastAttempt < 30_000) return false;
+      }
+      autoRefreshedRefsRef.current.set(guardKey, now);
+      chatMediaResolver.invalidateRef(myUserId, activeChat.id, rawRef);
+      try {
+        const res = await chatMediaResolver.resolveForConversation({
+          userId: myUserId,
+          conversationId: activeChat.id,
+          isParticipant: isActiveChatParticipant,
+          messages: activeChat.messages,
+          forceRefreshRefs: [rawRef],
+        });
+        setResolvedChatMedia(prev => ({ ...prev, ...res.urlsByRef }));
+        setFailedChatMedia(prev => {
+          const next = { ...prev };
+          for (const key of Object.keys(res.urlsByRef)) delete next[key];
+          for (const f of res.failedRefs) next[f] = true;
+          return next;
+        });
+        return Boolean(res.urlsByRef[rawRef] || res.urlsByRef[canonical]);
+      } catch {
+        return false;
+      }
+    },
+    [activeChat, myUserId, isActiveChatParticipant]
+  );
+
+  const getDisplayMediaState = useCallback(
+    (rawRef?: string): { src: string; isLoading: boolean; isFailed: boolean } => {
+      if (!rawRef) return { src: '', isLoading: false, isFailed: false };
+      const c = classifyChatMediaRef(rawRef);
+      if (c.kind === 'local' || c.kind === 'legacy-external') {
+        return { src: c.url, isLoading: false, isFailed: false };
+      }
+      if (c.kind === 'storage-path') {
+        if (!isActiveChatParticipant) return { src: '', isLoading: false, isFailed: true };
+        const signed = resolvedChatMedia[c.path] || resolvedChatMedia[rawRef];
+        if (signed) return { src: signed, isLoading: false, isFailed: false };
+        if (failedChatMedia[c.path] || failedChatMedia[rawRef]) {
+          return { src: '', isLoading: false, isFailed: true };
+        }
+        return { src: '', isLoading: true, isFailed: false };
+      }
+      return { src: '', isLoading: false, isFailed: true };
+    },
+    [isActiveChatParticipant, resolvedChatMedia, failedChatMedia]
+  );
 
   // load the full history whenever a chat is opened
   React.useEffect(() => {
@@ -641,26 +773,34 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     for (const chatId of targetIds) {
       for (const m of msgsToSend) {
         if (m.photos && m.photos.length > 0) {
+          const forwardPhotos = getMessageCanonicalPhotoRefs(m);
+          if (forwardPhotos.length === 0) continue;
           const err = await onSendMessage(chatId, {
             kind: 'photo',
             content: m.text || '',
-            media: { photos: m.photos },
+            media: { photos: forwardPhotos },
           });
           if (!err) sentCount += 1;
           else if (!firstErr) firstErr = err;
         } else if (m.audioUrl) {
+          const ref = getMessageCanonicalSingleRef(m) || toCanonicalChatMediaRef(m.audioUrl);
+          if (!ref) continue;
           const err = await onSendMessage(chatId, {
             kind: 'voice',
             content: m.text || 'Voice note',
-            media: { url: m.audioUrl, duration: m.audioDuration || 0 },
+            media: { path: ref, url: ref, duration: m.audioDuration || 0 },
           });
           if (!err) sentCount += 1;
           else if (!firstErr) firstErr = err;
         } else if (m.videoUrl || m.videoNoteUrl) {
+          const ref =
+            getMessageCanonicalSingleRef(m) ||
+            toCanonicalChatMediaRef(m.videoNoteUrl || m.videoUrl);
+          if (!ref) continue;
           const err = await onSendMessage(chatId, {
             kind: m.videoNoteUrl ? 'video_note' : 'video',
             content: m.text || 'Video',
-            media: { url: m.videoNoteUrl || m.videoUrl, duration: m.videoDuration || 0 },
+            media: { path: ref, url: ref, duration: m.videoDuration || 0 },
           });
           if (!err) sentCount += 1;
           else if (!firstErr) firstErr = err;
@@ -763,7 +903,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       const blobs = await Promise.all(photos.map(dataUrlToBlob));
       const totalBytes = Math.max(1, blobs.reduce((sum, b) => sum + Math.max(1, b.size), 0));
       let uploadedBytes = 0;
-      const urls: string[] = [];
+      const paths: string[] = [];
 
       for (const blob of blobs) {
         const size = Math.max(1, blob.size);
@@ -771,13 +911,19 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
           const overall = Math.min(99, Math.round(((uploadedBytes + (size * pct) / 100) / totalBytes) * 100));
           updateProgress(overall);
         });
-        if (!up.url) throw new Error(up.error || 'upload');
+        if (!up.path) throw new Error(up.error || 'upload');
         uploadedBytes += size;
-        urls.push(up.url);
+        paths.push(up.path);
       }
 
       updateProgress(100);
-      const err = await onSendMessage(chatId, { kind: 'photo', content: text, media: { photos: urls }, replyTo: reply });
+      const err = await onSendMessage(chatId, {
+        kind: 'photo',
+        content: text,
+        media: { photos: paths },
+        replyTo: reply,
+        localPreviewPhotos: photos,
+      });
       if (err) {
         const msg = friendlySendError(err);
         setChatInputText(prev => prev || text);
@@ -850,7 +996,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
           setUploadingMedia(prev => prev.map(u => (u.id === uploadId ? { ...u, progress: pct } : u)));
         }
       );
-      if (!up.url) {
+      if (!up.path) {
         const msg = up.error && up.error !== 'upload'
           ? friendlySendError(up.error)
           : "Couldn't upload that. Please try again.";
@@ -862,8 +1008,9 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       const err = await onSendMessage(chatId, {
         kind,
         content: extra.content,
-        media: { url: up.url, duration: extra.duration },
+        media: { path: up.path, url: up.path, duration: extra.duration },
         replyTo: reply,
+        localPreviewUrl: previewUrl,
       });
       if (err) {
         const msg = friendlySendError(err);
@@ -1503,37 +1650,52 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                             </p>
                           )}
                         </div>
-                      ) : msg.videoNoteUrl ? (
-                        <VideoMessagePlayer
-                          videoUrl={msg.videoNoteUrl}
-                          isCircular={true}
-                          videoDuration={msg.videoDuration || 6}
-                          isMyMessage={mine}
-                          isSelectMode={isMsgSelectMode}
-                          time={msg.time}
-                          replyTo={msg.replyTo}
-                        />
-                      ) : msg.videoUrl ? (
-                        <VideoMessagePlayer
-                          videoUrl={msg.videoUrl}
-                          isCircular={false}
-                          videoDuration={msg.videoDuration || 10}
-                          isMyMessage={mine}
-                          isSelectMode={isMsgSelectMode}
-                          time={msg.time}
-                          replyTo={msg.replyTo}
-                        />
-                      ) : msg.audioUrl ? (
-                        <div className={`p-3 rounded-2xl text-xs min-w-[220px] ${mine ? chatStyles.myBubble : chatStyles.theirBubble} ${tail}`}>
-                          <AudioMessagePlayer
-                            audioUrl={msg.audioUrl}
-                            durationSeconds={msg.audioDuration || 14}
+                      ) : msg.videoNoteUrl ? (() => {
+                        const mediaState = getDisplayMediaState(msg.videoNoteUrl);
+                        return (
+                          <VideoMessagePlayer
+                            videoUrl={mediaState.src}
+                            isLoading={mediaState.isLoading}
+                            onRefreshUrl={() => refreshMediaRef(msg.videoNoteUrl!, { manual: true })}
+                            isCircular={true}
+                            videoDuration={msg.videoDuration || 6}
                             isMyMessage={mine}
+                            isSelectMode={isMsgSelectMode}
                             time={msg.time}
                             replyTo={msg.replyTo}
                           />
-                        </div>
-                      ) : (
+                        );
+                      })() : msg.videoUrl ? (() => {
+                        const mediaState = getDisplayMediaState(msg.videoUrl);
+                        return (
+                          <VideoMessagePlayer
+                            videoUrl={mediaState.src}
+                            isLoading={mediaState.isLoading}
+                            onRefreshUrl={() => refreshMediaRef(msg.videoUrl!, { manual: true })}
+                            isCircular={false}
+                            videoDuration={msg.videoDuration || 10}
+                            isMyMessage={mine}
+                            isSelectMode={isMsgSelectMode}
+                            time={msg.time}
+                            replyTo={msg.replyTo}
+                          />
+                        );
+                      })() : msg.audioUrl ? (() => {
+                        const mediaState = getDisplayMediaState(msg.audioUrl);
+                        return (
+                          <div className={`p-3 rounded-2xl text-xs min-w-[220px] ${mine ? chatStyles.myBubble : chatStyles.theirBubble} ${tail}`}>
+                            <AudioMessagePlayer
+                              audioUrl={mediaState.src}
+                              isLoading={mediaState.isLoading}
+                              onRefreshUrl={() => refreshMediaRef(msg.audioUrl!, { manual: true })}
+                              durationSeconds={msg.audioDuration || 14}
+                              isMyMessage={mine}
+                              time={msg.time}
+                              replyTo={msg.replyTo}
+                            />
+                          </div>
+                        );
+                      })() : (
                         <div
                           className={`px-3.5 py-2 rounded-[20px] text-[14px] leading-snug transition-shadow ${
                             mine ? chatStyles.myBubble : chatStyles.theirBubble
@@ -1553,19 +1715,52 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                           )}
                           {msg.photos && msg.photos.length > 0 && (
                             <div className={`grid gap-1.5 mb-1.5 ${msg.photos.length === 1 ? 'grid-cols-1' : 'grid-cols-2'}`}>
-                              {msg.photos.map((photoUrl, pIdx) => (
-                                <div
-                                  key={pIdx}
-                                  onClick={(e) => {
-                                    if (isMsgSelectMode) return;
-                                    e.stopPropagation();
-                                    setViewerPhoto(photoUrl);
-                                  }}
-                                  className="rounded-2xl overflow-hidden max-h-52 bg-black/10 cursor-pointer"
-                                >
-                                  <img src={photoUrl} alt={`Attachment ${pIdx + 1}`} className="w-full h-full object-cover" />
-                                </div>
-                              ))}
+                              {msg.photos.map((photoRef, pIdx) => {
+                                const photoState = getDisplayMediaState(photoRef);
+                                if (photoState.isLoading) {
+                                  return (
+                                    <div
+                                      key={pIdx}
+                                      className="rounded-2xl h-36 bg-black/10 dark:bg-white/10 animate-pulse"
+                                    />
+                                  );
+                                }
+                                if (photoState.isFailed || !photoState.src) {
+                                  return (
+                                    <button
+                                      key={pIdx}
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void refreshMediaRef(photoRef, { manual: true });
+                                      }}
+                                      className="rounded-2xl h-32 w-full bg-black/15 dark:bg-white/10 text-xs font-bold flex items-center justify-center px-3 cursor-pointer"
+                                    >
+                                      Photo unavailable · Tap to retry
+                                    </button>
+                                  );
+                                }
+                                return (
+                                  <div
+                                    key={pIdx}
+                                    onClick={(e) => {
+                                      if (isMsgSelectMode) return;
+                                      e.stopPropagation();
+                                      setViewerPhoto(photoRef);
+                                    }}
+                                    className="rounded-2xl overflow-hidden max-h-52 bg-black/10 cursor-pointer"
+                                  >
+                                    <img
+                                      src={photoState.src}
+                                      alt={`Attachment ${pIdx + 1}`}
+                                      onError={() => {
+                                        void refreshMediaRef(photoRef);
+                                      }}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                           {msg.text && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{msg.text}</p>}
@@ -2015,20 +2210,44 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
         </>
         )}
 
-        {viewerPhoto && (
-          <div className="fixed inset-0 z-[300] bg-black flex items-center justify-center" onClick={() => setViewerPhoto(null)} role="dialog" aria-modal="true">
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); setViewerPhoto(null); }}
-              className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center"
-              aria-label="Close photo"
-              style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <img loading="lazy" decoding="async" src={viewerPhoto} alt="Photo" onClick={(e) => e.stopPropagation()} className="max-w-full max-h-full object-contain" />
-          </div>
-        )}
+        {viewerPhoto && (() => {
+          const viewerState = getDisplayMediaState(viewerPhoto);
+          return (
+            <div className="fixed inset-0 z-[300] bg-black flex items-center justify-center" onClick={() => setViewerPhoto(null)} role="dialog" aria-modal="true">
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setViewerPhoto(null); }}
+                className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center"
+                aria-label="Close photo"
+                style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
+              >
+                <X className="w-5 h-5" />
+              </button>
+              {viewerState.src ? (
+                <img
+                  loading="lazy"
+                  decoding="async"
+                  src={viewerState.src}
+                  alt="Photo"
+                  onClick={(e) => e.stopPropagation()}
+                  onError={() => { void refreshMediaRef(viewerPhoto); }}
+                  className="max-w-full max-h-full object-contain"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void refreshMediaRef(viewerPhoto, { manual: true });
+                  }}
+                  className="px-4 py-2 rounded-full bg-white/15 text-white text-xs font-bold cursor-pointer"
+                >
+                  {viewerState.isLoading ? 'Loading photo…' : 'Photo unavailable · Tap to retry'}
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Long-press Message Action Sheet */}
         {actionSheetMsg && (
@@ -2869,20 +3088,44 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
         </div>
       )}
 
-      {viewerPhoto && (
-        <div className="fixed inset-0 z-[300] bg-black flex items-center justify-center" onClick={() => setViewerPhoto(null)} role="dialog" aria-modal="true">
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); setViewerPhoto(null); }}
-            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center"
-            aria-label="Close photo"
-            style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <img loading="lazy" decoding="async" src={viewerPhoto} alt="Photo" onClick={(e) => e.stopPropagation()} className="max-w-full max-h-full object-contain" />
-        </div>
-      )}
+      {viewerPhoto && (() => {
+        const viewerState = getDisplayMediaState(viewerPhoto);
+        return (
+          <div className="fixed inset-0 z-[300] bg-black flex items-center justify-center" onClick={() => setViewerPhoto(null)} role="dialog" aria-modal="true">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setViewerPhoto(null); }}
+              className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center"
+              aria-label="Close photo"
+              style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
+            >
+              <X className="w-5 h-5" />
+            </button>
+            {viewerState.src ? (
+              <img
+                loading="lazy"
+                decoding="async"
+                src={viewerState.src}
+                alt="Photo"
+                onClick={(e) => e.stopPropagation()}
+                onError={() => { void refreshMediaRef(viewerPhoto); }}
+                className="max-w-full max-h-full object-contain"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void refreshMediaRef(viewerPhoto, { manual: true });
+                }}
+                className="px-4 py-2 rounded-full bg-white/15 text-white text-xs font-bold cursor-pointer"
+              >
+                {viewerState.isLoading ? 'Loading photo…' : 'Photo unavailable · Tap to retry'}
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Delete Selected Chats Confirmation Modal */}
       {deleteChatsDialog && (

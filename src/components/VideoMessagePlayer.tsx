@@ -5,6 +5,8 @@ import { formatMediaDuration } from '../utils/mediaUtils.ts';
 
 interface VideoMessagePlayerProps {
   videoUrl: string;
+  isLoading?: boolean;
+  onRefreshUrl?: () => Promise<boolean | void> | void;
   isCircular?: boolean;
   videoDuration?: number;
   isMyMessage?: boolean;
@@ -18,6 +20,8 @@ interface VideoMessagePlayerProps {
 
 export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
   videoUrl,
+  isLoading = false,
+  onRefreshUrl,
   isCircular = false,
   videoDuration = 6,
   isMyMessage: _isMyMessage = false,
@@ -33,6 +37,7 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
   const [showFullModal, setShowFullModal] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const modalVideoRef = useRef<HTMLVideoElement | null>(null);
+  const autoRetriedUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (videoDuration && videoDuration > 0) {
@@ -44,7 +49,7 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
     setHasError(false);
     setIsPlaying(false);
     setCurrentTime(0);
-    if (videoRef.current) {
+    if (videoRef.current && videoUrl) {
       videoRef.current.load();
     }
   }, [videoUrl]);
@@ -77,13 +82,35 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
   };
 
   const handleError = () => {
+    if (!videoUrl) return;
+    if (onRefreshUrl && autoRetriedUrlRef.current !== videoUrl) {
+      autoRetriedUrlRef.current = videoUrl;
+      Promise.resolve(onRefreshUrl()).then((refreshed) => {
+        if (refreshed === false) {
+          setHasError(true);
+          setIsPlaying(false);
+        }
+      }).catch(() => {
+        setHasError(true);
+        setIsPlaying(false);
+      });
+      return;
+    }
     setHasError(true);
     setIsPlaying(false);
   };
 
-  const handleRetry = () => {
+  const handleRetry = async () => {
     setHasError(false);
-    if (videoRef.current) {
+    if (onRefreshUrl) {
+      try {
+        await onRefreshUrl();
+      } catch {
+        setHasError(true);
+        return;
+      }
+    }
+    if (videoRef.current && videoUrl) {
       videoRef.current.load();
       videoRef.current.play()
         .then(() => setIsPlaying(true))
@@ -169,6 +196,7 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
         controls
         autoPlay
         playsInline
+        onError={handleError}
         onClick={(e) => e.stopPropagation()}
         className={isCircular
           ? 'rounded-full object-cover border-4 border-[#E0533C] bg-black w-[min(85vw,420px)] h-[min(85vw,420px)] shadow-2xl'
@@ -185,7 +213,24 @@ export const VideoMessagePlayer: React.FC<VideoMessagePlayerProps> = ({
   // Circular video progress calculations
   const progressRatio = duration > 0 ? Math.min(1, currentTime / duration) : 0;
 
-  if (hasError) {
+  if (!videoUrl && isLoading) {
+    return (
+      <div className="flex flex-col items-center">
+        {isCircular ? (
+          <div className="w-36 h-36 sm:w-40 sm:h-40 rounded-full border-4 border-[#E0533C]/40 bg-slate-900/70 animate-pulse flex items-center justify-center">
+            <Play className="w-6 h-6 text-white/50 ml-0.5" />
+          </div>
+        ) : (
+          <div className="w-[290px] sm:w-[325px] max-w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900/70 aspect-video animate-pulse flex items-center justify-center">
+            <Play className="w-7 h-7 text-white/50 ml-0.5" />
+          </div>
+        )}
+        {time && <span className="text-[9px] opacity-70 mt-1">{time}</span>}
+      </div>
+    );
+  }
+
+  if (hasError || !videoUrl) {
     return (
       <div className="flex flex-col items-center">
         {replyTo && (
