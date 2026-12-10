@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Compass,
   Copy,
+  Copyright,
   FileText,
   Flag,
   LifeBuoy,
@@ -29,7 +30,8 @@ export type SupportOverlayId =
   | 'legalPrivacyOverlay'
   | 'legalTermsOverlay'
   | 'legalGuidelinesOverlay'
-  | 'legalReportingOverlay';
+  | 'legalReportingOverlay'
+  | 'legalCopyrightOverlay';
 
 interface LegalSection {
   h: string;
@@ -57,6 +59,7 @@ const SUPPORTED_OVERLAYS: ReadonlySet<string> = new Set<SupportOverlayId>([
   'legalTermsOverlay',
   'legalGuidelinesOverlay',
   'legalReportingOverlay',
+  'legalCopyrightOverlay',
 ]);
 
 export function isSupportOrInfoOverlay(overlayId: string | null): overlayId is SupportOverlayId {
@@ -100,6 +103,7 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
     legalTermsOverlay: 'Terms of Service',
     legalGuidelinesOverlay: 'Community Guidelines',
     legalReportingOverlay: 'Content & Image Removal',
+    legalCopyrightOverlay: 'Copyright & Intellectual Property Notice',
   };
 
   const iconMap: Record<SupportOverlayId, React.ReactNode> = {
@@ -110,9 +114,10 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
     legalTermsOverlay: <FileText className="w-5 h-5 text-[#FD550A]" />,
     legalGuidelinesOverlay: <Sparkles className="w-5 h-5 text-[#FD550A]" />,
     legalReportingOverlay: <Flag className="w-5 h-5 text-[#FD550A]" />,
+    legalCopyrightOverlay: <Copyright className="w-5 h-5 text-[#FD550A]" />,
   };
 
-  const renderLegalDocument = (docKey: 'privacy' | 'terms' | 'guidelines' | 'safety') => {
+  const renderLegalDocument = (docKey: 'privacy' | 'terms' | 'guidelines' | 'safety' | 'copyright') => {
     const content = (legal.docs as Record<string, LegalDocShape>)[docKey];
     if (!content) return null;
 
@@ -423,6 +428,25 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
               </button>
+
+              <button
+                type="button"
+                onClick={() => onSelectOverlay('legalCopyrightOverlay')}
+                className="w-full p-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Copyright className="w-4 h-4 text-[#FD550A] shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                      Copyright &amp; Intellectual Property Notice
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Brand identity, original software, permitted use &amp; IP notice
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
             </div>
 
             <p className="text-center text-[11px] text-slate-400 dark:text-slate-500 pt-1">
@@ -486,6 +510,7 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
         {activeOverlay === 'legalPrivacyOverlay' && renderLegalDocument('privacy')}
         {activeOverlay === 'legalTermsOverlay' && renderLegalDocument('terms')}
         {activeOverlay === 'legalGuidelinesOverlay' && renderLegalDocument('guidelines')}
+        {activeOverlay === 'legalCopyrightOverlay' && renderLegalDocument('copyright')}
 
         {/* SAFETY & CONTENT / IMAGE REMOVAL */}
         {activeOverlay === 'legalReportingOverlay' && (

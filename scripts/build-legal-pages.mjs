@@ -9,8 +9,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const legal = JSON.parse(fs.readFileSync(path.join(root, 'src/data/legal.json'), 'utf8'));
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const PAGES = { terms: 'terms.html', privacy: 'privacy.html', guidelines: 'guidelines.html', safety: 'safety.html', merchant: 'merchant-terms.html' };
-const NAMES = { terms: 'Terms of Use', privacy: 'Privacy Policy', guidelines: 'Community Guidelines', safety: 'Safety & Content Removal', merchant: 'Merchant Terms' };
+const PAGES = { terms: 'terms.html', privacy: 'privacy.html', guidelines: 'guidelines.html', safety: 'safety.html', merchant: 'merchant-terms.html', copyright: 'copyright.html' };
+const NAMES = { terms: 'Terms of Use', privacy: 'Privacy Policy', guidelines: 'Community Guidelines', safety: 'Safety & Content Removal', merchant: 'Merchant Terms', copyright: 'Copyright & Intellectual Property Notice' };
 
 function page(key) {
   const doc = legal.docs[key];

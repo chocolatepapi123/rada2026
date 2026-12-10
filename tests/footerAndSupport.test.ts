@@ -63,6 +63,7 @@ test('SupportAndInfoModal hosts About, Contacts (support & admin), Privacy/Legal
     'Terms of Service',
     'Community Guidelines',
     'Content &amp; Image Removal',
+    'Copyright &amp; Intellectual Property Notice',
     '© 2026 Radaa. All rights reserved.',
   ]) {
     assert.equal(src.includes(label), true, `Expected SupportAndInfoModal to include "${label}"`);
@@ -83,6 +84,7 @@ test('SupportAndInfoModal hosts About, Contacts (support & admin), Privacy/Legal
     'legalTermsOverlay',
     'legalGuidelinesOverlay',
     'legalReportingOverlay',
+    'legalCopyrightOverlay',
   ]) {
     assert.equal(isSupportOrInfoOverlay(id), true, `Expected ${id} to be supported`);
   }
@@ -90,7 +92,7 @@ test('SupportAndInfoModal hosts About, Contacts (support & admin), Privacy/Legal
   assert.equal(isSupportOrInfoOverlay(null), false);
 });
 
-test('legal.json is city-agnostic and covers image removal, admin collabs/business contact, and liability protections', () => {
+test('legal.json is city-agnostic and covers image removal, admin collabs/business contact, liability protections, and Copyright & IP Notice', () => {
   const legalSrc = readFileSync('src/data/legal.json', 'utf8');
   const parsed = JSON.parse(legalSrc);
 
@@ -110,4 +112,26 @@ test('legal.json is city-agnostic and covers image removal, admin collabs/busine
     true,
     'Privacy Policy should include a limitation of liability section'
   );
+
+  const cp = parsed.docs.copyright;
+  assert.equal(cp.title, 'Copyright & Intellectual Property Notice');
+  const cpText = [
+    ...(cp.intro || []),
+    ...(cp.sections || []).flatMap((s: any) => s.p || []),
+  ].join('\n');
+  for (const line of [
+    '© 2026 Radaa. All rights reserved.',
+    'The Radaa name, brand identity, original software, source code, designs, graphics, written content and other original materials are protected by applicable intellectual property laws.',
+    'No part of these materials may be copied, reproduced, republished, distributed, modified or commercially exploited without prior written permission from the relevant rights holder, except where permitted by law.',
+    'The Radaa platform, its content and materials may not be represented as the work or product of another person or organisation.',
+    'This notice does not claim exclusive ownership of general ideas, concepts, methods or functionality that are not protected by applicable intellectual property law.',
+  ]) {
+    assert.equal(cpText.includes(line), true, `Missing required copyright statement: ${line}`);
+  }
+  assert.equal(/\bregistered\b|\bregistration\b/i.test(cpText), false, 'Should not claim registration occurred');
+
+  const menuAccountSrc = readFileSync('src/components/MenuAccountSection.tsx', 'utf8');
+  const legalModalSrc = readFileSync('src/components/LegalModal.tsx', 'utf8');
+  assert.equal(menuAccountSrc.includes("'copyright'"), true);
+  assert.equal(legalModalSrc.includes("'copyright'"), true);
 });

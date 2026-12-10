@@ -350,6 +350,33 @@
           ]
         }
       ]
+    },
+    "copyright": {
+      "title": "Copyright & Intellectual Property Notice",
+      "intro": [
+        "© 2026 Radaa. All rights reserved."
+      ],
+      "sections": [
+        {
+          "h": "1. Protected platform materials",
+          "p": [
+            "The Radaa name, brand identity, original software, source code, designs, graphics, written content and other original materials are protected by applicable intellectual property laws."
+          ]
+        },
+        {
+          "h": "2. Permitted use and restrictions",
+          "p": [
+            "No part of these materials may be copied, reproduced, republished, distributed, modified or commercially exploited without prior written permission from the relevant rights holder, except where permitted by law.",
+            "The Radaa platform, its content and materials may not be represented as the work or product of another person or organisation."
+          ]
+        },
+        {
+          "h": "3. Scope of this notice",
+          "p": [
+            "This notice does not claim exclusive ownership of general ideas, concepts, methods or functionality that are not protected by applicable intellectual property law."
+          ]
+        }
+      ]
     }
   },
   "operator": {

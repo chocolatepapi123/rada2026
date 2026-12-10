@@ -95,12 +95,23 @@ test('privacy policy covers the things the app really does', () => {
 
 test('public legal pages exist and match the legal text version', () => {
   const legal = JSON.parse(read('src/data/legal.json'));
+  const allFiles = ['privacy.html', 'terms.html', 'guidelines.html', 'safety.html', 'merchant-terms.html', 'copyright.html'];
   for (const f of ['privacy.html', 'terms.html', 'guidelines.html', 'safety.html', 'merchant-terms.html']) {
     const html = read(join('public', f));
     assert.ok(html.includes(legal.version), `${f} is out of date: run npm run legal`);
     assert.ok((html.match(/<h2>/g) || []).length >= 5, `${f} is missing its sections: run npm run legal`);
     assert.ok(!/\b(draft pending|requires owner review)\b/i.test(html), `${f} still contains draft notice`);
   }
+  const cpHtml = read('public/copyright.html');
+  assert.ok(cpHtml.includes(legal.version), 'copyright.html is out of date: run npm run legal');
+  assert.ok(cpHtml.includes('Copyright &amp; Intellectual Property Notice'));
+  for (const f of allFiles) {
+    const html = read(join('public', f));
+    for (const target of allFiles) {
+      assert.ok(html.includes(`href="/${target}"`), `${f} nav is missing /${target}`);
+    }
+  }
+  assert.ok(read('public/_redirects').includes('/copyright'));
 });
 
 test('no Google AI Studio leftovers', () => {
@@ -120,7 +131,7 @@ test('face-check models are served from our own site, not a CDN', () => {
 test('index.html has a no-JavaScript fallback and the sitemap script covers the legal pages', () => {
   assert.match(read('index.html'), /<noscript>[\s\S]*RADAA needs JavaScript[\s\S]*<\/noscript>/);
   const s = read('scripts/build-sitemap.mjs');
-  for (const p of ['/privacy', '/terms', '/guidelines', '/safety', '/merchant-terms']) assert.ok(s.includes(`'${p}'`), `sitemap is missing ${p}`);
+  for (const p of ['/privacy', '/terms', '/guidelines', '/safety', '/merchant-terms', '/copyright']) assert.ok(s.includes(`'${p}'`), `sitemap is missing ${p}`);
 });
 
 test('Discover is hidden unless VITE_SHOW_DISCOVER=true, and the code is still there', () => {

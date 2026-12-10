@@ -10,7 +10,7 @@ export const LEGAL_IS_DRAFT = false;
 
 export const SUPPORT_EMAIL: string = legal.support_email;
 
-export type LegalDoc = 'terms' | 'privacy' | 'guidelines' | 'safety' | 'merchant';
+export type LegalDoc = 'terms' | 'privacy' | 'guidelines' | 'safety' | 'merchant' | 'copyright';
 
 interface LegalModalProps {
   doc: LegalDoc | null;
