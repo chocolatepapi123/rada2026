@@ -123,17 +123,9 @@ export async function executeFetchBlockedUsers(deps: {
 
   const profileMap = new Map<string, any>();
   try {
-    let { data: profs, error: profErr } = await deps.client
-      .from('profiles')
-      .select('id, username, display_name, full_name, avatar_url')
-      .in('id', ids);
-    if (profErr) {
-      const fallback = await deps.client
-        .from('profiles')
-        .select('id, username, avatar_url')
-        .in('id', ids);
-      profs = fallback.data;
-    }
+    // Profile RLS only exposes your own row, so blocked profiles come from a
+    // SECURITY DEFINER function that returns only the accounts you have blocked.
+    const { data: profs } = await deps.client.rpc('get_my_blocked_users');
     for (const row of (profs || []) as any[]) {
       if (row?.id) profileMap.set(String(row.id), row);
     }
