@@ -161,7 +161,8 @@ test('legal.json and generated safety/terms/privacy pages accurately describe de
   assert.match(privacyHtml, /Signing back in does not automatically reactivate/i);
 });
 
-test('executeFetchBlockedUsers resolves handles and preserves fallback labels for missing profiles, and UI wires unblockUser', async () => {
+test('executeFetchBlockedUsers resolves handles via get_my_blocked_users RPC and preserves fallback labels for missing profiles, and UI wires unblockUser', async () => {
+  const rpcCalls: string[] = [];
   const mockClient = {
     auth: {
       async getSession() {
@@ -179,27 +180,22 @@ test('executeFetchBlockedUsers resolves handles and preserves fallback labels fo
           },
         };
       }
-      if (table === 'profiles') {
-        return {
-          select() {
-            return {
-              async in() {
-                return {
-                  data: [
-                    { id: 'u-1', username: 'amani_ke', display_name: 'Amani', avatar_url: 'https://example.com/a.jpg' },
-                  ],
-                  error: null,
-                };
-              },
-            };
-          },
-        };
-      }
       throw new Error(`Unexpected table ${table}`);
+    },
+    async rpc(fnName: string) {
+      rpcCalls.push(fnName);
+      assert.equal(fnName, 'get_my_blocked_users');
+      return {
+        data: [
+          { id: 'u-1', username: 'amani_ke', display_name: 'Amani', avatar_url: 'https://example.com/a.jpg' },
+        ],
+        error: null,
+      };
     },
   };
 
   const res = await executeFetchBlockedUsers({ isConfigured: true, client: mockClient });
+  assert.deepEqual(rpcCalls, ['get_my_blocked_users']);
   assert.equal(res.error, null);
   assert.equal(res.users.length, 2);
   assert.deepEqual(res.users[0], {
@@ -222,4 +218,54 @@ test('executeFetchBlockedUsers resolves handles and preserves fallback labels fo
   assert.match(profilePage, /<BlockedUsersSection/);
   assert.match(menuAccount, /<BlockedUsersSection/);
   assert.match(overlays, /<BlockedUsersSection/);
+});
+
+test('executeFetchBlockedUsers keeps blocked IDs visible with fallback labels when get_my_blocked_users RPC fails or throws', async () => {
+  const makeClient = (rpcImpl: (fnName: string) => Promise<any>) => ({
+    auth: {
+      async getSession() {
+        return { data: { session: { user: { id: 'me-1' } } } };
+      },
+    },
+    from(table: string) {
+      if (table === 'user_blocks') {
+        return {
+          async select() {
+            return {
+              data: [{ blocked_id: 'u-1' }, { blocked_id: 'u-missing' }],
+              error: null,
+            };
+          },
+        };
+      }
+      throw new Error(`Unexpected table ${table}`);
+    },
+    rpc: rpcImpl,
+  });
+
+  const errorRes = await executeFetchBlockedUsers({
+    isConfigured: true,
+    client: makeClient(async (fnName) => {
+      assert.equal(fnName, 'get_my_blocked_users');
+      return { data: null, error: { message: 'Could not find the function public.get_my_blocked_users' } };
+    }),
+  });
+  assert.equal(errorRes.error, null);
+  assert.deepEqual(errorRes.users, [
+    { id: 'u-1', handle: 'Account u-1' },
+    { id: 'u-missing', handle: 'Account u-missin' },
+  ]);
+
+  const throwRes = await executeFetchBlockedUsers({
+    isConfigured: true,
+    client: makeClient(async (fnName) => {
+      assert.equal(fnName, 'get_my_blocked_users');
+      throw new Error('network timeout');
+    }),
+  });
+  assert.equal(throwRes.error, null);
+  assert.deepEqual(throwRes.users, [
+    { id: 'u-1', handle: 'Account u-1' },
+    { id: 'u-missing', handle: 'Account u-missin' },
+  ]);
 });
