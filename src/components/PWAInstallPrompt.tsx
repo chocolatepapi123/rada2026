@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Download, MoreVertical, PlusSquare, Share, X } from 'lucide-react';
+import { Check, Copy, Download, Laptop, MoreVertical, PlusSquare, Share, X } from 'lucide-react';
 import { BRAND_ICON_192, BRAND_NAME } from '../lib/brand';
 import { usePWAInstall } from '../lib/pwaInstall';
 
@@ -14,7 +14,7 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
   onClose,
   onInstalled,
 }) => {
-  const { isInstalled, canPromptNative, isIOS, promptInstall } = usePWAInstall();
+  const { isInstalled, canPromptNative, isIOS, isMacSafari, platform, promptInstall } = usePWAInstall();
   const [showBrowserGuide, setShowBrowserGuide] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -41,12 +41,10 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
 
   if (!open || isInstalled) return null;
 
+  const isGuidedOnly = isIOS || isMacSafari;
+
   const handleInstallClick = async () => {
-    if (isIOS) {
-      setShowBrowserGuide(true);
-      return;
-    }
-    if (!canPromptNative) {
+    if (isGuidedOnly || !canPromptNative) {
       setShowBrowserGuide(true);
       return;
     }
@@ -83,10 +81,10 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-[410px] bg-white dark:bg-[#1C1A1E] rounded-t-[30px] sm:rounded-[30px] shadow-2xl border border-slate-200/80 dark:border-white/10 overflow-hidden animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200"
+        className="w-full sm:max-w-[430px] bg-white dark:bg-[#1C1A1E] rounded-t-[30px] sm:rounded-[30px] shadow-2xl border border-slate-200/80 dark:border-white/10 overflow-hidden animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top RADAA gradient bar */}
+        {/* Top Radaa gradient bar */}
         <div className="h-1.5 w-full bg-gradient-to-r from-[#FD5701] via-[#E0533C] to-[#EE8A47]" />
 
         {/* Mobile sheet grab handle */}
@@ -121,14 +119,14 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close install prompt"
-              className="w-11 h-11 -mr-2 -mt-2 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer shrink-0"
+              className="w-11 h-11 -mr-2 -mt-2 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FD5701]"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
-          {/* Guided Instructions (iOS Safari or manual browser install fallback) */}
-          {(isIOS || showBrowserGuide) && (
+          {/* Guided Instructions (iOS/iPadOS Safari, Mac Safari, or fallback desktop/Android browser) */}
+          {(isGuidedOnly || showBrowserGuide) && (
             <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 p-3.5 space-y-2.5 text-xs text-slate-700 dark:text-slate-300">
               {isIOS ? (
                 <>
@@ -156,26 +154,62 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
                     </span>
                   </div>
                 </>
+              ) : isMacSafari ? (
+                <>
+                  <p className="font-extrabold text-slate-900 dark:text-white">
+                    Add {BRAND_NAME} to your Mac Dock in Safari:
+                  </p>
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-6 h-6 rounded-lg bg-[#FD5701]/15 text-[#FD5701] font-black text-[11px] flex items-center justify-center shrink-0">
+                      1
+                    </span>
+                    <span className="leading-snug">
+                      Open <strong>File &rarr; Add to Dock&hellip;</strong> in Safari&apos;s top menu bar, or click{' '}
+                      <Share className="w-3.5 h-3.5 inline-block mx-0.5 text-[#FD5701] -mt-0.5" />{' '}
+                      <strong>Share</strong>.
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-6 h-6 rounded-lg bg-[#FD5701]/15 text-[#FD5701] font-black text-[11px] flex items-center justify-center shrink-0">
+                      2
+                    </span>
+                    <span className="leading-snug">
+                      Click <Laptop className="w-3.5 h-3.5 inline-block mx-0.5 text-[#FD5701] -mt-0.5" />{' '}
+                      <strong>Add</strong> to launch {BRAND_NAME} as a dedicated macOS web app.
+                    </span>
+                  </div>
+                </>
               ) : (
                 <>
                   <p className="font-extrabold text-slate-900 dark:text-white">
-                    Install from your browser menu:
+                    {platform === 'firefox'
+                      ? 'This browser does not support desktop web app installation'
+                      : 'Install from your browser menu:'}
                   </p>
                   <p className="leading-relaxed text-slate-600 dark:text-slate-300">
-                    Tap your browser&apos;s{' '}
-                    <MoreVertical className="w-3.5 h-3.5 inline-block text-[#FD5701] -mt-0.5" />{' '}
-                    menu or address-bar install icon, then choose{' '}
-                    <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+                    {platform === 'firefox' ? (
+                      <>
+                        Firefox desktop does not install web apps natively. Open {BRAND_NAME} in{' '}
+                        <strong>Chrome</strong>, <strong>Edge</strong>, or <strong>Safari</strong> to add it as an app.
+                      </>
+                    ) : (
+                      <>
+                        Tap your browser&apos;s{' '}
+                        <MoreVertical className="w-3.5 h-3.5 inline-block text-[#FD5701] -mt-0.5" />{' '}
+                        menu or address-bar install icon, then choose{' '}
+                        <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+                      </>
+                    )}
                   </p>
                   <button
                     type="button"
                     onClick={handleCopyUrl}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#FD5701] hover:underline cursor-pointer pt-0.5"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#FD5701] hover:underline cursor-pointer pt-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FD5701] rounded"
                   >
                     {copiedLink ? (
                       <>
                         <Check className="w-3.5 h-3.5" />
-                        <span>Link copied — open in Chrome or Safari to install</span>
+                        <span>Link copied — open in Chrome, Edge, or Safari</span>
                       </>
                     ) : (
                       <>
@@ -191,11 +225,11 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
 
           {/* Action Buttons */}
           <div className="space-y-2 pt-0.5">
-            {isIOS || showBrowserGuide ? (
+            {isGuidedOnly || showBrowserGuide ? (
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-[#FD5701] to-[#E0533C] text-white font-black text-sm shadow-lg shadow-[#FD5701]/25 hover:opacity-95 active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-[#FD5701] to-[#E0533C] text-white font-black text-sm shadow-lg shadow-[#FD5701]/25 hover:opacity-95 active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#FD5701]"
               >
                 <span>Got it</span>
               </button>
@@ -204,7 +238,7 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
                 type="button"
                 disabled={installing}
                 onClick={handleInstallClick}
-                className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-[#FD5701] to-[#E0533C] text-white font-black text-sm shadow-lg shadow-[#FD5701]/25 hover:opacity-95 active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-[#FD5701] to-[#E0533C] text-white font-black text-sm shadow-lg shadow-[#FD5701]/25 hover:opacity-95 active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#FD5701]"
               >
                 <Download className="w-4 h-4" />
                 <span>{installing ? 'Opening installer...' : `Install ${BRAND_NAME} App`}</span>
@@ -214,7 +248,7 @@ export const PWAInstallPrompt: React.FC<PWAInstallPromptProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-full min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-slate-200/80 dark:hover:bg-white/10 active:scale-[0.98] transition cursor-pointer"
+              className="w-full min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-slate-200/80 dark:hover:bg-white/10 active:scale-[0.98] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FD5701]"
             >
               Continue in browser
             </button>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { CategoryIcon } from './CategoryIcon';
 import { WeatherChip } from './WeatherChip.tsx';
 import { 
@@ -81,6 +81,17 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [focusedEventId, setFocusedEventId] = useState<number | string | null>(highlightEventId);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const focusSearch = () => {
+      if (searchInputRef.current && searchInputRef.current.offsetParent !== null) {
+        searchInputRef.current.focus();
+      }
+    };
+    window.addEventListener('rada:focus-search', focusSearch);
+    return () => window.removeEventListener('rada:focus-search', focusSearch);
+  }, []);
 
   // Sync state whenever initialDate changes
   useEffect(() => {
@@ -186,7 +197,7 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
   };
 
   return (
-    <div className="space-y-4 px-3 sm:px-4 py-3">
+    <div className="space-y-4 px-3 sm:px-4 py-3 min-[900px]:max-w-6xl min-[900px]:mx-auto">
       {/* Back Navigation Bar to return smoothly to Spots Feed */}
       {onBackToSpots && (
         <div className="flex items-center justify-between pb-1">
@@ -204,8 +215,9 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
         </div>
       )}
 
+      <div className="space-y-4 min-[900px]:space-y-0 min-[900px]:grid min-[900px]:grid-cols-[360px_minmax(0,1fr)] min-[900px]:gap-6 min-[900px]:items-start">
       {/* Calendar Header Card */}
-      <div className="bg-white dark:bg-[#1C1A1E] border border-slate-200/90 dark:border-slate-800 rounded-3xl p-4 shadow-sm space-y-4">
+      <div className="min-[900px]:sticky min-[900px]:top-24 bg-white dark:bg-[#1C1A1E] border border-slate-200/90 dark:border-slate-800 rounded-3xl p-4 shadow-sm space-y-4">
         {/* Month & Year Navigation */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -341,10 +353,12 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
         </div>
       </div>
 
+      <div className="min-w-0 space-y-4">
       {/* Search */}
       <div className="relative flex items-center">
         <Filter className="w-4 h-4 absolute left-3.5 text-slate-400 pointer-events-none" />
         <input
+          ref={searchInputRef}
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
@@ -355,7 +369,7 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
 
       {/* Category filters */}
       <div
-        className="-mx-3 sm:-mx-4 px-3 sm:px-4 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="-mx-3 sm:-mx-4 px-3 sm:px-4 min-[900px]:mx-0 min-[900px]:px-0 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         role="tablist"
         aria-label="Event categories"
       >
@@ -595,6 +609,8 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
           </div>
         </div>
       )}
+      </div>
+      </div>
     </div>
   );
 };

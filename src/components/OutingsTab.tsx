@@ -406,6 +406,16 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
       showToast(/not found/i.test(m) ? 'This outing is still syncing. Try again in a moment.' : (m || 'Could not save. Try again.'));
     }
   };
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const focusSearch = () => {
+      if (searchInputRef.current && searchInputRef.current.offsetParent !== null) {
+        searchInputRef.current.focus();
+      }
+    };
+    window.addEventListener('rada:focus-search', focusSearch);
+    return () => window.removeEventListener('rada:focus-search', focusSearch);
+  }, []);
   const [isHostModalOpen, setIsHostModalOpen] = useState(false);
   const [editingOuting, setEditingOuting] = useState<OutingPlan | null>(null);
   const [selectedOutingDetail, setSelectedOutingDetail] = useState<OutingPlan | null>(null);
@@ -1136,7 +1146,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
   };
 
   return (
-    <section className="px-3 sm:px-4 py-4 space-y-4 max-w-lg min-[900px]:max-w-none mx-auto pb-24 min-[900px]:pb-8">
+    <section className="px-3 sm:px-4 py-4 space-y-4 max-w-lg md:max-w-3xl min-[900px]:max-w-none mx-auto pb-24 min-[900px]:pb-8">
       {/* =====================================================================
           SECTION 1: HOST A PLAN (own card, separate from search & filters)
           ===================================================================== */}
@@ -1189,6 +1199,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
         <div className="relative flex items-center">
           <Search className="w-4 h-4 absolute left-3.5 text-slate-400 pointer-events-none" />
           <input
+            ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -1303,7 +1314,7 @@ export const OutingsTab: React.FC<OutingsTabProps> = ({
 
       {/* Outings Feed Cards */}
       {filteredOutings.length > 0 ? (
-        <div className="space-y-3.5 min-[900px]:space-y-0 min-[900px]:grid min-[900px]:grid-cols-2 min-[900px]:gap-4 min-[900px]:items-start">
+        <div className="space-y-3.5 md:space-y-0 md:grid md:grid-cols-2 xl:grid-cols-3 md:gap-4 md:items-start">
           {filteredOutings.map((plan) => {
             const attendeeStatus = getAttendeeStatus(plan);
             const joinedAttendees = plan.attendees?.filter(a => a.status === 'joined' || a.status === 'approved') || [];

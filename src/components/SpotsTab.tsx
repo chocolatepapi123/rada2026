@@ -130,6 +130,17 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
   const [onlySpecialOffers, setOnlySpecialOffers] = useState(false);
   const [showLocationInput, setShowLocationInput] = useState(false);
   const near = useNearYou();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const focusSearch = () => {
+      if (searchInputRef.current && searchInputRef.current.offsetParent !== null) {
+        searchInputRef.current.focus();
+      }
+    };
+    window.addEventListener('rada:focus-search', focusSearch);
+    return () => window.removeEventListener('rada:focus-search', focusSearch);
+  }, []);
 
   // Admin Spot Deletion state
   const [spotToDelete, setSpotToDelete] = useState<SpotItem | null>(null);
@@ -529,7 +540,7 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
           onOpenSpotFullView(spot);
         }}
         style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 340px', ...accentVars(accent) }}
-        className="w-72 bg-white dark:bg-[#1C1A1E] border border-slate-200/90 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-xs flex flex-col justify-between cursor-pointer hover:border-[#E0533C] dark:hover:border-[#D17A68] transition group"
+        className="w-72 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200/90 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-xs flex flex-col justify-between cursor-pointer hover:border-[#E0533C] dark:hover:border-[#D17A68] transition group"
       >
         <div>
           {/* Multi-image Header Carousel */}
@@ -764,6 +775,7 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
           <div className="relative flex-1 flex items-center">
             <Search className="w-4 h-4 absolute left-3.5 text-slate-400 pointer-events-none" />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -1187,7 +1199,7 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
                   View All
                 </button>
               </div>
-              <div className="-mx-4 px-4 flex gap-3 overflow-x-auto hide-scrollbar pb-2">
+              <div className="-mx-4 px-4 flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:mx-0 md:px-0 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:overflow-visible">
                 {list.slice(0, CAROUSEL_CARD_CAP).map(spot => renderSpotCard(spot, def.id))}
               </div>
             </div>

@@ -21,7 +21,7 @@ import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
 import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 import { OfferPoster } from './OfferPoster.tsx';
 import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl } from '../lib/offers.ts';
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { getStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
 import { supabase } from '../lib/supabase';
 import { REVIEW_DELETED_EVENT, removeReviewFromMap, type ReviewDeletedDetail } from '../lib/reviewUtils.ts';
@@ -161,7 +161,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   const [selectedHomeArea, setSelectedHomeArea] = useState<string>('all');
   const [selectedHomeBudget, setSelectedHomeBudget] = useState<'all' | 'free' | 'Low' | 'Mid' | 'High'>('all');
 
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
+    const focusSearch = () => {
+      if (searchInputRef.current && searchInputRef.current.offsetParent !== null) {
+        searchInputRef.current.focus();
+      }
+    };
     const focusYnm = () => {
       setSelectedHomeSection('all');
       window.setTimeout(() => {
@@ -169,8 +176,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 60);
     };
+    window.addEventListener('rada:focus-search', focusSearch);
     window.addEventListener('rada:focus-your-next-move', focusYnm);
-    return () => window.removeEventListener('rada:focus-your-next-move', focusYnm);
+    return () => {
+      window.removeEventListener('rada:focus-search', focusSearch);
+      window.removeEventListener('rada:focus-your-next-move', focusYnm);
+    };
   }, []);
 
   // Admin Account Management State
@@ -787,6 +798,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           <div className="relative flex-1 flex items-center">
             <Search className="w-4 h-4 absolute left-3.5 text-slate-400 pointer-events-none" />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -1341,6 +1353,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         />
       </div>
 
+      <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_310px] xl:gap-6 xl:items-start">
+      <div className="min-w-0 space-y-6">
       {/* Empty Search Result State for Home Tab */}
       {searchQuery.trim().length > 0 && filteredEvents.length === 0 && filteredCinemaMovies.length === 0 && offersBeforeChip.length === 0 && (!isHomeSpotSearchEnabled || (combinedHomeSpots.length === 0 && outsideSpots.length === 0 && !loadingOutside)) && (
         <div className="bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-dashed border-slate-300 dark:border-slate-800 rounded-3xl p-6 text-center space-y-3 shadow-xs">
@@ -1423,7 +1437,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           )}
 
           {/* Offers Horizontal Showcase */}
-          <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
+          <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-2 md:gap-4 md:overflow-visible">
             {filteredOffers.slice(0, offersShown).map(offer => {
               const offerArea = offer.area || offer.location || offer.venue;
               const offerTimeRange = formatOfferTimeRange(offer);
@@ -1431,7 +1445,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 <div
                   key={offer.id}
                   onClick={() => setSheetOffer(offer)}
-                  className="w-72 sm:w-80 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shrink-0 shadow-sm flex flex-col justify-between hover:border-rose-400/60 transition group cursor-pointer"
+                  className="w-72 sm:w-80 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shrink-0 shadow-sm flex flex-col justify-between hover:border-rose-400/60 transition group cursor-pointer"
                 >
                   {/* Poster Banner */}
                   <OfferPoster
@@ -1657,7 +1671,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           )}
 
           {filteredEvents.length > 0 ? (
-            <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
+            <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:overflow-visible">
               {sortedEvents.slice(0, 12).map((evt) => {
                 const online = isOnlineEvent(evt);
                 const badgeStyle = getCategoryBadgeStyle(evt.category, evt.genre);
@@ -1666,7 +1680,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 <div
                   key={evt.id}
                   onClick={() => onOpenEventDetails(evt)}
-                  className="event-card flex flex-col justify-between w-64 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm cursor-pointer hover:border-[#E0533C] transition group"
+                  className="event-card flex flex-col justify-between w-64 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm cursor-pointer hover:border-[#E0533C] transition group"
                 >
                   <div>
                     <div
@@ -1776,7 +1790,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenDedicatedViewAll('Upcoming Events', 'events')}
-                  className="flex flex-col items-center justify-center gap-2 w-40 shrink-0 rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 bg-[#F8F8F6] dark:bg-[#1C1A1E] text-[#E0533C] font-black text-xs cursor-pointer hover:border-[#E0533C] transition"
+                  className="flex flex-col items-center justify-center gap-2 w-40 md:w-full min-h-[180px] shrink-0 rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 bg-[#F8F8F6] dark:bg-[#1C1A1E] text-[#E0533C] font-black text-xs cursor-pointer hover:border-[#E0533C] transition"
                 >
                   <span className="text-2xl leading-none">→</span>
                   <span>View {sortedEvents.length - 12} more</span>
@@ -1848,12 +1862,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </div>
 
           {/* Movies Carousel with Official Posters & Genres */}
-          <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
+          <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-3 lg:grid-cols-4 md:gap-3.5 md:overflow-visible">
             {filteredCinemaMovies.slice(0, moviesShown).map((movie) => (
               <div
                 key={movie.id}
                 onClick={() => setSheetMovie(movie)}
-                className="cinema-card flex flex-col justify-between w-52 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-2.5 shrink-0 shadow-sm cursor-pointer hover:border-[#2D6A4F] transition group"
+                className="cinema-card flex flex-col justify-between w-52 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-2.5 shrink-0 shadow-sm cursor-pointer hover:border-[#2D6A4F] transition group"
               >
                 <div>
                   <div
@@ -1925,7 +1939,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             </h2>
           </div>
 
-          <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
+          <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:overflow-visible">
             {trendingData.spots.slice(0, 10).map((tSpot: TrendingSpotItem) => {
               const spotItem = resolveRpcSpotToItem({
                 spot_id: tSpot.spot_id,
@@ -1946,7 +1960,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                   key={tSpot.spot_id}
                   onClick={() => onOpenSpotDetails && onOpenSpotDetails(spotItem)}
                   style={accentVars(spotAccent)}
-                  className="w-64 sm:w-72 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer hover:border-[#FD5701]/60 transition group"
+                  className="w-64 sm:w-72 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer hover:border-[#FD5701]/60 transition group"
                 >
                   <div>
                     <div className="h-44 rounded-2xl relative overflow-hidden mb-3 bg-slate-100 dark:bg-slate-800">
@@ -2060,7 +2074,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                   </div>
 
                   {col.spots.length > 0 && (
-                    <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
+                    <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:overflow-visible">
                       {col.spots.map((sp: YnmSpotSummary) => {
                         const spotItem = resolveRpcSpotToItem({
                           id: sp.id,
@@ -2081,7 +2095,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                             key={`${col.position}-${sp.id}`}
                             onClick={() => onOpenSpotDetails && onOpenSpotDetails(spotItem)}
                             style={accentVars(spotAccent)}
-                            className="w-64 sm:w-72 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer hover:border-[#E0533C]/60 transition group"
+                            className="w-64 sm:w-72 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer hover:border-[#E0533C]/60 transition group"
                           >
                             <div>
                               <div className="h-40 rounded-2xl relative overflow-hidden mb-2.5 bg-slate-100 dark:bg-slate-800">
@@ -2161,7 +2175,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </div>
 
           {combinedHomeSpots.length > 0 && (
-            <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2">
+            <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:overflow-visible">
               {combinedHomeSpots.slice(0, HOME_MAX_PER_CATEGORY).map((spot) => {
                 const saved = isSaved(spot.id, 'spot');
                 const catKey = getSpotCategoryIds(spot)[0] || spot.category;
@@ -2171,7 +2185,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                     key={spot.id}
                     onClick={() => onOpenSpotDetails && onOpenSpotDetails(spot)}
                     style={accentVars({ color: acc.color })}
-                    className="w-72 bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer transition group"
+                    className="w-72 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 shrink-0 shadow-sm flex flex-col justify-between cursor-pointer transition group"
                   >
                     <div>
                       <div className="h-40 rounded-2xl relative overflow-hidden mb-2.5 bg-slate-100 dark:bg-slate-800">
@@ -2235,6 +2249,109 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         </div>
       )}
 
+      </div>
+
+      {/* Desktop Right Contextual Rail */}
+      <aside className="hidden xl:block xl:sticky xl:top-24 space-y-4">
+        {/* Quick Jump Sections */}
+        <div className="bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-4 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-900 dark:text-slate-100">
+              Quick Jump
+            </h3>
+            <span className="text-[10px] font-bold text-[#E0533C]">
+              {savedItems.length} saved
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 text-xs">
+            {[
+              { id: 'all', label: 'All Feed' },
+              { id: 'events', label: 'Events' },
+              { id: 'spots', label: 'Hangouts' },
+              { id: 'cinemas', label: 'Cinemas' },
+              ...(activeOffers.length > 0 ? [{ id: 'offers', label: 'Offers' }] : []),
+            ].map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSelectedHomeSection(s.id as any)}
+                className={`px-2.5 py-2 rounded-xl font-bold text-left transition cursor-pointer ${
+                  selectedHomeSection === s.id
+                    ? 'bg-[#E0533C] text-white shadow-xs'
+                    : 'bg-[#F8F8F6] dark:bg-[#141316] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsHomeFilterModalOpen(true)}
+            className="w-full py-2 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#E0533C] transition flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#E0533C]" />
+            <span>Filter by Area, Date & Budget</span>
+          </button>
+        </div>
+
+        {/* Community Outings Tonight Snapshot */}
+        {outings.length > 0 && (
+          <div className="bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-4 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-[#E0533C]" />
+                <span>Group Outings</span>
+              </h3>
+              {onGoToOutings && (
+                <button
+                  type="button"
+                  onClick={onGoToOutings}
+                  className="text-[11px] font-bold text-[#E0533C] hover:underline cursor-pointer"
+                >
+                  Open Outings
+                </button>
+              )}
+            </div>
+            <div className="space-y-2">
+              {outings.slice(0, 3).map((plan) => (
+                <button
+                  key={plan.id}
+                  type="button"
+                  onClick={() => onGoToOutings?.()}
+                  className="w-full text-left p-2.5 rounded-2xl bg-[#F8F8F6] dark:bg-[#141316] hover:bg-orange-50/60 dark:hover:bg-slate-800/70 border border-slate-200/70 dark:border-slate-800 transition cursor-pointer space-y-0.5"
+                >
+                  <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
+                    {plan.spotTitle || 'Group Outing'}
+                  </p>
+                  <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                    {[plan.date, plan.time, plan.hostName].filter(Boolean).join(' • ')}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Suggest Spot Card */}
+        {onOpenSuggestSpot && (
+          <div className="bg-gradient-to-br from-[#E0533C]/10 via-white to-white dark:from-[#E0533C]/15 dark:via-[#1C1A1E] dark:to-[#1C1A1E] border border-[#E0533C]/20 rounded-3xl p-4 space-y-2.5">
+            <p className="text-xs font-black text-slate-900 dark:text-slate-100">Know a great hidden gem?</p>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+              Suggest a spot in Nairobi and help the community discover new places.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenSuggestSpot}
+              className="w-full py-2 rounded-xl bg-[#E0533C] hover:bg-orange-700 text-white text-xs font-black transition cursor-pointer"
+            >
+              Suggest a Spot
+            </button>
+          </div>
+        )}
+      </aside>
+      </div>
+
       {/* YOUR NEXT MOVE — COLLECTION "VIEW ALL" EXPLORER (matches View All for Spots) */}
       {activeYnmCollection && (
         <div
@@ -2242,7 +2359,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           aria-modal="true"
           className="fixed inset-0 z-[70] bg-white dark:bg-[#121113] flex flex-col p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-200"
         >
-          <div className="max-w-4xl mx-auto w-full flex-1 flex flex-col">
+          <div className="max-w-6xl mx-auto w-full flex-1 flex flex-col">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2 min-w-0">
                 <Compass className="w-5 h-5 text-[#E0533C] shrink-0" />

@@ -11,12 +11,14 @@ import {
   ArrowLeft,
   CalendarPlus,
   Download,
-  LifeBuoy
+  LifeBuoy,
+  Search
 } from 'lucide-react';
 import { isPlatformAdmin } from '../types';
 import { useIntents } from '../lib/userIntent';
 import type { ToastOptions } from './Toast.tsx';
 import { MenuAccountSection } from './MenuAccountSection';
+import { NotificationBell } from './NotificationBell';
 import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand';
 
 // Shared look for rows inside the 3-dot menu (big tap targets, soft rounded tiles).
@@ -31,6 +33,7 @@ const MENU_GROUP =
 interface HeaderProps {
   onOpenOverlay: (overlayId: string) => void;
   onSwitchTab: (tabId: string) => void;
+  activeTab?: string;
   /** @deprecated The header no longer shows a location indicator. Accepted so existing callers still compile. */
   currentLocation?: string;
   /** @deprecated See currentLocation. */
@@ -75,9 +78,19 @@ interface HeaderProps {
   onOpenInstallPrompt?: () => void;
 }
 
+const DESKTOP_SECTION_LABELS: Record<string, string> = {
+  home: 'Discover Nairobi',
+  spots: 'Curated Spots',
+  outings: 'Group Outings',
+  socials: 'Socials & Chats',
+  vault: 'Tickets & Plans',
+  calendar: 'Events Calendar',
+};
+
 export const Header: React.FC<HeaderProps> = ({
   onOpenOverlay,
   onSwitchTab,
+  activeTab = 'home',
   hasBusinessAccount,
   businessName,
   isDarkMode,
@@ -133,7 +146,7 @@ export const Header: React.FC<HeaderProps> = ({
     onOpenOverlay(overlayId);
   };
 
-  // Home only: hide on scroll down, show again the moment you scroll up. Other tabs: header just scrolls with the page.
+  // Home only (mobile/tablet): hide on scroll down, show again the moment you scroll up. Desktop sidebar bar stays steady.
   const [hidden, setHidden] = useState(false);
   const lastY = useRef(0);
   const menuOpenRef = useRef(menuOpen);
@@ -142,6 +155,10 @@ export const Header: React.FC<HeaderProps> = ({
     if (!isHome) { setHidden(false); return; }
     lastY.current = window.scrollY;
     const onScroll = () => {
+      if (window.innerWidth >= 900) {
+        setHidden(false);
+        return;
+      }
       const y = window.scrollY;
       if (menuOpenRef.current) { lastY.current = y; return; }
       const d = y - lastY.current;
@@ -155,16 +172,26 @@ export const Header: React.FC<HeaderProps> = ({
   }, [isHome]);
 
   const initial = (displayName || userEmail || 'R').replace(/^@/, '').trim().charAt(0).toUpperCase() || 'R';
+  const desktopSectionTitle = DESKTOP_SECTION_LABELS[activeTab] || 'Discover Nairobi';
+
+  const triggerGlobalSearch = () => {
+    if (activeTab !== 'home' && activeTab !== 'spots' && activeTab !== 'outings') {
+      onSwitchTab('home');
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent('rada:focus-search')), 120);
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('rada:focus-search'));
+  };
 
   return (
-    <header className={`${isHome ? "sticky top-0 transition-transform duration-200 " + (hidden && !menuOpen ? "-translate-y-full" : "") : "relative"} z-[45] rada-header bg-white dark:bg-[#121113] border-b border-slate-200 dark:border-slate-800 shadow-xs`}>
-      <div className="max-w-lg min-[900px]:max-w-none mx-auto w-full px-3.5 sm:px-4 min-[900px]:px-8 py-2 min-h-[56px] sm:min-h-[60px] grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-        {/* Left: profile */}
-        <div className="justify-self-start">
+    <header className={`${isHome ? "sticky top-0 transition-transform duration-200 " + (hidden && !menuOpen ? "-translate-y-full min-[900px]:translate-y-0" : "") : "relative min-[900px]:sticky min-[900px]:top-0"} z-[45] rada-header bg-white dark:bg-[#121113] border-b border-slate-200 dark:border-slate-800 shadow-xs min-[900px]:pl-64`}>
+      <div className="max-w-lg md:max-w-3xl min-[900px]:max-w-7xl mx-auto w-full px-3.5 sm:px-4 min-[900px]:px-6 xl:px-8 py-2 min-h-[56px] sm:min-h-[60px] min-[900px]:min-h-[64px] grid grid-cols-[1fr_auto_1fr] min-[900px]:flex min-[900px]:items-center min-[900px]:justify-between gap-2 min-[900px]:gap-4">
+        {/* Left: profile (mobile/tablet) OR desktop section title + search jump */}
+        <div className="justify-self-start min-[900px]:flex min-[900px]:items-center min-[900px]:gap-4 min-[900px]:flex-1 min-[900px]:min-w-0">
           <button
             type="button"
             onClick={onOpenProfile || onOpenAuth}
-            className="relative w-10 h-10 rounded-full active:scale-95 transition-transform cursor-pointer focus:outline-none"
+            className="min-[900px]:hidden relative w-10 h-10 rounded-full active:scale-95 transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E0533C]"
             aria-label="Your profile"
             title="Your profile"
           >
@@ -176,12 +203,32 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </span>
           </button>
+
+          <div className="hidden min-[900px]:flex items-center gap-3 min-w-0 flex-1">
+            <h1 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              {desktopSectionTitle}
+            </h1>
+            <button
+              type="button"
+              onClick={triggerGlobalSearch}
+              className="flex-1 max-w-sm flex items-center justify-between gap-2 px-3.5 py-2 rounded-full bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200/70 dark:border-white/10 text-xs font-medium text-slate-500 dark:text-slate-400 hover:border-[#E0533C]/40 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E0533C]"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Search className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                <span className="truncate">Search spots, events, movies, outings&hellip;</span>
+              </span>
+              <kbd className="hidden xl:inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold text-slate-400 bg-white dark:bg-black/30 rounded border border-slate-200 dark:border-white/10">
+                /
+              </kbd>
+            </button>
+          </div>
         </div>
-        {/* Middle: logo */}
+
+        {/* Middle: logo (mobile & tablet portrait only; desktop sidebar holds the persistent brand lockup) */}
         <button
           type="button"
           onClick={() => onSwitchTab('home')}
-          className="justify-self-center flex items-center cursor-pointer hover:opacity-90 active:scale-95 transition-all focus:outline-none dark:bg-white/95 dark:px-2.5 dark:py-1 dark:rounded-xl"
+          className="min-[900px]:hidden justify-self-center flex items-center cursor-pointer hover:opacity-90 active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E0533C] rounded-xl dark:bg-white/95 dark:px-2.5 dark:py-1"
           title={`${BRAND_NAME} Home`}
         >
           <img
@@ -192,12 +239,56 @@ export const Header: React.FC<HeaderProps> = ({
           />
         </button>
 
-        {/* Right: 3-dot menu */}
-        <div className="relative justify-self-end" ref={menuRef}>
+        {/* Right: Quick actions (desktop) + Notifications (logged-in) + 3-dot menu */}
+        <div className="relative justify-self-end flex items-center gap-1.5 min-[900px]:gap-2" ref={menuRef}>
+          {canShowInstall && onOpenInstallPrompt && (
+            <button
+              type="button"
+              onClick={onOpenInstallPrompt}
+              className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FD5701]/10 text-[#E0533C] text-xs font-bold hover:bg-[#FD5701]/15 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FD5701]"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Install</span>
+            </button>
+          )}
+
+          {!isGuestMode && userId && (
+            <NotificationBell userId={userId} />
+          )}
+
+          {isGuestMode && onOpenAuth ? (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="hidden min-[900px]:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#E0533C] text-white text-xs font-extrabold hover:opacity-95 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E0533C]"
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              <span>Log In</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenProfile || onOpenAuth}
+              className="hidden min-[900px]:inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-slate-100 dark:bg-white/[0.06] border border-slate-200/70 dark:border-white/10 hover:bg-slate-200/70 dark:hover:bg-white/10 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E0533C]"
+              aria-label="Your profile"
+            >
+              <span className="w-7 h-7 rounded-full overflow-hidden flex items-center justify-center shrink-0">
+                {avatar ? (
+                  <img src={avatar} alt="" className="w-full h-full object-cover" loading="lazy" decoding="async" />
+                ) : (
+                  <span className="w-full h-full flex items-center justify-center rounded-full bg-[#E0533C]/15 text-[#E0533C] font-black text-xs">{initial}</span>
+                )}
+              </span>
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100 max-w-[110px] truncate">
+                {displayName || 'Profile'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
-            className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer ${menuOpen ? "bg-slate-100 dark:bg-slate-800" : ""}`}
+            className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition text-slate-800 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E0533C] cursor-pointer ${menuOpen ? "bg-slate-100 dark:bg-slate-800" : ""}`}
             aria-label="More options"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
@@ -208,7 +299,7 @@ export const Header: React.FC<HeaderProps> = ({
           {menuOpen && (
             <div
               role="menu"
-              className="absolute right-0 mt-2 w-[20rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto overscroll-contain bg-white dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 rounded-3xl shadow-[0_16px_40px_-12px_rgba(18,17,19,0.3)] z-[60] origin-top-right animate-in fade-in zoom-in-95 duration-200"
+              className="absolute right-0 top-full mt-2 w-[20rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto overscroll-contain bg-white dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 rounded-3xl shadow-[0_16px_40px_-12px_rgba(18,17,19,0.3)] z-[60] origin-top-right animate-in fade-in zoom-in-95 duration-200"
             >
               {menuView === 'account' && !isGuestMode ? (
                 <>

@@ -49,10 +49,44 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   </React.StrictMode>
 );
 
+async function clearPrivateServiceWorkerCaches() {
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const target = navigator.serviceWorker.controller || reg?.active;
+      target?.postMessage({ type: 'RADAA_CLEAR_PRIVATE_CACHES' });
+    }
+  } catch {}
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((k) => k.endsWith('-runtime')).map((k) => caches.delete(k)));
+    }
+  } catch {}
+}
+
+window.addEventListener('rada:clear-sw-cache', () => {
+  void clearPrivateServiceWorkerCaches();
+});
+
 // Offline shell, push & PWA notifications (sw.js bypasses Vite dev URLs automatically)
 if ('serviceWorker' in navigator && window.isSecureContext) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('[RADA] Service worker failed:', err));
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then((registration) => {
+        registration.addEventListener('updatefound', () => {
+          const installing = registration.installing;
+          if (!installing) return;
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              installing.postMessage({ type: 'SKIP_WAITING' });
+            }
+          });
+        });
+      })
+      .catch((err) => console.warn('[RADA] Service worker failed:', err));
   });
 }
+
 

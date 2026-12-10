@@ -583,6 +583,16 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
 
   // Search filter
   const [userSearchQuery, setUserSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const focusSearch = () => {
+      if (searchInputRef.current && searchInputRef.current.offsetParent !== null) {
+        searchInputRef.current.focus();
+      }
+    };
+    window.addEventListener('rada:focus-search', focusSearch);
+    return () => window.removeEventListener('rada:focus-search', focusSearch);
+  }, []);
   const [searchHits, setSearchHits] = useState<CloudProfileHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState(false);
@@ -1307,8 +1317,8 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       .catch(() => { /* the basic profile is already showing */ });
   };
 
-  // If in chat room
-  if (activeChat) {
+  // Active chat room panel (renders full-screen overlay on mobile, or right split-pane on desktop >=900px)
+  const activeChatRoomNode = activeChat ? (() => {
     const isIncomingReq = isIncomingMessageRequest(activeChat, myUserId);
     const isSentPending = isSentMessageRequest(activeChat, myUserId);
     const msgs = activeChat.messages.filter(m => !hiddenMsgSet.has(m.id));
@@ -1325,7 +1335,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
     const canEditSingleSelected = Boolean(singleSelectedMsg && canEditMessage(singleSelectedMsg));
 
     return (
-      <div className={`fixed inset-0 z-50 flex flex-col ${chatStyles.bg} transition-colors duration-200`}>
+      <div className={`fixed inset-0 z-50 min-[900px]:static min-[900px]:inset-auto min-[900px]:z-auto min-[900px]:h-[calc(100vh-11.5rem)] min-[900px]:rounded-3xl min-[900px]:border min-[900px]:border-slate-200/90 dark:min-[900px]:border-white/10 min-[900px]:shadow-xs min-[900px]:overflow-hidden flex flex-col ${chatStyles.bg} transition-colors duration-200`}>
         {/* Chat Room Header (or Multi-Select Action Bar) */}
         {isMsgSelectMode ? (
           <div
@@ -1494,7 +1504,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
 
         {/* Messages Stream */}
         <div className="flex-1 overflow-y-auto overscroll-contain">
-          <div className="max-w-lg mx-auto w-full px-3 py-3">
+          <div className="max-w-2xl mx-auto w-full px-3 sm:px-4 py-3">
             {/* Outing Squad Banner for Outing Group Chats */}
             {activeChat.isTemporary && (
               <div className="mb-3 p-3 bg-gradient-to-br from-[#E0533C]/15 to-amber-400/15 border border-[#E0533C]/25 rounded-2xl text-xs space-y-1.5">
@@ -2143,7 +2153,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
 
         {/* Composer */}
         <div
-          className="max-w-lg mx-auto w-full px-2.5 pt-2 flex items-end gap-2 border-t border-transparent"
+          className="max-w-2xl mx-auto w-full px-2.5 sm:px-4 pt-2 flex items-end gap-2 border-t border-transparent"
           style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.5rem)' }}
         >
           <input type="file" ref={mediaFileInputRef} accept="image/*,video/*" multiple className="hidden" onChange={handleMediaUpload} />
@@ -2540,14 +2550,19 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
         )}
       </div>
     );
-  }
+  })() : null;
 
   const avatarRing = 'p-[2px] bg-gradient-to-tr from-[#F43F5E] to-[#E0533C] rounded-full shrink-0';
+  const showSplitPane = subtab === 'chats' || subtab === 'groups';
+
+  if (activeChatRoomNode && !showSplitPane) {
+    return activeChatRoomNode;
+  }
 
   return (
-    <section className="px-4 py-4 space-y-4 min-[900px]:max-w-2xl min-[900px]:mx-auto">
+    <section className="px-4 py-4 space-y-4 min-[900px]:max-w-6xl min-[900px]:mx-auto">
       {/* Socials sub-tabs */}
-      <div className="flex gap-1 bg-slate-100 dark:bg-white/[0.06] p-1 rounded-full text-center text-[13px]">
+      <div className={`${activeChat ? 'hidden min-[900px]:flex' : 'flex'} gap-1 bg-slate-100 dark:bg-white/[0.06] p-1 rounded-full text-center text-[13px] min-[900px]:max-w-xl`}>
         {[
           { id: 'asks', label: 'Rada' },
           { id: 'chats', label: 'Chats' },
@@ -2558,6 +2573,9 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
           <button
             key={tab.id}
             onClick={() => {
+              if (tab.id === 'asks' || tab.id === 'search') {
+                setActiveChat(null);
+              }
               setSubtab(tab.id as any);
             }}
             className={`flex-1 py-2 rounded-full transition cursor-pointer inline-flex items-center justify-center gap-1 ${
@@ -2580,6 +2598,9 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
       {subtab === 'asks' && (
         <AsksSection signedIn={Boolean(myUserId)} showToast={showToast} spots={spots} events={events} onViewUserProfile={onViewUserProfile} onChatOpened={(chatId) => { void onRefreshSocials(); setSubtab('chats'); if (isDemoMode() && chatId) setActiveChatId(chatId); }} />
       )}
+      {showSplitPane && (
+        <div className="min-[900px]:grid min-[900px]:grid-cols-[350px_minmax(0,1fr)] lg:grid-cols-[380px_minmax(0,1fr)] min-[900px]:gap-5 min-[900px]:items-start">
+          <div className={activeChat ? 'hidden min-[900px]:block min-[900px]:max-h-[calc(100vh-11.5rem)] min-[900px]:overflow-y-auto min-[900px]:pr-1' : 'min-[900px]:max-h-[calc(100vh-11.5rem)] min-[900px]:overflow-y-auto min-[900px]:pr-1'}>
       {subtab === 'groups' && (() => {
         const isGroupSelectMode = selectedChatIds.length > 0;
         const selectedGroupConvs = groupChats.filter(c => selectedChatIds.includes(c.id));
@@ -2721,7 +2742,11 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                   }
                 }}
                 className={`p-3 ${CARD} rounded-2xl flex items-center justify-between gap-3 shadow-xs transition cursor-pointer select-none ${
-                  isSelected ? 'border-[#E0533C] bg-[#E0533C]/5 dark:bg-[#E0533C]/15' : 'hover:border-[#E0533C]/50 active:scale-[0.99]'
+                  isSelected
+                    ? 'border-[#E0533C] bg-[#E0533C]/5 dark:bg-[#E0533C]/15'
+                    : activeChat?.id === conv.id
+                      ? 'min-[900px]:border-[#E0533C] min-[900px]:bg-[#E0533C]/[0.06] dark:min-[900px]:bg-[#E0533C]/15 hover:border-[#E0533C]/50'
+                      : 'hover:border-[#E0533C]/50 active:scale-[0.99]'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -2971,7 +2996,11 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
                   }
                 }}
                 className={`p-3 ${CARD} rounded-2xl flex items-center justify-between gap-3 shadow-xs transition cursor-pointer select-none ${
-                  isSelected ? 'border-[#E0533C] bg-[#E0533C]/5 dark:bg-[#E0533C]/15' : 'hover:border-[#E0533C]/50 active:scale-[0.99]'
+                  isSelected
+                    ? 'border-[#E0533C] bg-[#E0533C]/5 dark:bg-[#E0533C]/15'
+                    : activeChat?.id === conv.id
+                      ? 'min-[900px]:border-[#E0533C] min-[900px]:bg-[#E0533C]/[0.06] dark:min-[900px]:bg-[#E0533C]/15 hover:border-[#E0533C]/50'
+                      : 'hover:border-[#E0533C]/50 active:scale-[0.99]'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -3054,13 +3083,32 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
         </div>
         );
       })()}
+          </div>
+          {activeChatRoomNode ? (
+            activeChatRoomNode
+          ) : (
+            <div className="hidden min-[900px]:flex flex-col items-center justify-center text-center h-[calc(100vh-11.5rem)] rounded-3xl border border-dashed border-slate-200 dark:border-white/10 bg-[#F8F8F6]/70 dark:bg-[#1C1A1E]/60 p-8 space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-[#E0533C]/10 text-[#E0533C] flex items-center justify-center">
+                <MessageSquare className="w-6 h-6" />
+              </div>
+              <div className="space-y-1 max-w-xs">
+                <h4 className="font-black text-sm text-slate-900 dark:text-slate-100">Select a conversation</h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Choose a chat or group on the left to read messages, share media, or plan a meetup.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* SEARCH MEMBERS */}
       {subtab === 'search' && (
-        <div className="space-y-3">
+        <div className="space-y-3 min-[900px]:max-w-2xl">
           <div className="relative flex items-center">
             <Search className="w-4 h-4 absolute left-4 text-slate-400 pointer-events-none" />
             <input
+              ref={searchInputRef}
               type="text"
               value={userSearchQuery}
               onChange={(e) => setUserSearchQuery(e.target.value)}

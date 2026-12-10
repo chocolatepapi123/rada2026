@@ -52,7 +52,7 @@
       ]
     },
     {
-      "source": "/(sw.js|index.html|manifest.json)",
+      "source": "/(sw.js|index.html|manifest.json|offline.html)",
       "headers": [
         {
           "key": "Cache-Control",

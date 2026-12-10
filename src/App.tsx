@@ -6,7 +6,7 @@
 import { recordSpotView } from './lib/interests';
 import { recordSpotViewRpc } from './lib/trendingRpc.ts';
 import { isRadaaSpotId, extractSpotUuid } from './lib/spotHangouts.ts';
-import { AlertTriangle as WarnIcon, X as CloseIcon, Ban as BanIcon } from 'lucide-react';
+import { AlertTriangle as WarnIcon, X as CloseIcon, Ban as BanIcon, WifiOff as WifiOffIcon } from 'lucide-react';
 import {
   rememberSession,
   forgetAccount,
@@ -51,7 +51,7 @@ import { SuggestSpotModal } from './components/SuggestSpotModal.tsx';
 import { CreateEventModal } from './components/CreateEventModal.tsx';
 import { ShareCardModal } from './components/ShareCardModal.tsx';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt.tsx';
-import { usePWAInstall, hasDismissedInstallThisSession, dismissInstallForSession } from './lib/pwaInstall.ts';
+import { usePWAInstall, hasDismissedInstallThisSession, dismissInstallForSession, useOnlineStatus } from './lib/pwaInstall.ts';
 import { showPwaNotification, syncAppBadgeCount } from './lib/pwaNotifications.ts';
 import { useUnreadChatCount } from './lib/unreadChats.ts';
 import {
@@ -409,6 +409,9 @@ export default function App() {
     setCurrentUserProfile(GUEST_PROFILE);
     localStorage.removeItem('rada_current_user');
     localStorage.removeItem('rada_last_uid');
+    try {
+      window.dispatchEvent(new Event('rada:clear-sw-cache'));
+    } catch {}
     setIsAuthModalOpen(false);
     setIsAdminOpen(false);
     triggerToast(`Account Suspended: ${finalReason}`, { type: 'error' });
@@ -627,6 +630,10 @@ export default function App() {
       } catch {
         /* storage unavailable */
       }
+
+      try {
+        window.dispatchEvent(new Event('rada:clear-sw-cache'));
+      } catch {}
 
       // Remove ONLY the currently active account from this device's saved accounts.
       if (loggingOutUid) {
@@ -3390,7 +3397,35 @@ export default function App() {
     showToast(`"${spotTitle || 'Spot'}" was permanently deleted.`, { type: 'success' });
   };
 
+  const isOnline = useOnlineStatus();
+
   const handleSplashDismiss = useCallback(() => setShowSplash(false), []);
+
+  // Keyboard shortcut `/` on desktop focuses search cleanly when not typing in an input.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (activeTabRef.current !== 'home' && activeTabRef.current !== 'spots' && activeTabRef.current !== 'outings') {
+        navigateToTab('home');
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent('rada:focus-search')), 120);
+      } else {
+        window.dispatchEvent(new CustomEvent('rada:focus-search'));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Show the RADAA PWA install prompt automatically once splash & boot finish (when not installed).
   useEffect(() => {
@@ -3445,6 +3480,7 @@ export default function App() {
           <Header
             onOpenOverlay={handleOpenOverlay}
             onSwitchTab={(tab) => navigateToTab(tab)}
+            activeTab={activeTab}
             currentLocation={currentLocation}
             isGpsActive={isGpsActive}
             onUpdateLocation={handleUpdateLocation}
@@ -3475,9 +3511,23 @@ export default function App() {
             onOpenInstallPrompt={() => setIsInstallPromptOpen(true)}
           />
 
+          {/* Discreet Offline Indicator (honest about live network dependency) */}
+          {!isOnline && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200/80 dark:border-amber-800/50 text-amber-900 dark:text-amber-200 text-xs font-semibold px-4 py-2 min-[900px]:pl-64"
+            >
+              <div className="max-w-lg md:max-w-3xl min-[900px]:max-w-7xl mx-auto flex items-center justify-center sm:justify-start gap-2">
+                <WifiOffIcon className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>Offline — viewing cached shell. Live updates, chats and tickets need internet.</span>
+              </div>
+            </div>
+          )}
+
           {/* Main Content Viewports */}
-          <main ref={mainRef} className="flex-1 pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] min-[900px]:pb-10 max-w-lg min-[900px]:max-w-none mx-auto w-full relative px-0 min-[900px]:pl-60">
-            <div className="w-full min-[900px]:max-w-5xl min-[900px]:mx-auto min-[900px]:px-8 min-[900px]:py-6">
+          <main ref={mainRef} className="flex-1 pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] min-[900px]:pb-10 max-w-lg md:max-w-3xl min-[900px]:max-w-none mx-auto w-full relative px-0 min-[900px]:pl-64">
+            <div className="w-full min-[900px]:max-w-7xl min-[900px]:mx-auto min-[900px]:px-6 xl:px-8 min-[900px]:py-6">
             <Suspense fallback={<TabFallback />}>
             {visitedTabsRef.current.has('home') && (
               <TabPane active={paneTab === 'home'} ready={readyTabs.has('home')} slide={tabSlide}>
@@ -3655,11 +3705,24 @@ export default function App() {
             </div>
           </main>
 
-          {/* Bottom Sticky Navigation */}
+          {/* Bottom Sticky Navigation / Desktop Sidebar */}
           <Navigation
             activeTab={activeTab}
             onPrefetchTab={prefetchTab}
             onTabChange={changeTab}
+            onOpenOverlay={handleOpenOverlay}
+            onOpenSuggestSpot={() => setIsSuggestSpotModalOpen(true)}
+            onOpenCreateEvent={() => { setEditingEvent(null); setCreateEventInitialTitle(''); setIsCreateEventOpen(true); }}
+            canShowInstall={!isPwaInstalled}
+            onOpenInstallPrompt={() => setIsInstallPromptOpen(true)}
+            isGuestMode={isGuestMode || !session}
+            onOpenAuth={() => {
+              setAuthModalMessage('');
+              setIsAuthModalOpen(true);
+            }}
+            onOpenProfile={() => setIsProfilePageOpen(true)}
+            avatar={currentUserProfile?.avatar}
+            displayName={currentUserProfile?.name || currentUserProfile?.handle}
           />
 
           {/* Modals & Overlays — each wrapped in its own boundary & suspense so one failure never blocks others */}

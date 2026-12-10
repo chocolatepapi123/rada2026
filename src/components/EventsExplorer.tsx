@@ -652,7 +652,7 @@ export const EventsExplorer: React.FC<EventsExplorerProps> = ({
 
         {results.length > 0 ? (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
               {results.slice(0, visible).map((evt) => {
                 const today = isHappeningToday(evt);
                 const saved = isSaved(evt.id);

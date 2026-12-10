@@ -18,3 +18,7 @@
 
 /manifest.json
   Cache-Control: no-cache
+
+/offline.html
+  Cache-Control: no-cache
+

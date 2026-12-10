@@ -229,7 +229,7 @@ const MovieSheet: React.FC<SheetProps> = ({ group, onClose, onBook, focusShowtim
   return (
     <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label={group.title}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="relative w-full sm:max-w-lg max-h-[92vh] overflow-y-auto overscroll-contain bg-white dark:bg-[#141216] rounded-t-3xl sm:rounded-3xl shadow-2xl">
+      <div className="relative w-full sm:max-w-xl max-h-[92vh] overflow-y-auto overscroll-contain bg-white dark:bg-[#141216] rounded-t-3xl sm:rounded-3xl shadow-2xl">
         {/* grab handle + close */}
         <div className="sticky top-0 z-10 flex items-center justify-between px-4 pt-3 pb-2 bg-white/95 dark:bg-[#141216]/95 backdrop-blur-sm">
           <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto absolute left-1/2 -translate-x-1/2 top-2 sm:hidden" />
@@ -749,7 +749,7 @@ export const CinemaExplorer: React.FC<CinemaExplorerProps> = ({ movies, onBookMo
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
             {filtered.slice(0, visibleCount).map(g => {
               const venueCount = g.venueLabels.length;
               const venueText = venueCount === 0 ? '' : venueCount === 1 ? g.venueLabels[0] : `${g.venueLabels[0]} +${venueCount - 1} more`;

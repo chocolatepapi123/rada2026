@@ -108,9 +108,9 @@ export const VaultTab: React.FC<VaultTabProps> = ({
   ];
 
   return (
-    <section className="w-full max-w-full min-w-0 overflow-x-hidden px-3 sm:px-4 py-4 space-y-6 min-[900px]:max-w-3xl min-[900px]:mx-auto">
+    <section className="w-full max-w-full min-w-0 overflow-x-hidden px-3 sm:px-4 py-4 space-y-6 min-[900px]:max-w-6xl min-[900px]:mx-auto min-[900px]:space-y-0 min-[900px]:grid min-[900px]:grid-cols-[360px_minmax(0,1fr)] min-[900px]:gap-6 min-[900px]:items-start">
       {/* Calendar Card */}
-      <div className="w-full max-w-full min-w-0 bg-[#F1F1EE] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 sm:p-4 shadow-sm space-y-4">
+      <div className="w-full max-w-full min-w-0 bg-[#F1F1EE] dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-3 sm:p-4 shadow-sm space-y-4 min-[900px]:sticky min-[900px]:top-24">
         {/* Month Navigation & Selector */}
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 min-w-0">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
@@ -245,6 +245,8 @@ export const VaultTab: React.FC<VaultTabProps> = ({
         </div>
       </div>
 
+      {/* Right column on desktop: Saved Plans & Day Schedule */}
+      <div className="space-y-6 min-w-0 w-full">
       {/* 2. My Saved Plans */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
@@ -441,6 +443,7 @@ export const VaultTab: React.FC<VaultTabProps> = ({
             </div>
           </div>
         )}
+      </div>
       </div>
     </section>
   );

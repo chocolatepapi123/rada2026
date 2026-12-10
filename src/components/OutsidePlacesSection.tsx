@@ -111,8 +111,8 @@ export const OutsidePlacesSection: React.FC<OutsidePlacesSectionProps> = ({
         <div
           className={
             layout === 'carousel'
-              ? '-mx-4 px-4 flex gap-3 overflow-x-auto hide-scrollbar pb-2'
-              : 'grid grid-cols-2 gap-2.5'
+              ? '-mx-4 px-4 flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:mx-0 md:px-0 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:overflow-visible'
+              : 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5'
           }
         >
           {places.map((spot) => {
@@ -127,7 +127,7 @@ export const OutsidePlacesSection: React.FC<OutsidePlacesSectionProps> = ({
                 onClick={() => onOpenSpot(spot)}
                 style={accentVars(accent)}
                 className={`${
-                  layout === 'carousel' ? 'w-64 shrink-0 rounded-3xl p-3' : 'min-w-0 rounded-2xl p-2'
+                  layout === 'carousel' ? 'w-64 md:w-full shrink-0 rounded-3xl p-3' : 'min-w-0 rounded-2xl p-2'
                 } bg-white dark:bg-[#1C1A1E] border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col justify-between cursor-pointer hover:border-[#E0533C] transition group`}
               >
                 <div>

@@ -382,6 +382,9 @@ export async function switchToAccount(id: string, deps?: SwitchDeps): Promise<st
     }
 
     rememberSession(data.session);
+    try {
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('rada:clear-sw-cache'));
+    } catch {}
     const syncFn = deps?.syncProfile ?? ((uid: string) => syncSavedAccountFromProfile(uid, { supabaseClient: client, isConfigured: configured }));
     await Promise.race([
       syncFn(id).catch(() => null),

@@ -588,7 +588,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
       {selectedSpot && (
         <div className="fixed inset-0 z-[70] bg-white dark:bg-[#121113] overflow-y-auto flex flex-col animate-in fade-in duration-200">
           <div className="sticky top-0 z-20 bg-white/95 dark:bg-[#121113]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-            <div className="max-w-lg mx-auto w-full px-4 py-3 flex items-center justify-between">
+            <div className="max-w-2xl mx-auto w-full px-4 py-3 flex items-center justify-between">
               <button
                 onClick={onCloseSpotModal}
                 className="w-9 h-9 rounded-full bg-[#F8F8F6] dark:bg-[#1C1A1E] flex items-center justify-center text-slate-700 dark:text-slate-200"
@@ -658,7 +658,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
             </div>
           </div>
 
-          <div className="max-w-lg mx-auto w-full p-4 space-y-5 flex-1 text-xs pb-20">
+          <div className="max-w-2xl mx-auto w-full p-4 space-y-5 flex-1 text-xs pb-20">
             {/* Hidden input for Spot Hub "Add photos" action */}
             <input
               ref={spotPhotoInputRef}
@@ -1675,7 +1675,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
       {selectedEvent && (
         <div className="fixed inset-0 z-[70] bg-white dark:bg-[#121113] overflow-y-auto flex flex-col animate-in fade-in duration-200">
           <div className="sticky top-0 z-20 bg-white/95 dark:bg-[#121113]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-            <div className="max-w-lg mx-auto w-full px-4 py-3 flex items-center justify-between">
+            <div className="max-w-2xl mx-auto w-full px-4 py-3 flex items-center justify-between">
               <button
                 onClick={onCloseEventModal}
                 className="w-9 h-9 rounded-full bg-[#F8F8F6] dark:bg-[#1C1A1E] flex items-center justify-center text-slate-700 dark:text-slate-200"
@@ -1746,7 +1746,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
             </div>
           </div>
 
-          <div className="max-w-lg mx-auto w-full p-4 space-y-5 flex-1 text-xs pb-16">
+          <div className="max-w-2xl mx-auto w-full p-4 space-y-5 flex-1 text-xs pb-16">
             <div
               className="h-60 rounded-3xl bg-cover bg-center relative shadow-md"
               style={selectedEvent.img ? { backgroundImage: `url('${selectedEvent.img}')` } : undefined}
@@ -2110,7 +2110,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
       {/* 4. PLAN A DATE MODAL (View All Spots style explorer) */}
       {isPlanDateModalOpen && !datePlanningSpot && (
         <div className="fixed inset-0 z-[70] bg-white dark:bg-[#121113] flex flex-col p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-200">
-          <div className="max-w-4xl mx-auto w-full flex-1 flex flex-col">
+          <div className="max-w-6xl mx-auto w-full flex-1 flex flex-col">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <Calendar className="w-5 h-5 text-[#E0533C]" />
@@ -2799,7 +2799,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
 
       {viewAllTitle && (
         <div className="fixed inset-0 z-[70] bg-white dark:bg-[#121113] flex flex-col p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-200">
-          <div className="max-w-4xl mx-auto w-full flex-1 flex flex-col">
+          <div className="max-w-6xl mx-auto w-full flex-1 flex flex-col">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <Compass className="w-5 h-5 text-[#E0533C]" />

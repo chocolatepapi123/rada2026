@@ -468,7 +468,7 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
           </button>
         </div>
       ) : combinedSpots.length > 0 ? (
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
           {combinedSpots.slice(0, visibleCount).map((spot) => {
             const saved = isSaved(spot.id);
             const reviewCount = spot.reviews?.length ?? (spot.reviewCount || 0);

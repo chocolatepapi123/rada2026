@@ -6,6 +6,8 @@ export interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
 }
 
+export type InstallPlatform = 'ios-safari' | 'mac-safari' | 'chromium' | 'firefox' | 'other';
+
 const DISMISS_SESSION_KEY = 'radaa_pwa_install_dismissed';
 
 function detectStandalone(): boolean {
@@ -18,10 +20,31 @@ function detectStandalone(): boolean {
   return false;
 }
 
-function detectIOS(): boolean {
+export function detectIOS(): boolean {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
   return /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+export function detectMacSafari(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if (detectIOS()) return false;
+  const ua = navigator.userAgent || '';
+  const isMac = /macintosh|mac os x/i.test(ua) || navigator.platform === 'MacIntel';
+  const isSafariEngine =
+    /safari/i.test(ua) &&
+    !/chrome|chromium|crios|edg|edgios|edga|firefox|fxios|opr|opera/i.test(ua);
+  return isMac && isSafariEngine;
+}
+
+export function detectInstallPlatform(canPromptNative = false): InstallPlatform {
+  if (detectIOS()) return 'ios-safari';
+  if (detectMacSafari()) return 'mac-safari';
+  if (canPromptNative) return 'chromium';
+  if (typeof navigator !== 'undefined' && /firefox|fxios/i.test(navigator.userAgent || '')) {
+    return 'firefox';
+  }
+  return 'other';
 }
 
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
@@ -123,10 +146,37 @@ export function usePWAInstall() {
     };
   }, []);
 
+  const canPromptNative = Boolean(deferredPrompt);
+  const isIOS = detectIOS();
+  const isMacSafari = detectMacSafari();
+  const platform = detectInstallPlatform(canPromptNative);
+
   return {
     isInstalled: installed,
-    canPromptNative: Boolean(deferredPrompt),
-    isIOS: detectIOS(),
+    canPromptNative,
+    isIOS,
+    isMacSafari,
+    platform,
     promptInstall: triggerNativePWAInstall,
   };
+}
+
+export function useOnlineStatus(): boolean {
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  return isOnline;
 }
