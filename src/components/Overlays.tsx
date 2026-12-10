@@ -59,8 +59,10 @@ import {
   Ticket,
   Camera,
   MoreVertical,
-  Loader2
+  Loader2,
+  ShieldOff
 } from 'lucide-react';
+import { BlockedUsersSection } from './BlockedUsersSection.tsx';
 import { 
   SpotItem, 
   EventItem, 
@@ -271,6 +273,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
   const [spotDiaryVersion, setSpotDiaryVersion] = useState(0);
   const [planEvent, setPlanEvent] = useState<EventItem | null>(null);
   const [isLegalHelpOpen, setIsLegalHelpOpen] = useState(false);
+  const [isBlockedAccountsOpen, setIsBlockedAccountsOpen] = useState(false);
 
   // Spot Active Photo Index & direct photo upload
   const [activeSpotImgIndex, setActiveSpotImgIndex] = useState(0);
@@ -2701,6 +2704,28 @@ export const Overlays: React.FC<OverlaysProps> = ({
                     >
                       <div className={`w-5 h-5 rounded-full bg-white shadow-md transform transition-transform ${is2FAEnabled ? 'translate-x-6' : 'translate-x-0'}`} />
                     </button>
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setIsBlockedAccountsOpen((v) => !v)}
+                      className="w-full p-3.5 flex items-center justify-between text-left hover:bg-slate-100 dark:hover:bg-slate-800/50 transition cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <ShieldOff className="w-4 h-4 text-[#E0533C]" />
+                        <div>
+                          <h4 className="font-bold">Blocked accounts</h4>
+                          <p className="text-[10px] text-slate-400">View and unblock people you&apos;ve blocked</p>
+                        </div>
+                      </div>
+                      <ChevronRight className={`w-4 h-4 text-slate-400 transition-transform ${isBlockedAccountsOpen ? 'rotate-90' : ''}`} />
+                    </button>
+                    {isBlockedAccountsOpen && (
+                      <div className="bg-white/70 dark:bg-black/20 border-t border-slate-200/60 dark:border-slate-800/80">
+                        <BlockedUsersSection showToast={showToast} compact />
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

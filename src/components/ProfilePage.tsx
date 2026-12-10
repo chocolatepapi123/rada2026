@@ -31,6 +31,7 @@ import type { ToastOptions } from './Toast.tsx';
 import { HangoutsTab, type HangoutSpotOption } from './HangoutsTab';
 import { CategoryIcon } from './CategoryIcon';
 import { buildPublicCollectionSnapshot } from '../lib/publicCollections';
+import { BlockedUsersSection } from './BlockedUsersSection';
 
 interface ProfilePageProps {
   onClose: () => void;
@@ -495,6 +496,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                       </button>
                     </div>
                   </div>
+                </Section>
+
+                <Section
+                  title="Blocked accounts"
+                  description="People you block cannot message you, like your Asks, or join outings with you."
+                >
+                  <BlockedUsersSection showToast={showToast} />
                 </Section>
 
                 <p className="mx-4 mt-5 text-[11px] text-slate-400">

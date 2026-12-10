@@ -86,6 +86,86 @@ export async function unblockUser(blockedId: string): Promise<SafetyResult> {
   return { ok: true };
 }
 
+export interface BlockedUserProfile {
+  id: string;
+  username?: string;
+  displayName?: string;
+  handle: string;
+  avatar?: string;
+}
+
+export async function executeFetchBlockedUsers(deps: {
+  isConfigured: boolean;
+  client: any;
+}): Promise<{ users: BlockedUserProfile[]; error: string | null }> {
+  if (!deps.isConfigured) {
+    const ids = readCache();
+    return {
+      users: ids.map((id) => ({ id, handle: `Account ${id.slice(0, 8)}` })),
+      error: null,
+    };
+  }
+  const { data: sess } = await deps.client.auth.getSession();
+  if (!sess?.session) {
+    return { users: [], error: 'Please sign in to manage blocked accounts.' };
+  }
+  const { data: blockRows, error: blockErr } = await deps.client
+    .from('user_blocks')
+    .select('blocked_id');
+  if (blockErr) {
+    return { users: [], error: 'Could not load blocked accounts. Try again.' };
+  }
+  const ids = Array.from(
+    new Set((blockRows || []).map((r: any) => String(r.blocked_id || '')).filter(Boolean))
+  ) as string[];
+  writeCache(ids);
+  if (ids.length === 0) return { users: [], error: null };
+
+  const profileMap = new Map<string, any>();
+  try {
+    let { data: profs, error: profErr } = await deps.client
+      .from('profiles')
+      .select('id, username, display_name, full_name, avatar_url')
+      .in('id', ids);
+    if (profErr) {
+      const fallback = await deps.client
+        .from('profiles')
+        .select('id, username, avatar_url')
+        .in('id', ids);
+      profs = fallback.data;
+    }
+    for (const row of (profs || []) as any[]) {
+      if (row?.id) profileMap.set(String(row.id), row);
+    }
+  } catch {
+    // Still return blocked IDs so users can always unblock deleted/unavailable profiles.
+  }
+
+  const users: BlockedUserProfile[] = ids.map((id) => {
+    const row = profileMap.get(id);
+    const uname = typeof row?.username === 'string' ? row.username.trim().replace(/^@+/, '') : '';
+    const dname = typeof (row?.display_name || row?.full_name) === 'string'
+      ? String(row.display_name || row.full_name).trim()
+      : '';
+    const handle = uname ? `@${uname}` : dname || `Account ${id.slice(0, 8)}`;
+    return {
+      id,
+      ...(uname ? { username: uname } : {}),
+      ...(dname ? { displayName: dname } : {}),
+      handle,
+      ...(typeof row?.avatar_url === 'string' && row.avatar_url.trim()
+        ? { avatar: row.avatar_url.trim() }
+        : {}),
+    };
+  });
+
+  return { users, error: null };
+}
+
+export async function fetchBlockedUsers(): Promise<{ users: BlockedUserProfile[]; error: string | null }> {
+  return executeFetchBlockedUsers({ isConfigured: isSupabaseConfigured, client: supabase });
+}
+
 export async function reportUser(input: {
   reportedId: string;
   reason: ReportReason;

@@ -393,6 +393,7 @@ export function AdminDashboardModal({
   const [userFilter, setUserFilter] = useState<'all' | 'admins' | 'merchants' | 'hosts' | 'suspended'>('all');
   const [action, setAction] = useState<null | { kind: 'suspend' | 'unsuspend' | 'revokeHost' | 'revokeBiz' | 'delete'; user: AdminUserRecord }>(null);
   const [actionText, setActionText] = useState('');
+  const [actionFeedback, setActionFeedback] = useState<null | { kind: 'error' | 'partial'; message: string; warnings?: string[] }>(null);
   const [busy, setBusy] = useState(false);
 
   const filteredUsers = useMemo(() => {
@@ -406,13 +407,17 @@ export function AdminDashboardModal({
     });
   }, [users, userSearch, userFilter]);
 
-  const closeAction = () => { setAction(null); setActionText(''); };
+  const closeAction = () => { setAction(null); setActionText(''); setActionFeedback(null); };
 
   const runAction = async () => {
     if (!action) return;
     const { kind, user } = action;
-    if (kind === 'delete' && actionText.trim() !== 'DELETE') {  return; }
+    if (kind === 'delete' && actionText.trim() !== 'DELETE') {
+      setActionFeedback({ kind: 'error', message: 'Type DELETE in capital letters to confirm account deletion.' });
+      return;
+    }
     setBusy(true);
+    setActionFeedback(null);
     let err: string | null = null;
 
     if (kind === 'suspend') {
@@ -429,11 +434,35 @@ export function AdminDashboardModal({
       if (!err) onRefresh?.();
     } else {
       const res = await deleteAccountAdmin(user.id);
-      err = res.error;
-      if (!err) onRefresh?.();
+      if (res.partial) {
+        onRefresh?.();
+        setUsers(await fetchAdminUsers(businesses));
+        void fetchPlatformStats().then(setStats);
+      }
+      if (res.error || !res.authDeleted || res.warnings.length > 0) {
+        const message =
+          res.error ||
+          (res.warnings.length > 0
+            ? `Account deletion did not complete cleanly: ${res.warnings.join('; ')}`
+            : 'Permanent deletion failed: Auth account was not deleted.');
+        setBusy(false);
+        setActionFeedback({
+          kind: res.partial ? 'partial' : 'error',
+          message,
+          warnings: res.warnings,
+        });
+        toast(message, { type: 'error' });
+        return;
+      }
+      onRefresh?.();
+      toast(`Account ${user.name || user.username || user.id} permanently deleted.`);
     }
     setBusy(false);
-    if (err) { toast(err, { type: 'error' }); return; }
+    if (err) {
+      setActionFeedback({ kind: 'error', message: err });
+      toast(err, { type: 'error' });
+      return;
+    }
     closeAction();
     setUsers(await fetchAdminUsers(businesses));
     void fetchPlatformStats().then(setStats);
@@ -1834,17 +1863,42 @@ export function AdminDashboardModal({
               <input
                 className={inputCls}
                 value={actionText}
-                onChange={e => setActionText(e.target.value)}
+                onChange={e => {
+                  setActionText(e.target.value);
+                  if (actionFeedback) setActionFeedback(null);
+                }}
                 placeholder="Type DELETE to confirm"
               />
             )}
+            {actionFeedback && (
+              <div
+                role="alert"
+                className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                  actionFeedback.kind === 'partial'
+                    ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                    : 'bg-red-50 dark:bg-red-950/30 border-red-300 dark:border-red-800 text-red-800 dark:text-red-200'
+                }`}
+              >
+                <p className="font-black uppercase tracking-wider text-[10px]">
+                  {actionFeedback.kind === 'partial' ? 'Partial deletion (incomplete)' : 'Deletion failed'}
+                </p>
+                <p className="font-semibold leading-relaxed">{actionFeedback.message}</p>
+                {actionFeedback.warnings && actionFeedback.warnings.length > 0 && (
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px] opacity-90">
+                    {actionFeedback.warnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             <div className="flex gap-3">
-              <button onClick={closeAction} className="flex-1 rounded-xl border border-slate-200 dark:border-slate-800 py-2.5 font-bold">
-                Cancel
+              <button onClick={closeAction} disabled={busy} className="flex-1 rounded-xl border border-slate-200 dark:border-slate-800 py-2.5 font-bold disabled:opacity-60">
+                {actionFeedback ? 'Close' : 'Cancel'}
               </button>
               <button
                 onClick={runAction}
-                disabled={busy}
+                disabled={busy || (action.kind === 'delete' && actionText.trim() !== 'DELETE')}
                 className={`flex-1 rounded-xl py-2.5 font-bold text-white disabled:opacity-60 ${
                   action.kind === 'delete' || action.kind === 'suspend' ? 'bg-red-600 hover:bg-red-700' : 'bg-purple-600 hover:bg-purple-700'
                 }`}

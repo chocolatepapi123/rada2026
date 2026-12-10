@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Mail, Globe, KeyRound, Lock, Eye, EyeOff, Loader2, LogOut, ChevronDown } from 'lucide-react';
+import { Mail, Globe, KeyRound, Lock, Eye, EyeOff, Loader2, LogOut, ChevronDown, ShieldOff } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { AccountSwitcher } from './AccountSwitcher';
 import { LegalModal, LEGAL_VERSION, type LegalDoc } from './LegalModal';
+import { BlockedUsersSection } from './BlockedUsersSection';
 import type { ToastOptions } from './Toast.tsx';
 
 interface Props {
@@ -24,6 +25,7 @@ export const MenuAccountSection: React.FC<Props> = ({ userId, showToast, onOpenA
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [blockedOpen, setBlockedOpen] = useState(false);
   const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null);
 
   useEffect(() => {
@@ -122,6 +124,22 @@ export const MenuAccountSection: React.FC<Props> = ({ userId, showToast, onOpenA
               </button>
             </form>
           )}
+        </div>
+
+        <div>
+          <button
+            type="button"
+            onClick={() => setBlockedOpen((o) => !o)}
+            className="w-full text-left flex items-center gap-3 px-3 py-2.5 min-h-[46px] transition cursor-pointer focus:outline-none hover:bg-white dark:hover:bg-white/[0.06] active:bg-slate-100 dark:active:bg-white/10"
+          >
+            <span className={TILE}><ShieldOff className="w-4 h-4" /></span>
+            <span className="flex-1 min-w-0">
+              <span className={TITLE}>Blocked accounts</span>
+              <span className={SUB}>View and unblock people you&apos;ve blocked</span>
+            </span>
+            <ChevronDown className={`w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0 transition-transform ${blockedOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {blockedOpen && <BlockedUsersSection showToast={showToast} compact />}
         </div>
       </div>
 

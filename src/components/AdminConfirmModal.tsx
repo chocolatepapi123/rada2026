@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Trash2, Ban, ShieldCheck, X, Check, ShieldAlert } from 'lucide-react';
 
 export type AdminActionType = 'delete_account' | 'suspend_account' | 'unsuspend_account' | 'revoke_business' | 'delete_status' | 'delete_spot';
@@ -35,6 +35,18 @@ export const AdminConfirmModal: React.FC<AdminConfirmModalProps> = ({
   const [deleteConfirmationText, setDeleteConfirmationText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [isPartialError, setIsPartialError] = useState(false);
+  const [errorWarnings, setErrorWarnings] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setDeleteConfirmationText('');
+      setErrorMsg('');
+      setIsPartialError(false);
+      setErrorWarnings([]);
+      setIsSubmitting(false);
+    }
+  }, [isOpen, actionType, target.id]);
 
   if (!isOpen) return null;
 
@@ -43,6 +55,8 @@ export const AdminConfirmModal: React.FC<AdminConfirmModalProps> = ({
 
   const handleExecute = async () => {
     if (isPermanentDelete && deleteConfirmationText.trim() !== 'DELETE') {
+      setIsPartialError(false);
+      setErrorWarnings([]);
       setErrorMsg('Please type DELETE in capital letters to confirm account deletion.');
       return;
     }
@@ -50,9 +64,13 @@ export const AdminConfirmModal: React.FC<AdminConfirmModalProps> = ({
     try {
       setIsSubmitting(true);
       setErrorMsg('');
+      setIsPartialError(false);
+      setErrorWarnings([]);
       await onConfirm(target, reason.trim());
       onClose();
     } catch (err: any) {
+      setIsPartialError(Boolean(err?.partial));
+      setErrorWarnings(Array.isArray(err?.warnings) ? err.warnings.map(String) : []);
       setErrorMsg(err?.message || 'Operation failed. Please try again.');
     } finally {
       setIsSubmitting(false);
@@ -252,9 +270,26 @@ export const AdminConfirmModal: React.FC<AdminConfirmModalProps> = ({
         )}
 
         {errorMsg && (
-          <p className="text-xs text-red-600 dark:text-red-400 font-bold">
-            {errorMsg}
-          </p>
+          <div
+            role="alert"
+            className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+              isPartialError
+                ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                : 'bg-red-50 dark:bg-red-950/30 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300'
+            }`}
+          >
+            <p className="font-black uppercase tracking-wider text-[10px]">
+              {isPartialError ? 'Partial deletion (incomplete)' : 'Deletion failed'}
+            </p>
+            <p className="font-bold leading-relaxed">{errorMsg}</p>
+            {errorWarnings.length > 0 && (
+              <ul className="list-disc pl-4 space-y-0.5 text-[11px] opacity-90">
+                {errorWarnings.map((w, idx) => (
+                  <li key={idx}>{w}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
 
         {/* Buttons */}

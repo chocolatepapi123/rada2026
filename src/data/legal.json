@@ -21,7 +21,7 @@
           "li": [
             "You may sign up or log in using Google Sign-In or an email address (no mandatory phone OTP or government ID is required). Google Sign-In confirms access to a Google account only and does not verify legal identity, age, or trustworthiness.",
             "Provide accurate account details, keep your login credentials confidential, and maintain only one personal account. You are responsible for activity carried out through your account.",
-            "Temporary deactivation and permanent deletion: You can request temporary deactivation (hiding your profile from discovery and pausing interactions until you sign back in to reactivate) or permanent deletion of your account by writing to support@radaa.app. When self-serve controls are enabled in your account settings, you may also use them directly."
+            "Temporary deactivation and permanent deletion: You can request temporary deactivation (pausing sign-in access to your account until an administrator reinstates it upon request) or permanent deletion of your account by writing to support@radaa.app. Signing back in does not automatically reactivate a deactivated account; email support@radaa.app from your registered address when you would like an administrator to reinstate access."
           ]
         },
         {
@@ -165,7 +165,7 @@
         {
           "h": "10. Account deactivation, deletion & data retention",
           "p": [
-            "Temporary deactivation: if you request temporary account deactivation via support@radaa.app, your profile is hidden from discovery and interactive features are paused while your account data is retained so you can reactivate by signing back in.",
+            "Temporary deactivation: if you request temporary account deactivation via support@radaa.app, an administrator pauses sign-in access to your account while your account data is retained. Signing back in does not automatically reactivate a temporarily deactivated account; write to support@radaa.app from your registered email when you want an administrator to reinstate your account.",
             "Permanent deletion: you may request permanent deletion of your account at any time by writing to support@radaa.app. Upon verified permanent deletion, RADAA deletes or removes your profile, account email, avatar, Vault data, and direct identifying links. Where messages you previously sent remain visible inside other participants' conversation histories, RADAA takes steps to ensure your active profile details are removed and not publicly linked (moving toward anonymised sender labelling where supported). Limited safety, moderation, or legally required records may be retained for a defined period solely for fraud prevention, safety enforcement, moderation auditability, or legal compliance, subject to normal operational backup rotation timelines.",
             "Operational logs: session-scoped error diagnostics are kept for up to 30 days and session-scoped platform analytics events for up to 180 days."
           ]
@@ -258,7 +258,7 @@
         {
           "h": "6. Reporting, blocking, enforcement & appeals",
           "p": [
-            "Use the Report and Block tools on any profile, status, reply, spot, outing, or message. RADAA reviews safety reports and may hide or remove content, hide or suspend listings while investigating, issue restrictions, or temporarily or permanently suspend accounts.",
+            "Use the in-app Report and Block tools on any member profile (including profiles opened from outings, chats, statuses, or spot diaries) or on Ask cards, and view or unblock blocked accounts in your Settings. For spots, events, outings, statuses, replies, or direct messages without an inline Report button, open the member's profile to report or block them or email support@radaa.app with details or a screenshot. RADAA reviews safety reports and may hide or remove content, hide or suspend listings while investigating, issue restrictions, or temporarily or permanently suspend accounts.",
             "An allegation is not automatically treated as proven fact, though urgent and credible threats to safety may lead to an immediate temporary suspension pending review. If you believe an action was taken in error, or if you want your image, likeness, or listing removed, email support@radaa.app with relevant details or supporting context so we can conduct a proportionate review and provide an explanation where safe to do so."
           ]
         }
@@ -273,8 +273,8 @@
         {
           "h": "1. Reporting & blocking tools",
           "li": [
-            "In-app reporting: tap Report on profiles, statuses, replies, spots, outings, or direct messages to flag harassment, fake profiles, scams, unsafe meetup behaviour, inappropriate content, or suspected underage users.",
-            "Blocking: blocking a member prevents them from messaging you, liking your Asks, or requesting, joining, or approving outings with you, and hides their interactions in your feed."
+            "In-app reporting: tap the Flag button on any member profile or Ask card to report harassment, fake profiles, scams, unsafe meetup behaviour, inappropriate content, or suspected underage users. Where an outing, status, reply, spot, event, or direct message does not have an inline Report button, open the member's profile to report or block them or email support@radaa.app with details or a screenshot.",
+            "Blocking & unblocking: blocking a member prevents them from messaging you, liking your Asks, or requesting, joining, or approving outings with you, and hides their interactions in your feed. You can view and unblock accounts you have blocked at any time in Profile Settings, App Settings, or Account & security."
           ]
         },
         {

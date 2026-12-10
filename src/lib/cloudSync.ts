@@ -2754,47 +2754,153 @@ export async function revokeBusinessStatus(businessId: string, note?: string): P
   });
 }
 
+export type AdminAccountDeleteStatus = 'deleted' | 'partial' | 'failed';
+
+export interface AdminAccountDeleteResult {
+  status: AdminAccountDeleteStatus;
+  error: string | null;
+  authDeleted: boolean;
+  partial: boolean;
+  deletedTables: string[];
+  warnings: string[];
+}
+
+export function formatAdminDeleteAuthError(rawMessage: unknown): string {
+  const msg = String(rawMessage || '').trim() || 'Unknown error calling admin_delete_user RPC.';
+  if (/could not find the function|pgrst202|42883|does not exist/i.test(msg)) {
+    return `admin_delete_user RPC is missing or unavailable in Supabase (${msg})`;
+  }
+  return msg;
+}
+
+export function summarizeAdminAccountDeletion(input: {
+  deletedTables: string[];
+  authDeleted: boolean;
+  authError?: string | null;
+  warnings: string[];
+}): AdminAccountDeleteResult {
+  const { deletedTables, authDeleted, authError, warnings } = input;
+  const tableWarnings = warnings.filter((w) => !w.startsWith('auth user:'));
+
+  if (!authDeleted) {
+    const authDetail =
+      authError ||
+      warnings.find((w) => w.startsWith('auth user:')) ||
+      'admin_delete_user did not confirm Auth deletion.';
+    if (deletedTables.length > 0) {
+      const extra = tableWarnings.length > 0 ? ` Other cleanup warnings: ${tableWarnings.join('; ')}.` : '';
+      return {
+        status: 'partial',
+        partial: true,
+        authDeleted: false,
+        deletedTables,
+        warnings,
+        error:
+          `Partial deletion only: removed ${deletedTables.join(', ')}, but Auth account deletion failed (${authDetail}). ` +
+          `The user's auth.users login still exists; permanent deletion did NOT complete.${extra}`,
+      };
+    }
+    const details = warnings.length > 0 ? ` Details: ${warnings.join('; ')}.` : '';
+    return {
+      status: 'failed',
+      partial: false,
+      authDeleted: false,
+      deletedTables,
+      warnings,
+      error: `Account deletion failed: Auth deletion failed (${authDetail}) and no app data was deleted.${details}`,
+    };
+  }
+
+  if (warnings.length > 0) {
+    return {
+      status: 'partial',
+      partial: true,
+      authDeleted: true,
+      deletedTables,
+      warnings,
+      error:
+        `Auth account deleted, but some app data failed to delete (${warnings.join('; ')}). ` +
+        `Review remaining records before treating deletion as complete.`,
+    };
+  }
+
+  return {
+    status: 'deleted',
+    partial: false,
+    authDeleted: true,
+    deletedTables,
+    warnings: [],
+    error: null,
+  };
+}
+
 /**
- * Deletes an account's platform data (listings, businesses, saved data, profile). Removing the
- * auth.users record itself needs the service role, so it goes through the admin_delete_user RPC.
+ * Deletes an account's platform data (listings, businesses, saved data, profile) and attempts to
+ * remove the auth.users record via the admin_delete_user RPC. Never treats failed Auth deletion
+ * or partial cleanup as a clean permanent deletion.
  */
-export async function deleteAccountAdmin(
-  uid: string
-): Promise<{ error: string | null; authDeleted: boolean; warnings: string[] }> {
-  const guard = await requireAdmin();
-  if (guard.error) return { error: guard.error, authDeleted: false, warnings: [] };
-  if (guard.uid === uid) return { error: 'You cannot delete your own admin account.', authDeleted: false, warnings: [] };
+export async function executeAdminAccountDeletion(
+  uid: string,
+  deps: {
+    guardFn: () => Promise<{ uid: string | null; error: string | null }>;
+    client: any;
+  }
+): Promise<AdminAccountDeleteResult> {
+  const guard = await deps.guardFn();
+  if (guard.error) {
+    return { status: 'failed', error: guard.error, authDeleted: false, partial: false, deletedTables: [], warnings: [] };
+  }
+  if (guard.uid === uid) {
+    return {
+      status: 'failed',
+      error: 'You cannot delete your own admin account.',
+      authDeleted: false,
+      partial: false,
+      deletedTables: [],
+      warnings: [],
+    };
+  }
 
   const warnings: string[] = [];
+  const deletedTables: string[] = [];
   const step = async (label: string, run: () => PromiseLike<{ error: { message: string } | null }>) => {
     try {
       const { error } = await run();
       if (error) warnings.push(`${label}: ${error.message}`);
+      else deletedTables.push(label);
     } catch (e) {
       warnings.push(`${label}: ${errMsg(e)}`);
     }
   };
 
-  await step('rada_listings', () => supabase.from('rada_listings').delete().eq('owner_id', uid));
-  await step('rada_businesses', () => supabase.from('rada_businesses').delete().eq('owner_id', uid));
-  await step('rada_user_data', () => supabase.from('rada_user_data').delete().eq('user_id', uid));
-  await step('profiles', () => supabase.from('profiles').delete().eq('id', uid));
+  await step('rada_listings', () => deps.client.from('rada_listings').delete().eq('owner_id', uid));
+  await step('rada_businesses', () => deps.client.from('rada_businesses').delete().eq('owner_id', uid));
+  await step('rada_user_data', () => deps.client.from('rada_user_data').delete().eq('user_id', uid));
+  await step('profiles', () => deps.client.from('profiles').delete().eq('id', uid));
 
   let authDeleted = false;
+  let authError: string | null = null;
   try {
-    const { error } = await supabase.rpc('admin_delete_user', { target_id: uid });
-    if (error) warnings.push(`auth user: ${error.message}`);
-    else authDeleted = true;
+    const { data, error } = await deps.client.rpc('admin_delete_user', { target_id: uid });
+    if (error) {
+      authError = formatAdminDeleteAuthError(error.message);
+      warnings.push(`auth user: ${authError}`);
+    } else if (data === false || (data && typeof data === 'object' && (data as any).ok === false)) {
+      authError = formatAdminDeleteAuthError((data as any).error || 'admin_delete_user returned false.');
+      warnings.push(`auth user: ${authError}`);
+    } else {
+      authDeleted = true;
+    }
   } catch (e) {
-    warnings.push(`auth user: ${errMsg(e)}`);
+    authError = formatAdminDeleteAuthError(errMsg(e));
+    warnings.push(`auth user: ${authError}`);
   }
 
-  const profileFailed = warnings.some(w => w.startsWith('profiles:'));
-  return {
-    error: profileFailed && !authDeleted ? 'Could not delete the account. Check admin RLS policies.' : null,
-    authDeleted,
-    warnings,
-  };
+  return summarizeAdminAccountDeletion({ deletedTables, authDeleted, authError, warnings });
+}
+
+export async function deleteAccountAdmin(uid: string): Promise<AdminAccountDeleteResult> {
+  return executeAdminAccountDeletion(uid, { guardFn: requireAdmin, client: supabase });
 }
 
 // ---------- Subscriptions ----------

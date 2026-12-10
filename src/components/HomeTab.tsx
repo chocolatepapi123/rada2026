@@ -221,9 +221,25 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
     if (actionType === 'delete_account') {
       const res = await deleteAccountAdmin(target.id);
-      if (res.error) {
-        showToast(res.error);
-        return;
+      if (res.partial) {
+        void fetchAdminUsers(businesses)
+          .then((list) => {
+            if (list) setAdminUsers(list);
+          })
+          .catch(() => {});
+        onRefreshFeed?.();
+      }
+      if (res.error || !res.authDeleted || res.warnings.length > 0) {
+        const msg =
+          res.error ||
+          (res.warnings.length > 0
+            ? `Account deletion did not complete cleanly: ${res.warnings.join('; ')}`
+            : 'Permanent deletion failed: Auth account was not deleted.');
+        showToast(msg);
+        const failure: any = new Error(msg);
+        failure.partial = res.partial;
+        failure.warnings = res.warnings;
+        throw failure;
       }
       setAdminUsers(prev => prev.filter(u => u.id !== target.id));
       showToast(`Account @${target.handle || target.name} permanently deleted.`);
