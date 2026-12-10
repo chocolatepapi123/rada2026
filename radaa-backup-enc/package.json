@@ -1,0 +1,8 @@
+{
+  "name": "radaa-backup-enc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/roundtrip.test.mjs"
+  }
+}
