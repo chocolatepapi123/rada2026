@@ -112,7 +112,7 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
     legalReportingOverlay: <Flag className="w-5 h-5 text-[#FD550A]" />,
   };
 
-  const renderLegalDocument = (docKey: 'privacy' | 'terms' | 'guidelines') => {
+  const renderLegalDocument = (docKey: 'privacy' | 'terms' | 'guidelines' | 'safety') => {
     const content = (legal.docs as Record<string, LegalDocShape>)[docKey];
     if (!content) return null;
 
@@ -120,14 +120,14 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
       <div className="space-y-4">
         <div className="rounded-2xl bg-[#FD550A]/8 border border-[#FD550A]/25 px-4 py-3 text-xs text-slate-700 dark:text-slate-200">
           <p className="font-extrabold text-[#FD550A] uppercase tracking-wider text-[10px]">
-            Draft Pending Owner Review · Version {legal.version}
+            Effective Policy · Version {legal.version}
           </p>
           <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-            Support, privacy &amp; takedown requests:{' '}
+            Support, privacy, appeals &amp; takedowns:{' '}
             <a href={SUPPORT_MAILTO} className="font-bold text-[#FD550A] underline">
               {SUPPORT_EMAIL}
             </a>
-            {' · '}Collabs, events &amp; business:{' '}
+            {' · '}Legal, collabs &amp; business:{' '}
             <a href={ADMIN_MAILTO} className="font-bold text-[#FD550A] underline">
               {ADMIN_EMAIL}
             </a>
@@ -487,58 +487,25 @@ export const SupportAndInfoModal: React.FC<SupportAndInfoModalProps> = ({
         {activeOverlay === 'legalTermsOverlay' && renderLegalDocument('terms')}
         {activeOverlay === 'legalGuidelinesOverlay' && renderLegalDocument('guidelines')}
 
-        {/* CONTENT & IMAGE REMOVAL */}
+        {/* SAFETY & CONTENT / IMAGE REMOVAL */}
         {activeOverlay === 'legalReportingOverlay' && (
           <div className="space-y-4">
-            <div className="rounded-2xl bg-[#FD550A]/8 border border-[#FD550A]/25 px-4 py-3 text-xs text-slate-700 dark:text-slate-200">
-              <p className="font-extrabold text-[#FD550A] uppercase tracking-wider text-[10px]">
-                Policy Notice · Requires Owner Review Before Launch
-              </p>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                This summary describes Radaa&apos;s in-app reporting tools and direct takedown contact channel.
-              </p>
-            </div>
-
-            <div className="rounded-3xl bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10 p-5 space-y-4">
-              <h2 className="text-lg font-black text-slate-900 dark:text-white">
-                Content &amp; Image Removal Requests
-              </h2>
-              <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                You can report inappropriate content or safety concerns directly inside Radaa wherever a Report control appears — including user profiles, statuses and replies, spot listings, outings, and direct messages.
-              </p>
-              <div className="space-y-2 pt-2 border-t border-slate-200/60 dark:border-white/5">
-                <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                  1. Requesting Image, Spot, Event, or Likeness Removal
-                </h4>
-                <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  If you see your image, likeness, venue listing, event poster, or any other content anywhere on Radaa (in spots, events, cinemas, outings, or posts) and want it credited, corrected, or removed, email{' '}
-                  <a
-                    href="mailto:support@radaa.app?subject=Radaa%20Image%20%2F%20Content%20Removal"
-                    className="font-bold text-[#FD550A] underline"
-                  >
-                    {SUPPORT_EMAIL}
-                  </a>{' '}
-                  with the item name or screenshot and we will act on it promptly.
+            {renderLegalDocument('safety')}
+            <div className="rounded-2xl bg-[#FD550A]/8 border border-[#FD550A]/25 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-black text-slate-900 dark:text-white">
+                  Direct takedown &amp; legal escalation
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Send image, spot, or event removal requests to {SUPPORT_EMAIL}, or formal legal notices to {ADMIN_EMAIL}.
                 </p>
               </div>
-              <div className="space-y-2 pt-2 border-t border-slate-200/60 dark:border-white/5">
-                <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                  2. Collaborations, Events &amp; Business Inquiries
-                </h4>
-                <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  For official partnerships, collaborations, sponsored events, or business accounts, email{' '}
-                  <a href={ADMIN_MAILTO} className="font-bold text-[#FD550A] underline">
-                    {ADMIN_EMAIL}
-                  </a>
-                  .
-                </p>
-              </div>
-              <div className="space-y-2 pt-2 border-t border-slate-200/60 dark:border-white/5">
-                <h4 className="text-sm font-black text-slate-900 dark:text-white">3. Urgent Safety</h4>
-                <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  If someone is in immediate danger, contact local emergency services first and use the Emergency &amp; SOS Hub inside the menu to alert trusted contacts.
-                </p>
-              </div>
+              <a
+                href="mailto:support@radaa.app?subject=Radaa%20Image%20%2F%20Content%20Removal"
+                className="px-3.5 py-2 rounded-xl bg-[#FD550A] hover:bg-[#e54b07] text-white text-xs font-extrabold transition shrink-0"
+              >
+                Request Removal
+              </a>
             </div>
           </div>
         )}

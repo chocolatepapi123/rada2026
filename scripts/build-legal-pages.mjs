@@ -9,8 +9,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const legal = JSON.parse(fs.readFileSync(path.join(root, 'src/data/legal.json'), 'utf8'));
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const PAGES = { terms: 'terms.html', privacy: 'privacy.html', guidelines: 'guidelines.html', merchant: 'merchant-terms.html' };
-const NAMES = { terms: 'Terms of Use', privacy: 'Privacy Policy', guidelines: 'Community Guidelines', merchant: 'Merchant Terms' };
+const PAGES = { terms: 'terms.html', privacy: 'privacy.html', guidelines: 'guidelines.html', safety: 'safety.html', merchant: 'merchant-terms.html' };
+const NAMES = { terms: 'Terms of Use', privacy: 'Privacy Policy', guidelines: 'Community Guidelines', safety: 'Safety & Content Removal', merchant: 'Merchant Terms' };
 
 function page(key) {
   const doc = legal.docs[key];
@@ -53,7 +53,7 @@ a{color:var(--brand)}
 <main>
 <header><a class="logo" href="/">RADAA</a></header>
 <h1>${esc(doc.title)}</h1>
-<p class="meta">Version ${esc(legal.version)} · Support &amp; Removals: <a href="mailto:${esc(legal.support_email)}">${esc(legal.support_email)}</a>${legal.admin_email ? ` · Collabs &amp; Business: <a href="mailto:${esc(legal.admin_email)}">${esc(legal.admin_email)}</a>` : ''}</p>
+<p class="meta">Effective Version ${esc(legal.version)} · Support, Privacy &amp; Removals: <a href="mailto:${esc(legal.support_email)}">${esc(legal.support_email)}</a>${legal.admin_email ? ` · Legal, Collabs &amp; Business: <a href="mailto:${esc(legal.admin_email)}">${esc(legal.admin_email)}</a>` : ''}</p>
 ${body}
 <nav>${nav}</nav>
 </main>

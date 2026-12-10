@@ -5,15 +5,12 @@ import legal from '../data/legal.json';
 /** Bump the version in src/data/legal.json whenever any legal text changes. It is saved with every signup. */
 export const LEGAL_VERSION: string = legal.version;
 
-/**
- * Set to false once the advocate has signed off on the text in src/data/legal.json.
- * While true, a small "draft" label is shown at the top of every document.
- */
-export const LEGAL_IS_DRAFT = true;
+/** Final launch legal documents are effective; keep false unless a pending revision requires review. */
+export const LEGAL_IS_DRAFT = false;
 
 export const SUPPORT_EMAIL: string = legal.support_email;
 
-export type LegalDoc = 'terms' | 'privacy' | 'guidelines' | 'merchant';
+export type LegalDoc = 'terms' | 'privacy' | 'guidelines' | 'safety' | 'merchant';
 
 interface LegalModalProps {
   doc: LegalDoc | null;
@@ -50,9 +47,8 @@ export function LegalModal({ doc, onClose }: LegalModalProps) {
         <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-stone-800">
           <div>
             <h2 className="text-lg font-black">{content.title}</h2>
-            <p className="text-[10px] text-stone-500 font-semibold">
-              Version {LEGAL_VERSION}
-              {LEGAL_IS_DRAFT ? ' · Draft pending legal review' : ''}
+            <p className="text-[10px] text-stone-400 font-semibold">
+              Effective Version {LEGAL_VERSION}
             </p>
           </div>
           <button

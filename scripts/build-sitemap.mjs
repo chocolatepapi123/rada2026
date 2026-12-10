@@ -22,6 +22,7 @@ const urls = [
   ['/privacy', 'yearly', '0.3'],
   ['/terms', 'yearly', '0.3'],
   ['/guidelines', 'yearly', '0.3'],
+  ['/safety', 'yearly', '0.3'],
   ['/merchant-terms', 'yearly', '0.2'],
 ];
 const xml = `<?xml version="1.0" encoding="UTF-8"?>

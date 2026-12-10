@@ -1,83 +1,86 @@
 {
-  "version": "2026-12-draft-2",
+  "version": "2026-12-09",
   "support_email": "support@radaa.app",
   "admin_email": "admin@radaa.app",
   "docs": {
     "terms": {
       "title": "Terms of Use",
       "intro": [
-        "These Terms apply when you use RADAA, a social discovery platform for finding places, events, experiences and outings and planning them with other people. By creating an account or using RADAA you agree to them, together with the Privacy Policy and the Community Guidelines."
+        "These Terms of Use govern your access to and use of RADAA, a social discovery platform for finding places, events, experiences, and outings and planning them with other people. By creating an account or using RADAA, you agree to these Terms together with our Privacy Policy and Community Guidelines.",
+        "These are the effective launch Terms for RADAA's consumer platform. Commercial Merchant Hub tools, paid business plans, subscriptions, payment processing, M-Pesa or Airtel Money checkout, payouts, and business verification are future features that are not active at launch."
       ],
       "sections": [
         {
-          "h": "1. Who can use RADAA",
+          "h": "1. Who can use RADAA (18+ adults only)",
           "p": [
-            "RADAA is for adults only. You must be 18 or older to create an account. If we find that an account belongs to someone under 18, we will remove it."
+            "RADAA is strictly for adults aged 18 and older. By registering or using RADAA, you confirm that you are at least 18 years old. RADAA does not perform mandatory age or government-ID verification at launch, and removes accounts if we receive a report or reasonably believe an account belongs to someone under 18."
           ]
         },
         {
-          "h": "2. Your account",
+          "h": "2. Your account, sign-in & lifecycle",
           "li": [
-            "Give accurate information and keep your login details private.",
-            "One person, one account. You are responsible for what happens on your account.",
-            "You can delete your account at any time from Account Settings or by writing to support@radaa.app."
+            "You may sign up or log in using Google Sign-In or an email address (no mandatory phone OTP or government ID is required). Google Sign-In confirms access to a Google account only and does not verify legal identity, age, or trustworthiness.",
+            "Provide accurate account details, keep your login credentials confidential, and maintain only one personal account. You are responsible for activity carried out through your account.",
+            "Temporary deactivation and permanent deletion: You can request temporary deactivation (hiding your profile from discovery and pausing interactions until you sign back in to reactivate) or permanent deletion of your account by writing to support@radaa.app. When self-serve controls are enabled in your account settings, you may also use them directly."
           ]
         },
         {
-          "h": "3. Behaving well",
+          "h": "3. Community rules, safety & enforcement",
           "p": [
-            "You must follow the Community Guidelines. We may remove content and suspend or end accounts that break them or these Terms, with or without notice where safety or legal compliance is at risk."
+            "You must follow the Community Guidelines across all profiles, outings, spot diary entries, statuses, replies, reviews, and chats. We may hide or remove content, hide or suspend listings during review, restrict features, temporarily suspend accounts, or permanently terminate accounts that violate these Terms or the Community Guidelines, or where reasonably necessary to protect user safety or comply with law.",
+            "An allegation or report alone is not treated as automatic proof of wrongdoing; however, where a report indicates an urgent or credible safety threat, RADAA may apply an immediate temporary suspension pending investigation. If your content is removed or your account is restricted, you may appeal by emailing support@radaa.app with relevant context or supporting information for a proportionate review."
           ]
         },
         {
-          "h": "4. Meeting people safely",
+          "h": "4. Offline meetups & personal safety",
           "p": [
-            "RADAA helps people discover places and plan hangouts, but we cannot inspect, supervise, verify in person, or control what happens when users meet offline or visit venues. Meet in a public place first, tell someone you trust where you are going, and use the SOS and Report tools if something feels wrong. Verified badges show that an in-app step was completed and are not a guarantee or endorsement of any person's or venue's conduct."
+            "RADAA helps people discover places, events, and outings, but we do not inspect, supervise, screen in person, or guarantee the safety, conduct, or legitimacy of any user, host, venue, event, or offline meetup. You are solely responsible for your interactions and personal safety decisions both online and offline.",
+            "Meet in public places first, let someone you trust know where you are going, protect sensitive financial or personal information, and use in-app Block and Report tools if someone makes you feel unsafe. In immediate danger, contact local emergency services first; RADAA does not provide continuous emergency monitoring or emergency dispatch. You can also use the Emergency & SOS Hub to prepare an alert for your chosen emergency contacts."
           ]
         },
         {
-          "h": "5. Outings, events, places, images and takedowns",
+          "h": "5. Discovery labels, outings, places, images & takedowns",
           "p": [
-            "Outings are organised by their hosts and events by their organisers. Venues, businesses and event organisers are solely responsible for their own listings, offers, prices, permits, safety, and tickets. RADAA is not a party to any arrangement or transaction between users, hosts, venues or organisers.",
-            "RADAA does not own, operate, host or claim ownership or copyright over third-party places, venues, events, cinema showings, posters or photographs shown in the app. All place names, trademarks, event details, posters and photographs belong to their respective owners, venues and organisers and are displayed solely for discovery.",
-            "Information about spots, venues, events and cinemas may be compiled from public sources, third-party listings, user submissions and businesses themselves. Details can be incomplete or change without notice, so verify opening times, prices and showtimes directly with the venue or organiser before attending. Map data is © OpenStreetMap contributors.",
-            "If you see your image, likeness, spot, event, poster or other content anywhere on RADAA and want it credited, corrected or removed, email support@radaa.app with the item details and we will review and act on it promptly. For collaborations, events, partnerships or business inquiries, contact admin@radaa.app."
+            "To keep discovery transparent, RADAA uses distinct status concepts when applicable: 'Listed on RADAA' (general venue, cinema, or event discovery entries), 'Promoted on RADAA' (highlighted placement), 'Sponsored by RADAA' (financially supported by RADAA), 'In partnership with RADAA' (collaborative events or initiatives), and 'Organised by RADAA' (hosted directly by RADAA). Unless explicitly stated as Organised by RADAA, outings are organised by independent user hosts and events/venues are run by independent organisers and businesses.",
+            "RADAA does not own, operate, host, or claim ownership or copyright over third-party places, venues, events, cinema showings, posters, or photographs displayed for discovery. All trademarks, place names, event details, posters, and photographs belong to their respective owners and venues. Information compiled from public sources, third-party listings, user submissions, or venue websites may change without notice—always verify opening hours, ticket terms, pricing, and availability directly with the venue or organiser. Map data is © OpenStreetMap contributors.",
+            "Notice & Takedown: If you see your photograph, likeness, spot, event, poster, or business details on RADAA and want it credited, corrected, or removed, email support@radaa.app with details or a screenshot so we can review and act promptly."
           ]
         },
         {
-          "h": "6. Your content and responsibility",
+          "h": "6. Your content & responsibility",
           "p": [
-            "You keep ownership of what you post. By posting on RADAA you grant us a non-exclusive, revocable, worldwide licence to host, display and format it in the app while it remains on the platform. Only post content you own or have permission to share, and only post photos or videos of people who have consented to appear. You are solely responsible for content you upload and agree to indemnify RADAA against third-party claims arising from content you submit without right or consent. You can delete your content at any time."
+            "You retain ownership of the content you post on RADAA. By posting content, you grant RADAA a non-exclusive, revocable, worldwide licence to host, store, format, and display it as needed to operate the platform while it remains on RADAA. Only upload content you own or have permission to share, and only post photos or videos of identifiable people who have consented. You are responsible for content you submit and can delete your posts or reviews at any time."
           ]
         },
         {
-          "h": "7. Paid features",
+          "h": "7. Free launch access & future commercial features",
           "p": [
-            "Normal use of RADAA is free. Some features, such as creator and business plans and promotion boosts, cost money. The price is shown before you pay. Payments are processed through third-party payment partners (such as M-Pesa or Airtel Money), and plans do not renew automatically unless explicitly stated. New accounts may get a free trial of a paid plan. When a trial or plan ends, you move to the Free plan. To keep RADAA fair, we may limit how many hangouts, requests and similar actions an account can perform in a day. Unless required by law, payments for a period of service that has already started are not refundable."
+            "RADAA is free to use at launch, including spot discovery, events, cinema listings, outings, spot diaries, Vault, chats, and free event or outing tickets. Merchant Hub, paid business plans, paid subscriptions, payment processing, M-Pesa or Airtel Money checkout, payouts, and paid business verification are future features and are not active in the launch release.",
+            "To keep the platform fair and reliable, RADAA may apply rate limits or fair-use caps on actions such as messaging, requests, or listings. If paid plans or commercial features are introduced in the future, applicable pricing and terms will be presented clearly before you choose to use them."
           ]
         },
         {
-          "h": "8. Giveaways and offers",
+          "h": "8. Giveaways & third-party offers",
           "p": [
-            "Any prize, giveaway, discount or promotion listed by a venue or partner is operated by that business and subject to its own terms and applicable law."
+            "Any offer, giveaway, discount, or promotion posted by an independent venue or organiser is operated solely by that third party and is subject to its own terms and applicable law."
           ]
         },
         {
-          "h": "9. Changes, suspension and ending",
+          "h": "9. Service changes & termination",
           "p": [
-            "We may change, suspend or discontinue any part of RADAA at any time, and we may restrict or terminate access if these Terms are broken or to protect users, third parties or the platform. If we update these Terms materially, we will update the version date and notify you in the app."
+            "We may modify, update, suspend, or discontinue parts of RADAA as the service evolves. If we make material updates to these Terms, we will update the version date above and provide notice in the app."
           ]
         },
         {
           "h": "10. Disclaimers & limitation of liability",
           "p": [
-            "RADAA is provided 'as is' and 'as available' without warranties of any kind, express or implied, including accuracy, availability, fitness for a particular purpose or non-infringement. To the fullest extent permitted by applicable law, RADAA and its operators are not liable for any indirect, incidental, special, consequential or punitive damages, or for any loss, injury, dispute or claim arising from offline meetings between users, venue visits, events, third-party websites/services, or user-submitted information. Nothing here limits rights that cannot legally be excluded."
+            "RADAA is provided 'as is' and 'as available' without warranties of any kind, express or implied, including accuracy, availability, fitness for a particular purpose, or non-infringement. To the fullest extent permitted by applicable law, RADAA and its operators are not liable for any indirect, incidental, special, consequential, or punitive damages, or for any loss, injury, dispute, or claim arising from offline meetings between users, venue visits, third-party events, external websites, or user-submitted content. Nothing in these Terms excludes or limits any right or liability that cannot lawfully be excluded under Kenyan law."
           ]
         },
         {
-          "h": "11. Law and contact",
+          "h": "11. Governing law & contacts",
           "p": [
-            "These Terms are governed by the laws of the Republic of Kenya. User support, safety & image/content removal: support@radaa.app. Collaborations, events & business inquiries: admin@radaa.app."
+            "These Terms are governed by the laws of the Republic of Kenya, without depriving you of mandatory legal protections that apply to you. Support, privacy requests, safety reports, appeals, and image/content removals: support@radaa.app. Formal legal, regulatory, administrative, and partnership communications: admin@radaa.app."
           ]
         }
       ]
@@ -85,115 +88,124 @@
     "privacy": {
       "title": "Privacy Policy",
       "intro": [
-        "This Privacy Policy explains what RADAA collects, how and why we use it, who it may be shared with, how we protect user rights and image/content takedown requests, and the choices you have. We handle personal data in line with the Kenya Data Protection Act, 2019 and applicable data protection laws."
+        "This Privacy Policy explains how RADAA collects, uses, stores, shares, and protects personal data when you use our social discovery platform, and how you can exercise your privacy rights. We process personal data in accordance with the Kenya Data Protection Act, 2019 and applicable data protection laws.",
+        "This policy reflects RADAA's active launch platform. Future commercial modules such as Merchant Hub, paid business plans, payment processing (including M-Pesa and Airtel Money), payouts, business verification, on-device selfie liveness checks, and relationship-status matching are not active in this launch release."
       ],
       "sections": [
         {
           "h": "1. Data controller & contact channels",
           "p": [
-            "RADAA is an online social discovery service with no walk-in public office. We act as the data controller for personal data processed through the app under the Kenya Data Protection Act, 2019.",
-            "For user privacy requests, support, safety concerns, or image/content removal requests, contact support@radaa.app. For collaborations, event partnerships, and business inquiries, contact admin@radaa.app."
+            "RADAA operates as an online social discovery service and acts as the data controller for personal data processed through the platform under the Kenya Data Protection Act, 2019.",
+            "Use support@radaa.app for privacy requests, personal data complaints, account deactivation or deletion requests, safety reports, moderation appeals, and content or image removal requests. Use admin@radaa.app for formal legal, regulatory, administrative, and official partnership or business communications."
           ]
         },
         {
-          "h": "2. What we collect",
+          "h": "2. Personal data we collect (data minimisation)",
           "li": [
-            "Account details: email address, display name, username, profile photo, avatar, and bio (including basic profile fields from Google Sign-In if you choose to authenticate with Google).",
-            "Optional social profile details: relationship status or preferences, if you choose to provide them. You can edit or clear these at any time.",
-            "Activity on RADAA: saved places, collections, outings you host or join, spot diary hangouts, reviews, statuses, replies, and direct or group messages.",
-            "Tickets & check-ins: tickets you claim or purchase, and event check-in records.",
-            "Location data (permission-based): approximate or device GPS coordinates only when you grant browser/device permission, used to discover nearby places, suggest locations, or attach your position if you choose to use SOS.",
-            "Business & payment records: business profile details you submit, and transaction metadata (amount, plan, date, phone number used, and payment reference) when paying for a plan, ticket, or boost through payment partners. RADAA never sees or stores your M-Pesa/Airtel Money PIN or card credentials.",
-            "User-uploaded media: photos, posters, avatars, and videos you choose to upload.",
-            "Selfie check: if you use the selfie check, camera comparison runs on your device; raw camera video or frames are not uploaded or retained—only verification status is stored.",
-            "Technical & diagnostic data: device type, browser/OS version, error/crash diagnostics, and aggregated product usage metrics to maintain security, prevent abuse, and improve reliability."
+            "Account & authentication data: email address, @username, display name, profile avatar, bio, and profile tags. If you choose Google Sign-In, we receive only basic Google profile information (email address, name, and profile image) and never access Gmail, Drive, Contacts, or Calendar. Phone OTP sign-up and government IDs are not required.",
+            "Social & planning activity: saved collections, public spot diary entries, reviews, statuses and replies, asks, outings you host or join, free event/outing tickets, and your private Vault items (such as your personal saved plans and ticket uploads).",
+            "Messages & attachments: direct messages, outing/group chat messages, and media attachments you choose to send.",
+            "Safety & preferences: accounts you block, safety reports you submit, emergency contacts you store for SOS, and app settings such as language and push notification preferences.",
+            "Optional on-demand location: approximate or device GPS coordinates only when you explicitly trigger nearby discovery, place picking, or SOS. You can instead choose an area or neighbourhood manually, and RADAA does not run continuous background GPS tracking or share live user locations with other users.",
+            "Session-scoped telemetry & diagnostics: device/browser information, sanitized page paths, error reports, and aggregate event counts (such as app opens, searches, saves, shares, outings, reviews, and message counts) associated only with a temporary browser session identifier rather than reading your message or Vault contents."
           ]
         },
         {
-          "h": "3. Legal basis & why we use your data",
+          "h": "3. Legal bases & why we use your data",
           "p": [
-            "We process your data to provide the core RADAA service you requested (contractual necessity), with your explicit consent where applicable (location access, camera/media uploads, optional profile fields, notifications, and business broadcasts), to comply with legal, tax, and safety obligations, and for our legitimate interests in preventing fraud, spam, harassment, and technical failures. You may withdraw consent at any time without affecting prior lawful processing."
+            "We process personal data only where necessary to: (a) perform our contract with you by running discovery, profiles, outings, Vault, and messaging; (b) act on your consent where applicable (such as browser location permission, camera/microphone/media uploads, or device push notifications, which you can withdraw at any time); (c) protect legitimate safety, anti-abuse, moderation, and platform reliability interests; and (d) comply with applicable legal obligations."
           ]
         },
         {
-          "h": "4. How we use & protect information",
+          "h": "4. Public visibility, private Vault, DMs & blocking",
           "p": [
-            "We use your information to operate RADAA, personalize discovery of places and events, enable chats and outings you join, enforce Community Guidelines, handle reports and takedowns, process payments via licensed partners, and fix bugs. We do not sell your personal data to data brokers or third-party advertisers."
+            "Profiles on RADAA are public by default (no self-serve private-profile toggle is active in the current launch interface). Your @username, avatar, bio, profile tags, public reviews, public spot diary hangouts, public outings, and public saved collections can be viewed by other users and visitors. Your account email address, authentication credentials, private Vault saved plans, personal drafts, and emergency contacts are kept private from other users.",
+            "Direct messages, group/outing chats, and private chat attachments are accessible only to current participants of the relevant conversation. If a user leaves or is removed from a conversation, their access to that conversation's private media links ends.",
+            "Blocking: when you block a user, they cannot send you direct messages, like your Asks, or request, join, or be approved into outings with you, and blocked interactions are hidden in your view.",
+            "Staff access controls: RADAA staff do not routinely read private messages or private Vault data. Authorised moderators may review reported content and directly relevant safety context strictly for legitimate safety, security, or legal investigations on a restricted need-to-know basis. Access to user account emails is similarly limited to legitimate support, security, or legal compliance needs."
           ]
         },
         {
-          "h": "5. Image, spot, event & content removal (Notice & Takedown)",
+          "h": "5. Analytics, diagnostics & no sale of personal data",
           "p": [
-            "If you see your photograph, likeness, business details, spot listing, event poster, or any other content anywhere on RADAA (including spots, events, cinemas, outings, reviews, or user posts) and you did not authorize it or want it removed or corrected, email support@radaa.app with the name/link/screenshot of the content.",
-            "We review removal requests promptly and may hide or delete disputed images, listings, or user posts without prior notice to protect privacy, publicity, or intellectual property rights.",
-            "Users who upload photos or media warrant that they hold the necessary rights and the consent of any recognizable individuals shown. RADAA is not liable for unauthorized user submissions prior to receiving a valid notice, and will act expeditiously upon notice."
+            "RADAA uses internal, session-scoped product analytics and error diagnostics to monitor reliability, fix crashes, detect abuse, and understand area-level discovery patterns. We do not sell personal data, build individual advertising profiles, track users across unrelated websites or apps, or read private chat contents or Vault records for analytics."
           ]
         },
         {
-          "h": "6. Public visibility & third-party sharing",
+          "h": "6. External service providers & independent websites",
           "p": [
-            "Public profile details (username, display name, profile photo, bio, public diary hangouts, reviews, and public outings) are visible to other RADAA users and visitors as part of social discovery. Private details such as your account email address and phone number are hidden from other users. Direct and group messages are visible only to conversation participants (and moderation personnel if reported for safety enforcement).",
-            "We may disclose limited information where required by law, court order, law enforcement request, or to prevent imminent harm, fraud, or illegal activity."
+            "To run RADAA, limited technical or functional data is processed by external infrastructure and utility providers acting under their own terms or as service providers. We distinguish those providers from independent third-party venues, event sites, and public sources whose privacy practices RADAA does not control:"
           ],
           "li": [
-            "Infrastructure providers: Supabase (database, authentication, and media storage) and web hosting/CDN providers (e.g., Vercel / Cloudflare).",
-            "Payment partners: licensed payment processors including M-Pesa and Airtel Money.",
-            "Mapping & external utilities: OpenStreetMap, Photon/Nominatim geocoding, Leaflet/unpkg assets, Google Fonts, Google OAuth (if used), wsrv.nl (picture resizing), and Open-Meteo weather (when location is enabled), which receive standard request metadata such as IP address and user-agent.",
-            "These third-party services operate under their own privacy terms and are not controlled by RADAA."
+            "Core infrastructure & hosting: Supabase (database, authentication, private/public storage, and backend functions), Cloudflare (CDN, edge headers, and Cloudflare R2 static spot/media delivery), and Vercel (web application hosting).",
+            "Authentication: Google Sign-In (used only if you select Continue with Google, receiving only email, name, and profile photo).",
+            "Maps, geocoding, weather & media utilities: OpenStreetMap and Leaflet (via unpkg) for map rendering; Photon (komoot) and OpenStreetMap Nominatim for place autocomplete and reverse geocoding when you search or select a location; Open-Meteo for local weather forecasts using ~5 km rounded coordinates; wsrv.nl for image resizing; and Google Fonts for typography. These requests necessarily expose standard network metadata such as IP address and user-agent.",
+            "Internal venue-data extraction (non-user-facing): RADAA uses the Gemini API strictly in background administrative tools to extract structured visitor information (such as public menus, activities, prices, and booking links) from public venue websites and organize spot photos. It is not a user-facing AI assistant and never receives user profiles, private chats, or Vault data.",
+            "External websites & listings: opening a venue website, map link, cinema page, or event listing takes you to independent third-party sites governed by their own privacy policies."
           ]
         },
         {
-          "h": "7. Third-party listings, venues & external links",
+          "h": "7. Image, spot, event & content removal (Notice & Takedown)",
           "p": [
-            "Spot details, event schedules, ticket links, cinema listings, and external websites displayed on RADAA may originate from public sources, third-party feeds, venue owners, or users. Clicking external links takes you off RADAA to third-party sites whose privacy and security practices we do not control. RADAA makes no guarantee regarding the accuracy, availability, or safety of third-party venues, events, or external services."
+            "If you see your photograph, likeness, venue listing, event poster, or other content anywhere on RADAA and did not authorize it or want it credited, corrected, or removed, email support@radaa.app with the item details or a screenshot. We review requests promptly and may hide or remove disputed content or listings while reviewing."
           ]
         },
         {
-          "h": "8. International transfers & security safeguards",
+          "h": "8. Notifications & marketing communications",
           "p": [
-            "Some infrastructure and cloud providers process or store data in secure data centers outside Kenya. Where data is transferred internationally, we rely on providers with contractual and technical safeguards consistent with the Kenya Data Protection Act, 2019. No online system is 100% immune to risk; please keep your account password secure and report suspicious activity immediately to support@radaa.app."
+            "RADAA distinguishes between: (a) essential account, security, and legal notices (such as verification codes, password resets, moderation notices, and material policy updates), which cannot be opted out of while holding an account; (b) configurable activity and host notifications (such as push alerts in App Settings or device permissions, and individual host broadcasts you can unsubscribe from via the notification menu); and (c) optional promotional or marketing updates, which require separate opt-in consent and always include an opt-out mechanism. Agreeing to our Terms of Use does not opt you into marketing."
           ]
         },
         {
-          "h": "9. Location and SOS",
+          "h": "9. Location & Emergency SOS",
           "p": [
-            "RADAA only accesses your location while you actively use location features or press SOS to prepare a location message for your emergency contacts. RADAA does not perform continuous background GPS tracking."
+            "Location permission is optional and requested only when you actively use location-based features or open the Emergency & SOS Hub. You can always browse by choosing an area or neighbourhood manually. RADAA does not perform continuous background GPS tracking, does not share live user locations with other members, and avoids unnecessary storage of precise historical location trails."
           ]
         },
         {
-          "h": "10. Data retention",
+          "h": "10. Account deactivation, deletion & data retention",
           "p": [
-            "We keep your account data while your account remains active. If you delete your account, we delete or anonymize your profile and user content within a reasonable timeframe, except limited records we are legally required or reasonably permitted to retain for fraud prevention, moderation audit trails, safety enforcement, tax, payment reconciliation, or legal dispute defence. Diagnostic logs are typically retained for short operational windows (e.g., 30–180 days)."
+            "Temporary deactivation: if you request temporary account deactivation via support@radaa.app, your profile is hidden from discovery and interactive features are paused while your account data is retained so you can reactivate by signing back in.",
+            "Permanent deletion: you may request permanent deletion of your account at any time by writing to support@radaa.app. Upon verified permanent deletion, RADAA deletes or removes your profile, account email, avatar, Vault data, and direct identifying links. Where messages you previously sent remain visible inside other participants' conversation histories, RADAA takes steps to ensure your active profile details are removed and not publicly linked (moving toward anonymised sender labelling where supported). Limited safety, moderation, or legally required records may be retained for a defined period solely for fraud prevention, safety enforcement, moderation auditability, or legal compliance, subject to normal operational backup rotation timelines.",
+            "Operational logs: session-scoped error diagnostics are kept for up to 30 days and session-scoped platform analytics events for up to 180 days."
           ]
         },
         {
-          "h": "11. Your privacy rights",
+          "h": "11. International transfers & security safeguards",
           "p": [
-            "Subject to applicable law, you have the right to request access to, correction of, portability of, restriction of, objection to, or deletion of your personal data, and to withdraw consent. Many controls are available directly in Account Settings. For any privacy request, write to support@radaa.app. You also have the right to lodge a complaint with the Office of the Data Protection Commissioner (ODPC) in Kenya or your local supervisory authority."
+            "Some infrastructure and service providers operate servers outside Kenya. Where personal data is transferred outside Kenya, RADAA relies on providers with contractual and technical safeguards aligned with the Kenya Data Protection Act, 2019.",
+            "We apply reasonable administrative and technical safeguards—including access controls, role checks, private chat-media storage with expiring signed URLs, and encrypted transport (HTTPS/TLS)—to protect your information. However, no online system can guarantee absolute security; protect your credentials and report suspicious activity immediately to support@radaa.app."
           ]
         },
         {
-          "h": "12. Data breaches",
+          "h": "12. Personal data breaches",
           "p": [
-            "If a personal data breach occurs that is likely to pose a risk to your rights and freedoms, we will notify the Office of the Data Protection Commissioner within 72 hours of becoming aware of it where required by law, and notify affected users as soon as reasonably practicable."
+            "RADAA maintains an incident-response framework for potential personal data breaches covering detection, containment, risk assessment, notification to relevant authorities (including the Office of the Data Protection Commissioner where legally required) and affected users where there is a real risk of harm, recovery, and post-incident documentation."
           ]
         },
         {
-          "h": "13. Device storage & cookies",
+          "h": "13. Your privacy rights & complaints handling",
           "p": [
-            "RADAA uses browser local storage / cache solely for essential functions such as keeping you signed in, saving your preferences, caching offline views, and storing local safety blocks. We do not use third-party advertising trackers or sell cookie profiles."
+            "Under the Kenya Data Protection Act, 2019 and applicable law, you have the right to request information about how your data is processed (including international transfers), request access to or correction of your personal data, request deletion or restriction, object to processing, and withdraw consent.",
+            "To submit a privacy request or complaint, email support@radaa.app (or admin@radaa.app for formal regulatory or legal notices). Our process is to acknowledge receipt, verify your identity proportionally before disclosing or altering data, log and investigate the request or complaint, respond within statutory Kenyan timelines, and explain clearly if any lawful exception or refusal applies. You also have the right to lodge a complaint with the Office of the Data Protection Commissioner (ODPC) in Kenya."
           ]
         },
         {
-          "h": "14. Age limit (18+ only)",
+          "h": "14. Device storage & cookies",
           "p": [
-            "RADAA is strictly for individuals aged 18 and older. We do not knowingly collect personal data from minors. If you believe someone under 18 is using RADAA, please report the account in the app or email support@radaa.app immediately for removal."
+            "RADAA uses browser local storage, IndexedDB caching, and temporary session storage strictly for essential functions: maintaining authentication sessions, multi-account switching on the device, saving language and area preferences, caching spot feeds for speed, storing local safety block caches, and recording session-scoped diagnostics. We do not deploy third-party advertising cookies."
           ]
         },
         {
-          "h": "15. Limitation of liability & updates",
+          "h": "15. Age limit (18+ only)",
           "p": [
-            "To the fullest extent permitted by law, RADAA is not responsible for harm resulting from user-shared information, offline meetups, or third-party platforms outside our direct control. Any disputes concerning privacy or content should first be raised with support@radaa.app so we can resolve them promptly. We may update this Privacy Policy from time to time and reflect changes via the version date above."
+            "RADAA is strictly for adults aged 18 and older and does not knowingly collect personal data from minors. If you believe someone under 18 has created an account, report the profile in-app or email support@radaa.app for immediate review and removal."
+          ]
+        },
+        {
+          "h": "16. Limitation of liability & updates",
+          "p": [
+            "RADAA is not responsible for the privacy practices of independent third-party venues, external websites, or information you choose to disclose directly to other people. We may update this Privacy Policy from time to time and update the version date above."
           ]
         }
       ]
@@ -201,134 +213,140 @@
     "guidelines": {
       "title": "Community Guidelines",
       "intro": [
-        "RADAA works when people feel safe discovering places and going out together. These rules apply to everything you post, say and do on RADAA: profiles, outings, spot diary hangouts, statuses, chats, reviews, videos and business pages."
+        "RADAA is built for adults to discover places, events, and outings safely and respectfully. These Community Guidelines apply to every profile, outing, spot diary entry, status, reply, Ask, review, and message on RADAA."
       ],
       "sections": [
         {
-          "h": "1. Be real",
+          "h": "1. Be genuine & no scams",
           "li": [
-            "Use your own photos and your own details. No impersonation, no fake reviews, no fake businesses.",
-            "Do not buy, sell or trade accounts, verification or reviews."
+            "Use authentic photos and truthful profile details. Do not impersonate another person, venue, or brand.",
+            "No fraudulent listings, misleading event claims, fake giveaways, phishing links, pyramid schemes, or unsolicited requests for money."
           ]
         },
         {
-          "h": "2. Respect people",
+          "h": "2. Respect people & consent",
           "li": [
-            "No harassment, bullying, threats or stalking.",
-            "No hate or discrimination based on ethnicity, race, religion, gender, sexuality, disability or anything else.",
-            "Do not share someone's private details, photos or messages without their consent.",
-            "If someone says no or stops replying, stop."
+            "No harassment, bullying, intimidation, stalking, or repeated unwanted contact. When someone asks you to stop, declines, or blocks you, respect that boundary.",
+            "No hate speech or discrimination targeting ethnicity, race, religion, gender, sexual orientation, disability, or protected characteristics.",
+            "Never share someone else's private information, personal contact details, private messages, or photos without their consent."
           ]
         },
         {
-          "h": "3. Keep it safe",
+          "h": "3. Safety, legality & offline meetups",
           "li": [
-            "No violence, and nothing that encourages self-harm.",
-            "No scams, money requests from strangers, pyramid schemes or fake giveaways.",
-            "No illegal drugs, weapons or stolen goods.",
-            "No content that sexualises or targets minors. We remove it immediately and may report it to authorities.",
-            "Meet in public, tell someone where you are going, and use SOS if you feel unsafe."
+            "No violence, threats of violence, or content encouraging self-harm.",
+            "No illegal drugs, weapons, stolen goods, or unlawful transactions.",
+            "No content that exploits, sexualises, or targets minors. Suspect accounts or content are removed immediately and may be reported to relevant authorities.",
+            "For offline meetups, always meet in public places, tell a trusted person your plans, and never feel pressured to share financial or sensitive personal details. Contact local emergency services first if you are in immediate danger."
           ]
         },
         {
-          "h": "4. Keep it appropriate",
+          "h": "4. Keep content appropriate (18+ standards)",
           "li": [
-            "No nudity or sexually explicit content.",
-            "No graphic violence.",
-            "Alcohol venues and events are for adults only. Do not promote alcohol to minors."
+            "No pornography, nudity, or sexually explicit media, and no graphic violence.",
+            "Venues and events serving alcohol are strictly for adults 18+."
           ]
         },
         {
-          "h": "5. Hosting outings",
+          "h": "5. Hosting outings & community reviews",
           "li": [
-            "Describe your outing honestly: place, time, cost, and who it is for.",
-            "Do not use an outing to collect money you do not intend to spend on the outing.",
-            "Respect the people who join. Hosts who make guests feel unsafe will be removed."
+            "Describe outings honestly: venue, date, time, expected costs, and expectations.",
+            "Never create an outing to collect money under false pretences.",
+            "Only post reviews for places you genuinely visited. No fake reviews or coordinated review manipulation."
           ]
         },
         {
-          "h": "6. Reviews",
-          "li": [
-            "Review only places and businesses you have actually visited.",
-            "Be honest and specific. Do not review your own business or a competitor to hurt it.",
-            "No payment or free items in exchange for a good review unless clearly disclosed."
-          ]
-        },
-        {
-          "h": "7. Reporting, image removal & enforcement",
+          "h": "6. Reporting, blocking, enforcement & appeals",
           "p": [
-            "Use Report on any profile, status, outing or message. We review reports and may hide or remove content, issue warnings, or suspend or terminate accounts. If you see your image, listing or content anywhere on RADAA and want it removed, email support@radaa.app. For collaborations, events or business inquiries, email admin@radaa.app."
+            "Use the Report and Block tools on any profile, status, reply, spot, outing, or message. RADAA reviews safety reports and may hide or remove content, hide or suspend listings while investigating, issue restrictions, or temporarily or permanently suspend accounts.",
+            "An allegation is not automatically treated as proven fact, though urgent and credible threats to safety may lead to an immediate temporary suspension pending review. If you believe an action was taken in error, or if you want your image, likeness, or listing removed, email support@radaa.app with relevant details or supporting context so we can conduct a proportionate review and provide an explanation where safe to do so."
+          ]
+        }
+      ]
+    },
+    "safety": {
+      "title": "Safety & Content Removal",
+      "intro": [
+        "RADAA provides built-in safety tools, reporting flows, and content-removal channels so adults can discover places and plan outings responsibly."
+      ],
+      "sections": [
+        {
+          "h": "1. Reporting & blocking tools",
+          "li": [
+            "In-app reporting: tap Report on profiles, statuses, replies, spots, outings, or direct messages to flag harassment, fake profiles, scams, unsafe meetup behaviour, inappropriate content, or suspected underage users.",
+            "Blocking: blocking a member prevents them from messaging you, liking your Asks, or requesting, joining, or approving outings with you, and hides their interactions in your feed."
+          ]
+        },
+        {
+          "h": "2. Offline meetup safety & emergency help",
+          "p": [
+            "RADAA connects people for discovery and planning but cannot supervise offline meetups or verify users in person. Meet in public places, tell a trusted friend or family member where you are going, keep transport independent, and guard sensitive personal or financial information.",
+            "If you are in immediate physical danger, contact local emergency services first. RADAA does not operate continuous emergency monitoring or emergency dispatch. You can also use the Emergency & SOS Hub inside the menu to call listed Kenyan emergency helplines or draft an SMS/call to your saved trusted contacts with your current coordinates if permitted."
+          ]
+        },
+        {
+          "h": "3. Moderation review & appeals",
+          "p": [
+            "Reports are reviewed proportionately. Listings, spots, or content being investigated may be temporarily hidden, and urgent credible safety threats may result in immediate temporary suspension pending investigation. If you wish to appeal a moderation decision, email support@radaa.app with your account details and any supporting context; we will review the decision and explain the outcome where safe to do so."
+          ]
+        },
+        {
+          "h": "4. Image, likeness, spot & event takedowns",
+          "p": [
+            "If your photograph, likeness, venue listing, event poster, or copyrighted material appears anywhere on RADAA without authorization or needs correction, email support@radaa.app with the item name, link, or screenshot. Formal legal, regulatory, and administrative notices may also be sent to admin@radaa.app."
+          ]
+        },
+        {
+          "h": "5. Support, legal notices & appeals contact",
+          "li": [
+            "User safety reports, moderation appeals, privacy requests, account deactivation or deletion, and image/listing takedowns: support@radaa.app.",
+            "Formal legal, regulatory, administrative, and official partnership inquiries: admin@radaa.app."
           ]
         }
       ]
     },
     "merchant": {
-      "title": "Merchant Terms",
+      "title": "Merchant Terms (Future Commercial Features)",
       "intro": [
-        "These Terms are for businesses, venues, organisers and creators who list or promote on RADAA. They add to the Terms of Use and the Community Guidelines. If they conflict, these Merchant Terms apply to your business account."
+        "Notice: Merchant Hub, business verification badges, paid business plans, subscriptions, payment processing (including M-Pesa and Airtel Money), and merchant payouts are future commercial features that are NOT active in RADAA's current launch release.",
+        "These Merchant Terms do not apply to standard consumer discovery or free event/outing listings today and will only take effect if and when RADAA enables Merchant Hub or paid business accounts."
       ],
       "sections": [
         {
-          "h": "1. Who can register",
+          "h": "1. Current launch status",
           "p": [
-            "You must be 18 or older and have the authority to act for the business. You confirm that the information you give is true, and that you hold the licences and permits your business needs under applicable law, such as a business permit, and a liquor licence if you serve alcohol."
+            "At launch, RADAA operates solely as a free consumer discovery and outing-planning platform. Paid business subscriptions, paid promotions, M-Pesa/Airtel Money merchant checkout, payouts, and verified merchant storefronts are switched off."
           ]
         },
         {
-          "h": "2. Verification",
+          "h": "2. Eligibility when enabled",
           "p": [
-            "RADAA reviews business details before a business is shown as approved. We may ask for documents. Approval is our decision and can be withdrawn if the information was false or the business breaks these Terms. The Verified badge means we checked the business in the way described in the app. It is not an endorsement of quality or safety."
+            "If RADAA activates Merchant Hub in the future, registering business representatives will need to be 18 or older, hold legal authority for the business, provide truthful information, and maintain all permits and licences required under Kenyan law."
           ]
         },
         {
-          "h": "3. Your listing",
+          "h": "3. Business verification & badges (when active)",
+          "p": [
+            "Any future business approval or verification badge will reflect only the specific checks described in the app at that time and will not constitute a government licence or an endorsement of premises safety or quality."
+          ]
+        },
+        {
+          "h": "4. Listings, offers & customer rules (when active)",
           "li": [
-            "Everything you publish, including prices, hours, offers, photos and videos, must be accurate and up to date.",
-            "You must honour offers you publish for the period you state.",
-            "You must have the right to use all photos, videos, names and logos you upload.",
-            "You are responsible for your own staff, premises, stock, tickets, taxes and customer service."
+            "Published prices, hours, offers, photos, and terms would need to stay accurate and properly licensed.",
+            "Any future customer broadcasts or analytics would remain subject to user opt-in consent and the Kenya Data Protection Act, 2019."
           ]
         },
         {
-          "h": "4. Plans and fees",
+          "h": "5. Future paid plans & payment partners",
           "p": [
-            "Business plans and promotion boosts are paid features. The price, what is included and the length are shown before you pay. Payments are made through our payment partners, and plans do not renew by themselves unless explicitly stated. Unless the law says otherwise or we say so at the time, payments for a period of service that has already started are not refundable."
+            "No paid plans, boosts, or mobile-money payments are processed at launch. If paid merchant features are launched later, full pricing, billing terms, refund rules, and licensed payment partner disclosures will be shown before any purchase."
           ]
         },
         {
-          "h": "5. Messages to customers",
+          "h": "6. Enforcement, liability & contact",
           "p": [
-            "You may send a broadcast only to people who chose to receive broadcasts from your business, and only within the limit of your plan. Messages must be about your business, offers or events. No spam, no misleading claims, and no messages to people who have opted out."
-          ]
-        },
-        {
-          "h": "6. Customer data",
-          "p": [
-            "Any information RADAA shows you about customers, such as saves, views or messages, is for running your business on RADAA. Do not sell it, share it publicly or use it to contact people who have not agreed to hear from you. You must handle personal data in line with applicable data protection law."
-          ]
-        },
-        {
-          "h": "7. Promotions, giveaways and alcohol",
-          "p": [
-            "Promotions and giveaways must follow applicable law and any required permits. Alcohol promotions must be for adults only and follow alcohol advertising rules."
-          ]
-        },
-        {
-          "h": "8. Removal and suspension",
-          "p": [
-            "We may hide a listing, remove content, or suspend a business account if it breaks these Terms, the Community Guidelines or the law, or if there are repeated complaints. You can close your business account at any time."
-          ]
-        },
-        {
-          "h": "9. Liability",
-          "p": [
-            "You are responsible for claims that come from your business, offers, events and premises. RADAA is a platform for discovery and does not run, supervise or guarantee any business listed on it. To the extent allowed by law, RADAA is not liable for lost sales or profit."
-          ]
-        },
-        {
-          "h": "10. Law and contact",
-          "p": [
-            "These Terms are governed by the laws of Kenya. Collaborations, events and business inquiries: admin@radaa.app. Support and takedowns: support@radaa.app."
+            "RADAA is a discovery platform and does not operate or guarantee third-party venues. These terms are governed by the laws of the Republic of Kenya. Support and takedowns: support@radaa.app. Partnerships, formal legal, and business inquiries: admin@radaa.app."
           ]
         }
       ]

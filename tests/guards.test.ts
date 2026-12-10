@@ -26,13 +26,14 @@ test('users are never told about Pochi, and the payout number is not in the app'
 
 test('legal text: version, contact and key promises are present', () => {
   const legal = JSON.parse(read('src/data/legal.json'));
-  assert.match(legal.version, /^2026-\d\d-draft-\d+$/);
+  assert.match(legal.version, /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(legal.support_email, 'support@radaa.app');
+  assert.equal(legal.admin_email, 'admin@radaa.app');
   const all = JSON.stringify(legal);
-  assert.match(all, /does not renew by itself|do not renew by themselves/);
-  assert.match(all, /Free plan/);
+  assert.ok(!/\b(draft pending|pending owner review|under review|coming soon)\b/i.test(all));
+  assert.match(all, /free to use at launch/i);
   assert.match(all, /Data Protection Act, 2019/);
-  assert.match(all, /18 or older/);
+  assert.match(all, /18 or older|18 and older/);
 });
 
 test('demo mode cannot switch on in production by accident', () => {
@@ -87,17 +88,18 @@ test('every script in package.json points to a file that exists', () => {
 
 test('privacy policy covers the things the app really does', () => {
   const all = JSON.stringify(JSON.parse(read('src/data/legal.json')).docs.privacy);
-  for (const word of ['data controller', 'Relationship status', 'Selfie check', 'Supabase', 'Open-Meteo', 'wsrv.nl', '72 hours', 'outside Kenya', 'Adults only|under 18']) {
+  for (const word of ['data controller', 'Supabase', 'Cloudflare', 'Open-Meteo', 'wsrv.nl', 'Gemini', 'outside Kenya', '18 and older|under 18', 'private Vault']) {
     assert.match(all, new RegExp(word, 'i'), `privacy policy is missing: ${word}`);
   }
 });
 
 test('public legal pages exist and match the legal text version', () => {
   const legal = JSON.parse(read('src/data/legal.json'));
-  for (const f of ['privacy.html', 'terms.html', 'guidelines.html', 'merchant-terms.html']) {
+  for (const f of ['privacy.html', 'terms.html', 'guidelines.html', 'safety.html', 'merchant-terms.html']) {
     const html = read(join('public', f));
     assert.ok(html.includes(legal.version), `${f} is out of date: run npm run legal`);
     assert.ok((html.match(/<h2>/g) || []).length >= 5, `${f} is missing its sections: run npm run legal`);
+    assert.ok(!/\b(draft pending|requires owner review)\b/i.test(html), `${f} still contains draft notice`);
   }
 });
 
@@ -118,7 +120,7 @@ test('face-check models are served from our own site, not a CDN', () => {
 test('index.html has a no-JavaScript fallback and the sitemap script covers the legal pages', () => {
   assert.match(read('index.html'), /<noscript>[\s\S]*RADAA needs JavaScript[\s\S]*<\/noscript>/);
   const s = read('scripts/build-sitemap.mjs');
-  for (const p of ['/privacy', '/terms', '/guidelines', '/merchant-terms']) assert.ok(s.includes(`'${p}'`), `sitemap is missing ${p}`);
+  for (const p of ['/privacy', '/terms', '/guidelines', '/safety', '/merchant-terms']) assert.ok(s.includes(`'${p}'`), `sitemap is missing ${p}`);
 });
 
 test('Discover is hidden unless VITE_SHOW_DISCOVER=true, and the code is still there', () => {

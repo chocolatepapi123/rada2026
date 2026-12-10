@@ -140,7 +140,6 @@ export const MenuAccountSection: React.FC<Props> = ({ userId, showToast, onOpenA
           ['terms', 'Terms'],
           ['privacy', 'Privacy'],
           ['guidelines', 'Guidelines'],
-          ['merchant', 'Merchant Terms'],
         ] as [LegalDoc, string][]).map(([doc, label]) => (
           <button
             key={doc}
