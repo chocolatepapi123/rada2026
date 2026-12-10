@@ -23,7 +23,17 @@ import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspens
 import { DEFAULT_APP_COLOR, applyAppColor } from './lib/appTheme';
 import { useTabSwipe } from './lib/useTabSwipe';
 import { useIntents } from './lib/userIntent';
-import { supabase, isSupabaseConfigured, consumeOAuthUrlError, hasOAuthCallbackInUrl } from './lib/supabase';
+import {
+  supabase,
+  isSupabaseConfigured,
+  consumeOAuthUrlError,
+  hasOAuthCallbackInUrl,
+  readPendingGoogleConsent,
+  clearPendingGoogleConsent,
+  isNewGoogleRegistration,
+  recordUserLegalConsent,
+  type SignUpConsent,
+} from './lib/supabase';
 import * as cloud from './lib/cloudSync';
 import { fetchExternalEvents } from './lib/externalEvents';
 import { BusinessesProvider } from './components/BusinessBadge.tsx';
@@ -361,6 +371,7 @@ export default function App() {
   useIntents(session?.user?.id);
   const [authModalMessage, setAuthModalMessage] = useState<string>('');
   const [authModalError, setAuthModalError] = useState<string>('');
+  const [needsGoogleConsent, setNeedsGoogleConsent] = useState<boolean>(false);
   const [showSplash, setShowSplash] = useState<boolean>(true);
   const [userRole, setUserRole] = useState<'user' | 'merchant' | 'admin'>('user');
   const [isAdminOpen, setIsAdminOpen] = useState(false);
@@ -587,6 +598,8 @@ export default function App() {
       setGoingEventIds([]);
       setAuthModalMessage('');
       setAuthModalError('');
+      setNeedsGoogleConsent(false);
+      clearPendingGoogleConsent();
       setIsAuthModalOpen(false);
       setIsProfilePageOpen(false);
       setIsAdminOpen(false);
@@ -2149,7 +2162,7 @@ export default function App() {
     isAnyModalOpen,
     activeTab,
     closeTopModals: () => {
-      if (isAuthModalOpen) setIsAuthModalOpen(false);
+      if (isAuthModalOpen && !needsGoogleConsent) setIsAuthModalOpen(false);
       if (isProfilePageOpen) setIsProfilePageOpen(false);
       if (isSavedModalOpen) setIsSavedModalOpen(false);
       if (isAdminOpen) setIsAdminOpen(false);
@@ -2641,6 +2654,7 @@ export default function App() {
       }
       return;
     }
+    if (needsGoogleConsent) return;
     let cancelled = false;
 
     // A different account signed in on this phone: clear the previous person's personal data
@@ -2659,6 +2673,43 @@ export default function App() {
       const isFirstSession = !remote?.profile;
       const ensured = await cloud.ensureProfileForAuthUser(session.user, { isFirstSession });
       if (cancelled) return;
+
+      const pendingGoogleConsent = readPendingGoogleConsent();
+      const newGoogleReg = isNewGoogleRegistration(session.user, {
+        hasRemoteProfile: Boolean(remote?.profile),
+        profileCreated: ensured.created,
+      });
+
+      if (newGoogleReg) {
+        if (pendingGoogleConsent) {
+          try {
+            const updatedUser = await recordUserLegalConsent(pendingGoogleConsent);
+            clearPendingGoogleConsent();
+            if (cancelled) return;
+            if (updatedUser) {
+              setSession((prev: any) => (prev?.user?.id === uid ? { ...prev, user: updatedUser } : prev));
+            }
+          } catch {
+            if (!cancelled) {
+              setNeedsGoogleConsent(true);
+              setIsAuthModalOpen(true);
+            }
+            return;
+          }
+        } else {
+          // Brand-new Google registration started without explicit signup consent (e.g. via Log In tab).
+          // Require explicit acceptance without fabricating consent.
+          if (!cancelled) {
+            setNeedsGoogleConsent(true);
+            setAuthModalError('');
+            setIsAuthModalOpen(true);
+          }
+          return;
+        }
+      } else {
+        clearPendingGoogleConsent();
+      }
+
       if (ensured.created) {
         logPlatformEvent('signup');
         void syncSavedAccountFromProfile(uid);
@@ -2706,7 +2757,7 @@ export default function App() {
     })().catch(e => console.warn('User data load failed:', e));
 
     return () => { cancelled = true; };
-  }, [authLoading, session?.user?.id]);
+  }, [authLoading, session?.user?.id, needsGoogleConsent]);
 
   useEffect(() => {
     const uid: string | undefined = session?.user?.id;
@@ -3982,10 +4033,10 @@ export default function App() {
           )}
 
           {isAuthModalOpen && (
-            <ErrorBoundary overlay fallbackTitle="Sign in unavailable" onReset={() => setIsAuthModalOpen(false)}>
+            <ErrorBoundary overlay fallbackTitle="Sign in unavailable" onReset={() => { if (!needsGoogleConsent) setIsAuthModalOpen(false); }}>
               <AuthModal
                 isOpen={isAuthModalOpen}
-                onClose={() => { setIsAuthModalOpen(false); setIsGuestMode(true); setAuthModalError(''); }}
+                onClose={needsGoogleConsent ? undefined : () => { setIsAuthModalOpen(false); setIsGuestMode(true); setAuthModalError(''); }}
                 onSuccess={() => {
                   blockedLogoutUidRef.current = null;
                   setIsAuthModalOpen(false);
@@ -3993,9 +4044,27 @@ export default function App() {
                   setAuthModalMessage('');
                   setAuthModalError('');
                 }}
-                onContinueAsGuest={() => { setIsGuestMode(true); setIsAuthModalOpen(false); setAuthModalMessage(''); setAuthModalError(''); }}
+                onContinueAsGuest={needsGoogleConsent ? undefined : () => { setIsGuestMode(true); setIsAuthModalOpen(false); setAuthModalMessage(''); setAuthModalError(''); }}
                 customMessage={authModalMessage}
                 initialError={authModalError}
+                needsGoogleConsent={needsGoogleConsent}
+                onGoogleConsentAccepted={async (consent: SignUpConsent) => {
+                  const updatedUser = await recordUserLegalConsent(consent);
+                  clearPendingGoogleConsent();
+                  if (updatedUser && session?.user?.id) {
+                    setSession((prev: any) => (prev?.user?.id === session.user.id ? { ...prev, user: updatedUser } : prev));
+                  }
+                  setNeedsGoogleConsent(false);
+                  setIsAuthModalOpen(false);
+                  setIsGuestMode(false);
+                  setAuthModalMessage('');
+                  setAuthModalError('');
+                }}
+                onGoogleConsentCancel={async () => {
+                  clearPendingGoogleConsent();
+                  setNeedsGoogleConsent(false);
+                  await handleSignOut();
+                }}
               />
             </ErrorBoundary>
           )}

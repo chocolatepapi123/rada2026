@@ -70,6 +70,151 @@ export function friendlyAuthError(err: unknown): string {
   return raw;
 }
 
+export interface PendingGoogleConsent {
+  ageConfirmed: true;
+  termsAccepted: true;
+  legalVersion: string;
+  acceptedAt: string;
+}
+
+const PENDING_GOOGLE_CONSENT_KEY = 'rada_pending_google_consent_v1';
+const PENDING_GOOGLE_CONSENT_TTL_MS = 30 * 60 * 1000;
+
+/** Persists explicit pre-OAuth signup consent across the Google redirect within this browser tab. */
+export function savePendingGoogleConsent(legalVersion: string): PendingGoogleConsent {
+  const version = (legalVersion || '').trim();
+  if (!version) throw new Error('Legal policy version is required.');
+  const payload: PendingGoogleConsent = {
+    ageConfirmed: true,
+    termsAccepted: true,
+    legalVersion: version,
+    acceptedAt: new Date().toISOString(),
+  };
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(PENDING_GOOGLE_CONSENT_KEY, JSON.stringify(payload));
+    }
+  } catch {
+    /* sessionStorage unavailable */
+  }
+  return payload;
+}
+
+export function clearPendingGoogleConsent(): void {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem(PENDING_GOOGLE_CONSENT_KEY);
+    }
+  } catch {
+    /* sessionStorage unavailable */
+  }
+}
+
+export function readPendingGoogleConsent(nowMs = Date.now()): PendingGoogleConsent | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(PENDING_GOOGLE_CONSENT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed?.ageConfirmed !== true ||
+      parsed?.termsAccepted !== true ||
+      typeof parsed?.legalVersion !== 'string' ||
+      !parsed.legalVersion.trim() ||
+      typeof parsed?.acceptedAt !== 'string'
+    ) {
+      clearPendingGoogleConsent();
+      return null;
+    }
+    const acceptedMs = Date.parse(parsed.acceptedAt);
+    if (!Number.isFinite(acceptedMs) || nowMs - acceptedMs < -60_000 || nowMs - acceptedMs > PENDING_GOOGLE_CONSENT_TTL_MS) {
+      clearPendingGoogleConsent();
+      return null;
+    }
+    return {
+      ageConfirmed: true,
+      termsAccepted: true,
+      legalVersion: parsed.legalVersion.trim(),
+      acceptedAt: parsed.acceptedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function hasUserLegalConsent(
+  user: { user_metadata?: Record<string, any> | null } | null | undefined
+): boolean {
+  const m = user?.user_metadata || {};
+  return m.age_confirmed_18 === true && typeof m.terms_accepted_at === 'string' && m.terms_accepted_at.trim().length > 0;
+}
+
+export function isGoogleAuthUser(
+  user: { app_metadata?: Record<string, any> | null; identities?: Array<{ provider?: string }> | null } | null | undefined
+): boolean {
+  if (!user) return false;
+  if (user.app_metadata?.provider === 'google') return true;
+  if (Array.isArray(user.app_metadata?.providers) && user.app_metadata.providers.includes('google')) return true;
+  if (Array.isArray(user.identities) && user.identities.some((i) => i?.provider === 'google')) return true;
+  return false;
+}
+
+/**
+ * Identifies a brand-new Google OAuth registration lacking stored consent, without falsely
+ * flagging returning or legacy Google users so existing users are never re-prompted.
+ */
+export function isNewGoogleRegistration(
+  user:
+    | {
+        created_at?: string | null;
+        last_sign_in_at?: string | null;
+        user_metadata?: Record<string, any> | null;
+        app_metadata?: Record<string, any> | null;
+        identities?: Array<{ provider?: string }> | null;
+      }
+    | null
+    | undefined,
+  opts: { hasRemoteProfile: boolean; profileCreated: boolean; nowMs?: number }
+): boolean {
+  if (!user || !isGoogleAuthUser(user)) return false;
+  if (hasUserLegalConsent(user)) return false;
+  if (opts.hasRemoteProfile) return false;
+  if (opts.profileCreated) return true;
+
+  const nowMs = opts.nowMs ?? Date.now();
+  const createdMs = user.created_at ? Date.parse(user.created_at) : NaN;
+  if (!Number.isFinite(createdMs)) return false;
+  const lastSignInMs = user.last_sign_in_at ? Date.parse(user.last_sign_in_at) : createdMs;
+  const createdNearSignIn = Number.isFinite(lastSignInMs) && Math.abs(lastSignInMs - createdMs) <= 2 * 60 * 1000;
+  const createdRecently = nowMs - createdMs >= -60_000 && nowMs - createdMs <= 10 * 60 * 1000;
+  return createdNearSignIn && createdRecently;
+}
+
+export async function recordUserLegalConsent(
+  consent: SignUpConsent & { acceptedAt?: string }
+) {
+  if (!consent?.ageConfirmed) throw new Error('You must be 18 or older to use RADAA.');
+  if (!consent?.termsAccepted) {
+    throw new Error('Please agree to the Terms, Privacy Policy and Community Guidelines to continue.');
+  }
+  const version = (consent?.legalVersion || '').trim();
+  if (!version) throw new Error('Legal policy version is required.');
+  const acceptedAt =
+    consent.acceptedAt && Number.isFinite(Date.parse(consent.acceptedAt))
+      ? consent.acceptedAt
+      : new Date().toISOString();
+
+  const { data, error } = await supabase.auth.updateUser({
+    data: {
+      age_confirmed_18: true,
+      terms_accepted_at: acceptedAt,
+      legal_version: version,
+    },
+  });
+  if (error) throw error;
+  return data.user ?? null;
+}
+
 /** Starts Google OAuth sign-in/sign-up and returns to the app origin. */
 export async function signInWithGoogle(): Promise<void> {
   const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;

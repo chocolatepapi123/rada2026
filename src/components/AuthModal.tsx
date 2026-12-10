@@ -13,6 +13,9 @@ import {
   sendPasswordResetCode,
   resetPasswordWithCode,
   signInWithGoogle,
+  savePendingGoogleConsent,
+  clearPendingGoogleConsent,
+  type SignUpConsent,
   type VerifyKind,
 } from '../lib/supabase';
 import { Lock, Mail, User, ArrowRight, ArrowLeft, X, Loader2, KeyRound } from 'lucide-react';
@@ -48,6 +51,9 @@ interface AuthModalProps {
   onContinueAsGuest?: () => void;
   customMessage?: string;
   initialError?: string;
+  needsGoogleConsent?: boolean;
+  onGoogleConsentAccepted?: (consent: SignUpConsent) => Promise<void>;
+  onGoogleConsentCancel?: () => Promise<void>;
 }
 
 type View = 'form' | 'verify' | 'forgot' | 'reset';
@@ -61,7 +67,17 @@ const primaryBtnCls =
   'w-full mt-2 py-3.5 bg-[#E0533C] hover:bg-[#cf4a35] active:scale-[0.99] font-black text-white rounded-2xl flex items-center justify-center gap-2 transition shadow-lg shadow-[#E0533C]/25 disabled:opacity-50 cursor-pointer text-sm';
 const linkBtnCls = 'text-[#E0533C] font-bold hover:underline cursor-pointer disabled:opacity-50 disabled:no-underline';
 
-export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, customMessage, initialError }: AuthModalProps) {
+export function AuthModal({
+  isOpen,
+  onSuccess,
+  onClose,
+  onContinueAsGuest,
+  customMessage,
+  initialError,
+  needsGoogleConsent = false,
+  onGoogleConsentAccepted,
+  onGoogleConsentCancel,
+}: AuthModalProps) {
   const [view, setView] = useState<View>('form');
   const [isSignUp, setIsSignUp] = useState(true);
   const [useCode, setUseCode] = useState(false); // email login: code instead of password
@@ -88,6 +104,16 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
   useEffect(() => {
     if (initialError) setErrorMsg(initialError);
   }, [initialError]);
+
+  useEffect(() => {
+    if (needsGoogleConsent) {
+      setAgeConfirmed(false);
+      setTermsAccepted(false);
+      setErrorMsg('');
+      setLoading(false);
+      setGoogleLoading(false);
+    }
+  }, [needsGoogleConsent]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -136,11 +162,23 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
   function switchMode() {
     setIsSignUp((v) => !v);
     setUseCode(false);
+    setAgeConfirmed(false);
+    setTermsAccepted(false);
     setErrorMsg('');
   }
 
   async function handleGoogleSignIn() {
     if (loading || googleLoading) return;
+    if (isSignUp) {
+      if (!ageConfirmed) {
+        setErrorMsg('You must be 18 or older to use RADAA.');
+        return;
+      }
+      if (!termsAccepted) {
+        setErrorMsg('Please agree to the Terms, Privacy Policy and Community Guidelines to continue.');
+        return;
+      }
+    }
     setGoogleLoading(true);
     setErrorMsg('');
 
@@ -153,10 +191,42 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
     }
 
     try {
+      if (isSignUp) {
+        savePendingGoogleConsent(LEGAL_VERSION);
+      } else {
+        clearPendingGoogleConsent();
+      }
       await signInWithGoogle();
     } catch (err) {
+      clearPendingGoogleConsent();
       setErrorMsg(friendlyAuthError(err));
       setGoogleLoading(false);
+    }
+  }
+
+  async function handleGoogleConsentSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onGoogleConsentAccepted || loading || googleLoading) return;
+    setErrorMsg('');
+    if (!ageConfirmed) {
+      setErrorMsg('You must be 18 or older to use RADAA.');
+      return;
+    }
+    if (!termsAccepted) {
+      setErrorMsg('Please agree to the Terms, Privacy Policy and Community Guidelines to continue.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await onGoogleConsentAccepted({
+        ageConfirmed: true,
+        termsAccepted: true,
+        legalVersion: LEGAL_VERSION,
+      });
+    } catch (err) {
+      setErrorMsg(friendlyAuthError(err));
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -247,24 +317,26 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
   }
 
   // ---------- copy ----------
-  const headline =
-    view === 'forgot' || view === 'reset'
-      ? (view === 'reset' ? 'Check your email' : 'Reset your password')
-      : view === 'verify'
-      ? 'Check your email'
-      : 'Welcome to RADAA';
+  const headline = needsGoogleConsent
+    ? 'Complete your sign up'
+    : view === 'forgot' || view === 'reset'
+    ? (view === 'reset' ? 'Check your email' : 'Reset your password')
+    : view === 'verify'
+    ? 'Check your email'
+    : 'Welcome to RADAA';
 
-  const subline =
-    view === 'forgot'
-      ? 'Enter your email and we will send you a code to reset your password.'
-      : view === 'reset'
-      ? `We emailed a code to ${target}. Open it, then enter the code here with your new password.`
-      : view === 'verify'
-      ? `We sent a verification email to ${target}. Open it and enter the ${OTP_LENGTH}-digit code below.`
-      : customMessage ||
-        (isSignUp
-          ? 'Create your account to discover local spots near you & find experiences in your city'
-          : 'Log in to continue to your RADAA account');
+  const subline = needsGoogleConsent
+    ? 'Confirm you are 18+ and accept our policies to finish creating your RADAA account.'
+    : view === 'forgot'
+    ? 'Enter your email and we will send you a code to reset your password.'
+    : view === 'reset'
+    ? `We emailed a code to ${target}. Open it, then enter the code here with your new password.`
+    : view === 'verify'
+    ? `We sent a verification email to ${target}. Open it and enter the ${OTP_LENGTH}-digit code below.`
+    : customMessage ||
+      (isSignUp
+        ? 'Create your account to discover local spots near you & find experiences in your city'
+        : 'Log in to continue to your RADAA account');
 
   const submitLabel =
     !isSignUp && useCode
@@ -274,6 +346,56 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
       : 'Sign In';
 
   const showPassword = isSignUp || !useCode;
+  const signupConsentReady = ageConfirmed && termsAccepted;
+
+  const consentCheckboxes = (
+    <div className="space-y-2">
+      <label className="flex items-start gap-2 text-[11px] text-slate-600 leading-snug cursor-pointer">
+        <input
+          type="checkbox"
+          checked={ageConfirmed}
+          onChange={(e) => setAgeConfirmed(e.target.checked)}
+          className="mt-0.5 w-4 h-4 accent-[#E0533C] shrink-0"
+        />
+        <span>I confirm that I am 18 years or older.</span>
+      </label>
+      <label className="flex items-start gap-2 text-[11px] text-slate-600 leading-snug cursor-pointer">
+        <input
+          type="checkbox"
+          checked={termsAccepted}
+          onChange={(e) => setTermsAccepted(e.target.checked)}
+          className="mt-0.5 w-4 h-4 accent-[#E0533C] shrink-0"
+        />
+        <span>
+          I agree to the{' '}
+          <button
+            type="button"
+            onClick={(e) => { e.preventDefault(); setLegalDoc('terms'); }}
+            className="text-[#E0533C] font-bold underline cursor-pointer"
+          >
+            Terms of Use
+          </button>{' '}
+          and{' '}
+          <button
+            type="button"
+            onClick={(e) => { e.preventDefault(); setLegalDoc('privacy'); }}
+            className="text-[#E0533C] font-bold underline cursor-pointer"
+          >
+            Privacy Policy
+          </button>
+          , and the{' '}
+          <button
+            type="button"
+            onClick={(e) => { e.preventDefault(); setLegalDoc('guidelines'); }}
+            className="text-[#E0533C] font-bold underline cursor-pointer"
+          >
+            Community Guidelines
+          </button>
+          .
+        </span>
+      </label>
+    </div>
+  );
 
   return (
     <div
@@ -295,7 +417,7 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
       </div>
       <div className="w-full max-w-md bg-white/90 backdrop-blur border border-white rounded-[28px] p-6 shadow-xl shadow-[#E0533C]/10 text-slate-900 relative">
         {/* Optional Close Button */}
-        {onClose && (
+        {onClose && !needsGoogleConsent && (
           <button
             type="button"
             onClick={onClose}
@@ -307,7 +429,7 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
         )}
 
         {/* Back button for sub-screens */}
-        {view !== 'form' && (
+        {!needsGoogleConsent && view !== 'form' && (
           <button
             type="button"
             onClick={() => goTo(view === 'reset' ? 'forgot' : 'form')}
@@ -320,7 +442,7 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
 
         {/* Header */}
         <div className="text-center mb-6 pt-1">
-          {view !== 'form' && (
+          {!needsGoogleConsent && view !== 'form' && (
             <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#E0533C]/10 text-[#E0533C] mb-3">
               {view === 'verify' || view === 'reset' ? <Mail className="w-6 h-6" /> : <KeyRound className="w-6 h-6" />}
             </div>
@@ -336,16 +458,60 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
           </div>
         )}
 
+        {/* ===== NEW GOOGLE ACCOUNT CONSENT COMPLETION ===== */}
+        {needsGoogleConsent && (
+          <form onSubmit={handleGoogleConsentSubmit} className="space-y-4">
+            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5">
+              {consentCheckboxes}
+            </div>
+            <button
+              type="submit"
+              disabled={loading || !signupConsentReady}
+              className={primaryBtnCls}
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Completing sign up...</span>
+                </>
+              ) : (
+                <>
+                  <span>Accept &amp; Continue</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+            {onGoogleConsentCancel && (
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void onGoogleConsentCancel()}
+                  className="text-slate-500 hover:text-slate-900 text-xs font-semibold hover:underline transition cursor-pointer disabled:opacity-50"
+                >
+                  Cancel &amp; Sign Out
+                </button>
+              </div>
+            )}
+          </form>
+        )}
+
         {/* ===== SIGN UP / LOG IN ===== */}
-        {view === 'form' && (
+        {!needsGoogleConsent && view === 'form' && (
           <>
-            {/* Continue with Google — available on both Signup and Login views */}
+            {isSignUp && (
+              <div className="mb-3.5 rounded-2xl bg-slate-50/90 border border-slate-200/80 p-3">
+                {consentCheckboxes}
+              </div>
+            )}
+
+            {/* Continue with Google — requires explicit signup consent when registering */}
             <button
               type="button"
               onClick={handleGoogleSignIn}
-              disabled={loading || googleLoading}
+              disabled={loading || googleLoading || (isSignUp && !signupConsentReady)}
               aria-busy={googleLoading}
-              className="w-full py-3.5 px-4 bg-[#FFFBF8] hover:bg-white active:scale-[0.99] text-slate-900 font-bold text-sm rounded-2xl border border-[#E0533C]/20 hover:border-[#E0533C]/45 shadow-sm shadow-[#E0533C]/10 flex items-center justify-center gap-3 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              className="w-full py-3.5 px-4 bg-[#FFFBF8] hover:bg-white active:scale-[0.99] text-slate-900 font-bold text-sm rounded-2xl border border-[#E0533C]/20 hover:border-[#E0533C]/45 shadow-sm shadow-[#E0533C]/10 flex items-center justify-center gap-3 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {googleLoading ? (
                 <>
@@ -432,58 +598,9 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
                 </div>
               )}
 
-              {isSignUp && (
-                <div className="space-y-2 pt-1">
-                  <label className="flex items-start gap-2 text-[11px] text-slate-600 leading-snug cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={ageConfirmed}
-                      onChange={(e) => setAgeConfirmed(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 accent-[#E0533C] shrink-0"
-                    />
-                    <span>I confirm that I am 18 years or older.</span>
-                  </label>
-                  <label className="flex items-start gap-2 text-[11px] text-slate-600 leading-snug cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={termsAccepted}
-                      onChange={(e) => setTermsAccepted(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 accent-[#E0533C] shrink-0"
-                    />
-                    <span>
-                      I agree to the{' '}
-                      <button
-                        type="button"
-                        onClick={(e) => { e.preventDefault(); setLegalDoc('terms'); }}
-                        className="text-[#E0533C] font-bold underline cursor-pointer"
-                      >
-                        Terms of Use
-                      </button>{' '}
-                      and{' '}
-                      <button
-                        type="button"
-                        onClick={(e) => { e.preventDefault(); setLegalDoc('privacy'); }}
-                        className="text-[#E0533C] font-bold underline cursor-pointer"
-                      >
-                        Privacy Policy
-                      </button>
-                      , and the{' '}
-                      <button
-                        type="button"
-                        onClick={(e) => { e.preventDefault(); setLegalDoc('guidelines'); }}
-                        className="text-[#E0533C] font-bold underline cursor-pointer"
-                      >
-                        Community Guidelines
-                      </button>
-                      .
-                    </span>
-                  </label>
-                </div>
-              )}
-
               <button
                 type="submit"
-                disabled={loading || googleLoading || (isSignUp && !(ageConfirmed && termsAccepted))}
+                disabled={loading || googleLoading || (isSignUp && !signupConsentReady)}
                 className={primaryBtnCls}
               >
                 {loading ? (
@@ -540,7 +657,7 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
         )}
 
         {/* ===== VERIFY CODE ===== */}
-        {view === 'verify' && (
+        {!needsGoogleConsent && view === 'verify' && (
           <form onSubmit={handleVerify} className="space-y-3.5">
             <input
               type="text"
@@ -583,7 +700,7 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
         )}
 
         {/* ===== FORGOT PASSWORD: ASK FOR EMAIL ===== */}
-        {view === 'forgot' && (
+        {!needsGoogleConsent && view === 'forgot' && (
           <form onSubmit={handleForgot} className="space-y-3.5">
             <div>
               <label className={labelCls}>Email Address</label>
@@ -619,7 +736,7 @@ export function AuthModal({ isOpen, onSuccess, onClose, onContinueAsGuest, custo
         )}
 
         {/* ===== FORGOT PASSWORD: CODE + NEW PASSWORD ===== */}
-        {view === 'reset' && (
+        {!needsGoogleConsent && view === 'reset' && (
           <form onSubmit={handleReset} className="space-y-3.5">
             <input
               type="text"
