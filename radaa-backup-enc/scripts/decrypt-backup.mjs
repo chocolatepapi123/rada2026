@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 // OFFLINE restore helper. Usage:
-//   RADAA_KEY_PASSPHRASE=... node decrypt-backup.mjs <backup.rbk> <private.pem> <out.ndjson>
+//   RADAA_KEY_PASSPHRASE=... node decrypt-backup.mjs <backup.rbk> <private.pem> <out.ndjson> [--expect-sha256 <hex>]
+// Before decrypting it computes SHA-256 of the encrypted file and checks it against
+//   (a) <backup.rbk>.sha256 if that sidecar sits next to the file ("sha256sum -c" format), and/or
+//   (b) --expect-sha256 <hex> (e.g. the sha256 value in the R2 object's custom metadata).
+// A mismatch aborts before any decryption.
 // Verifies every chunk's GCM tag, header binding and truncation flag, gunzips, then checks
 // row counts against the manifest line stored inside the encrypted payload.
 import fs from "node:fs";
@@ -9,9 +13,27 @@ import zlib from "node:zlib";
 import readline from "node:readline";
 import { once } from "node:events";
 
-const [, , inPath, keyPath, outPath] = process.argv;
+const args = process.argv.slice(2);
+let expectHex = null;
+const ei = args.indexOf("--expect-sha256");
+if (ei >= 0) { expectHex = (args[ei + 1] || "").trim().toLowerCase(); args.splice(ei, 2); }
+const [inPath, keyPath, outPath] = args;
 const die = (m) => { console.error("ERROR: " + m); try { if (outPath) fs.rmSync(outPath, { force: true }); } catch {} process.exit(1); };
 if (!inPath || !keyPath || !outPath) die("usage: decrypt-backup.mjs <backup.rbk> <private.pem> <out.ndjson>");
+
+// ---- integrity of the stored (encrypted) bytes ----
+const fileHash = await new Promise((res, rej) => {
+  const h = crypto.createHash("sha256");
+  fs.createReadStream(inPath).on("data", (c) => h.update(c)).on("end", () => res(h.digest("hex"))).on("error", rej);
+});
+console.log(`sha256: ${fileHash}`);
+if (expectHex && expectHex !== fileHash) die("SHA-256 does not match --expect-sha256 (file corrupted or replaced)");
+if (fs.existsSync(inPath + ".sha256")) {
+  const side = fs.readFileSync(inPath + ".sha256", "utf8").trim().split(/\s+/)[0].toLowerCase();
+  if (side !== fileHash) die("SHA-256 does not match sidecar .sha256 file (file corrupted or replaced)");
+  console.log("sidecar digest verified");
+}
+if (expectHex) console.log("expected digest verified");
 
 const fd = fs.openSync(inPath, "r");
 const size = fs.fstatSync(fd).size;
