@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-09",
+  "version": "2026-12-11",
   "support_email": "support@radaa.app",
   "admin_email": "admin@radaa.app",
   "docs": {
@@ -137,7 +137,7 @@
             "To run RADAA, limited technical or functional data is processed by external infrastructure and utility providers acting under their own terms or as service providers. We distinguish those providers from independent third-party venues, event sites, and public sources whose privacy practices RADAA does not control:"
           ],
           "li": [
-            "Core infrastructure & hosting: Supabase (database, authentication, private/public storage, and backend functions), Cloudflare (CDN, edge headers, and Cloudflare R2 static spot/media delivery), and Vercel (web application hosting).",
+            "Core infrastructure & hosting: Supabase (database, authentication, private/public storage, and backend functions), and Cloudflare (Cloudflare Pages for web application hosting and deployment, CDN, edge headers, and Cloudflare R2 static spot/media delivery).",
             "Authentication: Google Sign-In (used only if you select Continue with Google, receiving only email, name, and profile photo).",
             "Maps, geocoding, weather & media utilities: OpenStreetMap and Leaflet (via unpkg) for map rendering; Photon (komoot) and OpenStreetMap Nominatim for place autocomplete and reverse geocoding when you search or select a location; Open-Meteo for local weather forecasts using ~5 km rounded coordinates; wsrv.nl for image resizing; and Google Fonts for typography. These requests necessarily expose standard network metadata such as IP address and user-agent.",
             "Internal venue-data extraction (non-user-facing): RADAA uses the Gemini API strictly in background administrative tools to extract structured visitor information (such as public menus, activities, prices, and booking links) from public venue websites and organize spot photos. It is not a user-facing AI assistant and never receives user profiles, private chats, or Vault data.",
@@ -380,7 +380,7 @@
     }
   },
   "operator": {
-    "name": "",
+    "name": "Wayne Waweru Waititu",
     "address": ""
   }
 }
