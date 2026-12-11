@@ -592,8 +592,8 @@ export default function App() {
           setLegalConsentStatus('unknown');
           setLegalConsentError('');
           setSession(null);
+          setIsGuestMode(true);
           setAuthLoading(false);
-          setIsAuthModalOpen(true);
         }
       }).catch(() => {
         if (mounted) {
@@ -602,8 +602,9 @@ export default function App() {
           legalConsentStatusRef.current = 'unknown';
           setLegalConsentStatus('unknown');
           setLegalConsentError('');
+          setSession(null);
+          setIsGuestMode(true);
           setAuthLoading(false);
-          setIsAuthModalOpen(true);
         }
       });
 
@@ -676,8 +677,8 @@ export default function App() {
         subscription.unsubscribe();
       };
     } else {
+      setIsGuestMode(true);
       setAuthLoading(false);
-      setIsAuthModalOpen(true);
     }
   }, [verifySessionConsent]);
 
@@ -3581,15 +3582,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Show the RADAA PWA install prompt automatically once splash & boot finish (when not installed).
+  // Show the RADAA PWA install prompt automatically for signed-in users once splash & boot finish (when not installed).
   useEffect(() => {
-    if (showSplash || authLoading || isPwaInstalled || suspensionReason) return;
+    if (showSplash || authLoading || isPwaInstalled || suspensionReason || !session?.user?.id || isGuestMode || isConsentBlocked || isAuthModalOpen) return;
     if (hasDismissedInstallThisSession()) return;
     const t = window.setTimeout(() => {
       setIsInstallPromptOpen(true);
     }, 320);
     return () => window.clearTimeout(t);
-  }, [showSplash, authLoading, isPwaInstalled, suspensionReason]);
+  }, [showSplash, authLoading, isPwaInstalled, suspensionReason, session?.user?.id, isGuestMode, isConsentBlocked, isAuthModalOpen]);
 
   return (
     <ToastProvider>
@@ -3768,6 +3769,12 @@ export default function App() {
                 businesses={businesses}
                 currentLocation={currentLocation}
                 isGpsActive={isGpsActive}
+                isGuest={!session?.user?.id || isGuestMode}
+                onOpenAuth={() => {
+                  setAuthModalMessage('');
+                  setAuthModalError('');
+                  setIsAuthModalOpen(true);
+                }}
               />
             )}
                 </Suspense>

@@ -11,7 +11,7 @@ import { NearYouControl } from './NearYouControl.tsx';
 import { isHomeSpot } from '../lib/trendingSpots.ts';
 import { fetchTrendingSpotsRpc, type TrendingSpotsResponse, type TrendingSpotItem } from '../lib/trendingRpc.ts';
 import { fetchYourNextMoveRpc, type YnmResponse, type YnmCollection, type YnmSpotSummary } from '../lib/yourNextMove.ts';
-import { BRAND_LOGO_TRANSPARENT } from '../lib/brand.ts';
+import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
 import { CinemaMovieSheet } from './CinemaExplorer.tsx';
 import { SpotsExplorer } from './SpotsExplorer.tsx';
 import { cleanMovieTitle, formatCinemaShortDate } from '../lib/cinemaProviders.ts';
@@ -114,6 +114,8 @@ interface HomeTabProps {
   businesses?: BusinessAccount[];
   currentLocation?: string;
   isGpsActive?: boolean;
+  isGuest?: boolean;
+  onOpenAuth?: () => void;
 }
 
 export const HomeTab: React.FC<HomeTabProps> = ({
@@ -145,7 +147,9 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   currentUserRole,
   businesses = [],
   currentLocation,
-  isGpsActive
+  isGpsActive,
+  isGuest = false,
+  onOpenAuth
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedVibe] = useState('all');
@@ -804,6 +808,66 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
   return (
     <section className="px-4 py-4 space-y-6 relative">
+      {/* Public Landing Section for Logged-Out Visitors */}
+      {isGuest && (
+        <div
+          data-testid="public-landing-hero"
+          className="bg-gradient-to-br from-[#FFF7F3] via-white to-[#FFF1EA] dark:from-[#1E1918] dark:via-[#1C1A1E] dark:to-[#1F1815] border border-[#E0533C]/20 dark:border-[#E0533C]/30 rounded-3xl p-4 sm:p-5 shadow-xs space-y-3.5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="space-y-2 min-w-0">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src={BRAND_LOGO_TRANSPARENT}
+                  alt={BRAND_NAME}
+                  className="h-7 w-auto object-contain shrink-0"
+                />
+                <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#E0533C]/10 text-[#E0533C]">
+                  What&apos;s the move?
+                </span>
+              </div>
+              <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 leading-snug">
+                Discover places, events, movies, outings and social plans.
+              </h1>
+              <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                Radaa helps people discover places, events, movies, outings and social plans — save your favourite spots, plan hangouts with friends, and keep tickets in one place.
+              </p>
+            </div>
+
+            {onOpenAuth && (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="px-5 py-3 rounded-2xl bg-[#E0533C] hover:bg-[#cf4a35] text-white text-xs sm:text-sm font-black shadow-md shadow-[#E0533C]/20 transition flex items-center justify-center gap-2 shrink-0 cursor-pointer active:scale-[0.98]"
+              >
+                <span>Sign Up / Sign In</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            )}
+          </div>
+
+          <div className="pt-2.5 border-t border-[#E0533C]/12 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="text-slate-500 dark:text-slate-400 font-medium">
+              Browse freely below, or sign in to save spots, join outings, and connect.
+            </span>
+            <div className="flex items-center gap-4 font-bold text-slate-600 dark:text-slate-300 shrink-0">
+              <a
+                href="/privacy"
+                className="hover:text-[#E0533C] underline underline-offset-2 transition"
+              >
+                Privacy Policy
+              </a>
+              <a
+                href="/terms"
+                className="hover:text-[#E0533C] underline underline-offset-2 transition"
+              >
+                Terms of Use
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Admin Quick Control Banner on Home Tab */}
       {isAdmin && (
         <div className="bg-gradient-to-r from-purple-500/10 via-amber-500/10 to-orange-500/10 dark:from-purple-950/30 dark:via-amber-950/20 dark:to-orange-950/20 border border-purple-200/80 dark:border-purple-800/60 rounded-3xl p-3 shadow-xs flex items-center justify-between gap-2.5">
