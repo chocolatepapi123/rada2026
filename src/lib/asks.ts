@@ -27,7 +27,10 @@ export interface PlanHit { kind: 'event' | 'spot'; ref: string; title: string; s
 export type PlanLink = { kind: 'event' | 'spot'; ref: string; title: string };
 export interface AskReply { id: string; user_id: string; handle: string | null; avatar: string | null; verified: boolean; message: string; status: 'pending' | 'accepted' | 'declined'; created_at: string }
 
-const clean = (m?: string) => String(m || '').replace(/^.*?:\s*/, '').trim() || 'Something went wrong. Please try again.';
+const clean = (m?: string) =>
+  String(m || '')
+    .replace(/^(?:[A-Z0-9]{5}|ERROR|PostgREST error):\s*/i, '')
+    .trim() || 'Something went wrong. Please try again.';
 const AREA_KEY = 'rada_asks_area';
 export const getMyArea = (): string => { try { return localStorage.getItem(AREA_KEY) || ''; } catch { return ''; } };
 export const setMyArea = (a: string) => { try { localStorage.setItem(AREA_KEY, a); } catch { /* private mode */ } };
@@ -35,48 +38,213 @@ export const setMyArea = (a: string) => { try { localStorage.setItem(AREA_KEY, a
 export const MAX_MEDIA_MB = 25;
 export const MAX_VIDEO_SECONDS = 30;
 
+function logAskStage(stage: string, details?: Record<string, unknown>, level: 'info' | 'warn' | 'error' = 'info'): void {
+  const fn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.info;
+  if (details) fn(`[RADA Ask] ${stage}`, details);
+  else fn(`[RADA Ask] ${stage}`);
+}
+
+export interface AskValidationInput {
+  body: string;
+  area?: string;
+  expiresAt: Date;
+  hasMedia: boolean;
+  requireSelectedPlace?: boolean;
+  hasSelectedPlace?: boolean;
+}
+
+/** Shared client-side validation run BEFORE uploading media or invoking create_ask. */
+export function validateAskInput(input: AskValidationInput): string | null {
+  if (!input.hasMedia) return 'Add a photo or video to post your rada.';
+  if (input.requireSelectedPlace && !input.hasSelectedPlace) {
+    return 'Pick a location from the list to post.';
+  }
+  if (!(input.expiresAt instanceof Date) || Number.isNaN(input.expiresAt.getTime())) {
+    return 'Pick a date and time for this rada to expire.';
+  }
+  if (input.expiresAt.getTime() < Date.now() + 5 * 60000) {
+    return 'Pick an expiry at least 5 minutes from now.';
+  }
+  if (String(input.body || '').trim().length < 5) {
+    return 'Say a little more, at least a few words.';
+  }
+  if (String(input.area || '').trim().length < 2) {
+    return 'Pick a location from the list.';
+  }
+  return null;
+}
+
+export function formatAskStorageError(error: { message?: string; statusCode?: string | number; name?: string } | null | undefined): string {
+  const raw = clean(error?.message);
+  if (/bucket.*not found/i.test(raw)) {
+    return 'Media upload failed: the "ask-media" storage bucket is missing or unavailable.';
+  }
+  if (/row-level security|permission|unauthorized|not authorized|policy|forbidden/i.test(raw)) {
+    return 'Media upload was blocked by storage permissions. Please sign in again.';
+  }
+  if (/mime.*not supported|invalid.*mime|content[- ]type/i.test(raw)) {
+    return 'This photo or video format is not supported for upload. Try JPG, PNG, WebP, or MP4.';
+  }
+  if (/exceeded.*size|maximum.*size|payload too large|413/i.test(raw)) {
+    return `That file is too big to upload. Keep it under ${MAX_MEDIA_MB} MB.`;
+  }
+  if (/failed to fetch|network/i.test(raw)) {
+    return 'Media upload failed due to a network error. Check your connection and try again.';
+  }
+  return `Media upload failed: ${raw}`;
+}
+
+export function formatCreateAskRpcError(error: { code?: string; message?: string; details?: string; hint?: string } | null | undefined): string {
+  const code = String(error?.code || '').toUpperCase();
+  const raw = clean(error?.message);
+  if (code === 'PGRST202' || code === '42883' || /could not find the function/i.test(raw)) {
+    return 'Could not post rada: the create_ask database function is missing or out of sync.';
+  }
+  if (code === '42501' || /row-level security|permission denied/i.test(raw)) {
+    return 'Could not post rada: blocked by database permissions. Try signing in again.';
+  }
+  if (code === '42703' || /column .* does not exist/i.test(raw)) {
+    return `Could not post rada: ${raw}`;
+  }
+  return raw;
+}
+
 /** Shrinks a photo to at most 1280px (JPEG) so it loads fast on mobile data. */
 async function shrinkImage(file: File): Promise<Blob> {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not read this photo.')); i.src = url; });
+    if (!img.width || !img.height) throw new Error('Could not read this photo.');
     const k = Math.min(1, 1280 / Math.max(img.width, img.height));
-    const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error('Could not process this photo.');
+    ctx.drawImage(img, 0, 0, c.width, c.height);
     return await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Could not process this photo.'))), 'image/jpeg', 0.8));
   } finally { URL.revokeObjectURL(url); }
 }
 
+export interface UploadAskMediaDeps {
+  demo?: boolean;
+  cloudReady?: boolean;
+  getUserId?: () => Promise<string | null>;
+  shrink?: (file: File) => Promise<Blob>;
+  readVideoSecondsFn?: (file: File) => Promise<number>;
+  storageUpload?: (path: string, body: Blob, opts: { contentType: string; upsert: boolean }) => Promise<{ error: any }>;
+  getPublicUrl?: (path: string) => string | null;
+}
+
 /** Uploads a photo or short video for an ask. Throws a readable message. */
-export async function uploadAskMedia(file: File): Promise<{ url: string; type: 'image' | 'video' }> {
+export async function uploadAskMedia(
+  file: File,
+  deps?: UploadAskMediaDeps
+): Promise<{ url: string; type: 'image' | 'video' }> {
   const isVideo = isSupportedVideoFile(file);
   const isImage = !isVideo && isSupportedImageFile(file);
-  if (isDemoMode()) return { url: URL.createObjectURL(file), type: isVideo ? 'video' : 'image' }; // Demo Mode: stays on this device
-  const { data: u } = await supabase.auth.getUser();
-  const uid = u.user?.id; if (!uid) throw new Error('Sign in first.');
-  if (!isVideo && !isImage) throw new Error('Choose a photo or a short video.');
-  if (isVideo && file.size > MAX_MEDIA_MB * 1024 * 1024) throw new Error(`That video is too big. Keep it under ${MAX_MEDIA_MB} MB.`);
-  let body: Blob = file; let ext = 'mp4'; let type = file.type;
+  const extFromName = (file.name?.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  logAskStage('upload:start', {
+    isVideo,
+    isImage,
+    fileType: file.type || '(empty)',
+    ext: extFromName || '(none)',
+    sizeBytes: file.size,
+  });
+
+  if (deps?.demo ?? isDemoMode()) {
+    logAskStage('upload:done', { bucket: 'demo', type: isVideo ? 'video' : 'image' });
+    return { url: URL.createObjectURL(file), type: isVideo ? 'video' : 'image' }; // Demo Mode: stays on this device
+  }
+
+  if (!(deps?.cloudReady ?? isCloudReady())) {
+    logAskStage('upload:error', { reason: 'cloud_not_configured' }, 'error');
+    throw new Error('Could not upload media: cloud connection is not configured.');
+  }
+
+  let uid: string | null = null;
+  if (deps?.getUserId) {
+    uid = await deps.getUserId();
+  } else {
+    const { data: u, error: authErr } = await supabase.auth.getUser();
+    if (authErr) {
+      logAskStage('upload:auth_error', { message: authErr.message }, 'error');
+      throw new Error(`Sign in required before posting (${clean(authErr.message)}).`);
+    }
+    uid = u.user?.id ?? null;
+  }
+  if (!uid) {
+    logAskStage('upload:auth_missing', undefined, 'warn');
+    throw new Error('Sign in first.');
+  }
+
+  if (!isVideo && !isImage) {
+    logAskStage('upload:unsupported_media', { fileType: file.type || '(empty)', ext: extFromName || '(none)' }, 'warn');
+    throw new Error('Choose a photo or a short video.');
+  }
+  if (file.size <= 0) {
+    logAskStage('upload:empty_file', undefined, 'warn');
+    throw new Error('The selected photo or video file appears to be empty.');
+  }
+  if (isVideo && file.size > MAX_MEDIA_MB * 1024 * 1024) {
+    throw new Error(`That video is too big. Keep it under ${MAX_MEDIA_MB} MB.`);
+  }
+
+  let body: Blob = file;
+  let ext = 'mp4';
+  let type = file.type;
   if (isVideo) {
-    const secs = await readVideoSeconds(file);
+    const secs = await (deps?.readVideoSecondsFn ?? readVideoSeconds)(file);
     if (secs > MAX_VIDEO_SECONDS + 1) throw new Error(`Videos can be up to ${MAX_VIDEO_SECONDS} seconds.`);
     ext = file.type.includes('quicktime') ? 'mov' : file.type.includes('webm') ? 'webm' : 'mp4';
+    type = type || (ext === 'mov' ? 'video/quicktime' : ext === 'webm' ? 'video/webm' : 'video/mp4');
   } else {
     try {
-      body = await shrinkImage(file);
+      body = await (deps?.shrink ?? shrinkImage)(file);
       ext = 'jpg';
       type = 'image/jpeg';
-    } catch {
+      logAskStage('upload:compress_ok', { outSizeBytes: body.size, outType: type });
+    } catch (compressErr: any) {
       body = file;
-      ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-      type = file.type || (ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'heic' ? 'image/heic' : 'image/jpeg');
+      ext = extFromName || 'jpg';
+      type = file.type || (ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'heic' ? 'image/heic' : ext === 'heif' ? 'image/heif' : 'image/jpeg');
+      logAskStage('upload:compress_fallback', {
+        reason: compressErr?.message || 'decode_failed',
+        fallbackExt: ext,
+        fallbackType: type,
+      }, 'warn');
     }
   }
   if (body.size > MAX_MEDIA_MB * 1024 * 1024) throw new Error(`That file is too big. Keep it under ${MAX_MEDIA_MB} MB.`);
+
   const path = `${uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const { error } = await supabase.storage.from('ask-media').upload(path, body, { contentType: type, upsert: false });
-  if (error) throw new Error('Upload failed. Check your connection and try again.');
-  return { url: supabase.storage.from('ask-media').getPublicUrl(path).data.publicUrl, type: isVideo ? 'video' : 'image' };
+  logAskStage('upload:storage_start', { bucket: 'ask-media', ext, contentType: type, sizeBytes: body.size });
+
+  const uploadRes = deps?.storageUpload
+    ? await deps.storageUpload(path, body, { contentType: type, upsert: false })
+    : await supabase.storage.from('ask-media').upload(path, body, { contentType: type, upsert: false });
+
+  if (uploadRes.error) {
+    logAskStage('upload:storage_error', {
+      bucket: 'ask-media',
+      statusCode: uploadRes.error?.statusCode ?? uploadRes.error?.status ?? null,
+      name: uploadRes.error?.name ?? null,
+      message: uploadRes.error?.message ?? String(uploadRes.error),
+    }, 'error');
+    throw new Error(formatAskStorageError(uploadRes.error));
+  }
+
+  const publicUrl = deps?.getPublicUrl
+    ? deps.getPublicUrl(path)
+    : supabase.storage.from('ask-media').getPublicUrl(path).data.publicUrl;
+
+  if (!publicUrl) {
+    logAskStage('upload:public_url_missing', { bucket: 'ask-media' }, 'error');
+    throw new Error('Media upload finished, but no public media URL was returned.');
+  }
+
+  const mediaType = isVideo ? 'video' : 'image';
+  logAskStage('upload:done', { bucket: 'ask-media', type: mediaType });
+  return { url: publicUrl, type: mediaType };
 }
 
 /** Returns null when the request was cancelled or failed, so callers can keep what is already on screen. */
@@ -87,8 +255,19 @@ export async function fetchAsks(area: string, signal?: AbortSignal): Promise<Ask
   if (signal) q = q.abortSignal(signal);
   const { data, error } = await q;
   if (signal?.aborted) return null;
-  return error ? null : ((data as Ask[]) || []);
+  if (error) {
+    logAskStage('feed:fetch_error', { code: error.code ?? null, message: error.message }, 'warn');
+    return null;
+  }
+  return (data as Ask[]) || [];
 }
+
+export interface CreateAskDeps {
+  demo?: boolean;
+  cloudReady?: boolean;
+  rpc?: (fn: string, args: Record<string, any>) => Promise<{ error?: { code?: string; message?: string; details?: string; hint?: string } | null }>;
+}
+
 export async function createAsk(
   body: string,
   area: string,
@@ -96,15 +275,33 @@ export async function createAsk(
   media?: { url: string; type: 'image' | 'video' } | null,
   plan?: PlanLink | null,
   clientKey?: string,
-  place?: AskPlaceInput | null
+  place?: AskPlaceInput | null,
+  deps?: CreateAskDeps
 ): Promise<string | null> {
-  if (!media?.url) return 'Add a photo or video to post your rada.';
-  if (body.trim().length < 5) return 'Say a little more, at least a few words.';
   const cleanArea = (place?.district || area || place?.name || '').trim();
-  if (cleanArea.length < 2) return 'Pick a location from the list.';
-  if (expiresAt.getTime() < Date.now() + 5 * 60000) return 'Pick an expiry at least 5 minutes from now.';
-  if (isDemoMode()) { await demoCreateAsk(body, cleanArea, expiresAt, media, plan, place); return null; }
-  const { error } = await supabase.rpc('create_ask', {
+  const validationErr = validateAskInput({
+    body,
+    area: cleanArea,
+    expiresAt,
+    hasMedia: Boolean(media?.url),
+  });
+  if (validationErr) {
+    logAskStage('validate:rejected', { reason: validationErr }, 'warn');
+    return validationErr;
+  }
+
+  if (deps?.demo ?? isDemoMode()) {
+    await demoCreateAsk(body, cleanArea, expiresAt, media, plan, place);
+    logAskStage('rpc:create_ask:done', { outcome: 'demo' });
+    return null;
+  }
+
+  if (!(deps?.cloudReady ?? isCloudReady())) {
+    logAskStage('rpc:create_ask:error', { reason: 'cloud_not_configured' }, 'error');
+    return 'Could not post rada: cloud connection is not configured.';
+  }
+
+  const rpcPayload = {
     p_body: body,
     p_area: cleanArea,
     p_expires_at: expiresAt.toISOString(),
@@ -118,8 +315,37 @@ export async function createAsk(
     p_place_lat: place?.lat ?? null,
     p_place_lng: place?.lng ?? null,
     p_place_osm_id: place?.osm_id ?? null,
+  };
+
+  logAskStage('rpc:create_ask:start', {
+    hasMedia: Boolean(rpcPayload.p_media_url),
+    mediaType: rpcPayload.p_media_type,
+    areaLen: cleanArea.length,
+    hasPlan: Boolean(rpcPayload.p_plan_kind && rpcPayload.p_plan_ref),
+    hasPlace: Boolean(rpcPayload.p_place_name),
+    hasCoords: rpcPayload.p_place_lat != null && rpcPayload.p_place_lng != null,
+    osmIdType: rpcPayload.p_place_osm_id == null ? 'null' : typeof rpcPayload.p_place_osm_id,
+    hasClientKey: Boolean(rpcPayload.p_client_key),
   });
-  return error ? clean(error.message) : null;
+
+  try {
+    const rpc = deps?.rpc ?? ((fn: string, args: Record<string, any>) => supabase.rpc(fn, args));
+    const { error } = await rpc('create_ask', rpcPayload);
+    if (error) {
+      logAskStage('rpc:create_ask:error', {
+        code: error.code ?? null,
+        details: error.details ?? null,
+        hint: error.hint ?? null,
+        message: error.message ?? null,
+      }, 'error');
+      return formatCreateAskRpcError(error);
+    }
+    logAskStage('rpc:create_ask:done', { outcome: 'ok' });
+    return null;
+  } catch (err: any) {
+    logAskStage('rpc:create_ask:exception', { message: err?.message ?? String(err) }, 'error');
+    return clean(err?.message);
+  }
 }
 /** Searches events and spots a person can link to their ask. */
 export async function searchPlans(q: string): Promise<PlanHit[]> {

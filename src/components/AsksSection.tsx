@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BadgeCheck, Calendar, Flag, Heart, MapPin, Navigation, Plus, Reply, ShieldCheck, X } from 'lucide-react';
+import { BadgeCheck, Calendar, CheckCircle2, Flag, Heart, MapPin, Navigation, Plus, Reply, ShieldCheck, X } from 'lucide-react';
 import AskComposer from './AskComposer.tsx';
 import PullUpSheet from './PullUpSheet.tsx';
 import { NearYouControl } from './NearYouControl.tsx';
@@ -7,13 +7,14 @@ import { acceptReply, blockUser, closeAsk, declineReply, fetchAsks, fetchReplies
 import { resolveLocationTextCoords } from '../lib/geo.ts';
 import { formatKm, hasRealCoords, haversineKm, useNearYou } from '../lib/spotRanking.ts';
 import { buildGoogleMapsUrl } from '../lib/photon.ts';
+import type { ToastOptions } from './Toast.tsx';
 import type { UserProfile } from '../types.ts';
 
 const CARD = 'bg-white dark:bg-[#1C1A1E] border border-slate-200/80 dark:border-white/10';
 const REPORT_REASONS: [string, string][] = [['spam', 'Spam or selling'], ['harassment', 'Harassment'], ['unsafe_meetup', 'Unsafe plan'], ['inappropriate_content', 'Inappropriate photo or video'], ['fake_profile', 'Fake profile']];
 const THRESHOLD = 110;
 
-interface Props { signedIn: boolean; showToast: (m: string) => void; onNeedSignIn?: () => void; onChatOpened?: (chatId: string) => void; onViewUserProfile?: (profile: UserProfile) => void; spots?: any[]; events?: any[] }
+interface Props { signedIn: boolean; showToast: (m: string, options?: ToastOptions) => void; onNeedSignIn?: () => void; onChatOpened?: (chatId: string) => void; onViewUserProfile?: (profile: UserProfile) => void; spots?: any[]; events?: any[] }
 
 /** One swipeable card. Right = like, left = pass. Reply is a button. */
 const SwipeCard: React.FC<{ ask: Ask; distanceKm?: number | null; mapCoords?: { lat: number; lng: number } | null; top: boolean; depth: number; onSwipe: (dir: 'left' | 'right') => void; onReport: () => void; onOpenProfile?: () => void }> = ({ ask, distanceKm, mapCoords, top, depth, onSwipe, onReport, onOpenProfile }) => {
@@ -110,6 +111,7 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
   const [reporting, setReporting] = useState<Ask | null>(null);
 
   const [offline, setOffline] = useState(false);
+  const [postedNotice, setPostedNotice] = useState(false);
   const inflight = useRef<AbortController | null>(null);
   const feedEpochRef = useRef(0);
   const activeLikesRef = useRef<Set<string>>(new Set());
@@ -126,6 +128,7 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
   }, [area, signedIn]);
   useEffect(() => { const t = setTimeout(() => void load(), 350); return () => { clearTimeout(t); inflight.current?.abort(); }; }, [load]);
   useEffect(() => { if (!burst) return; const t = setTimeout(() => setBurst(0), 650); return () => clearTimeout(t); }, [burst]);
+  useEffect(() => { if (!postedNotice) return; const t = setTimeout(() => setPostedNotice(false), 6000); return () => clearTimeout(t); }, [postedNotice]);
   useEffect(() => { if (viewing) void fetchReplies(viewing).then(setReplies); }, [viewing]);
 
   const near = useNearYou();
@@ -192,15 +195,15 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
   const pulledUp = (a: Ask) => { drop(a.id); setPullingUp(null); };
   const accept = async (r: AskReply) => {
     const { chatId, error } = await acceptReply(r.id);
-    if (error || !chatId) return showToast(error || 'Could not open the chat.');
+    if (error || !chatId) return showToast(error || 'Could not open the chat.', { type: 'error' });
     showToast(`You let @${r.handle || 'them'} in. Chat opened.`); onChatOpened?.(chatId);
     setReplies((p) => p.map((x) => (x.id === r.id ? { ...x, status: 'accepted' } : x)));
   };
-  const decline = async (r: AskReply) => { const err = await declineReply(r.id); if (err) return showToast(err); setReplies((p) => p.map((x) => (x.id === r.id ? { ...x, status: 'declined' } : x))); };
-  const close = async (a: Ask) => { const err = await closeAsk(a.id); if (err) return showToast(err); showToast('Rada closed.'); void load(); };
+  const decline = async (r: AskReply) => { const err = await declineReply(r.id); if (err) return showToast(err, { type: 'error' }); setReplies((p) => p.map((x) => (x.id === r.id ? { ...x, status: 'declined' } : x))); };
+  const close = async (a: Ask) => { const err = await closeAsk(a.id); if (err) return showToast(err, { type: 'error' }); showToast('Rada closed.'); void load(); };
   const report = async (reason: string, alsoBlock: boolean) => {
     if (!reporting) return;
-    const err = await reportAsk(reporting, reason); if (err) return showToast(err);
+    const err = await reportAsk(reporting, reason); if (err) return showToast(err, { type: 'error' });
     if (alsoBlock) await blockUser(reporting.user_id);
     showToast(alsoBlock ? 'Reported and blocked. Thank you.' : 'Reported. Thank you.'); drop(reporting.id); setReporting(null);
   };
@@ -231,7 +234,31 @@ const AsksSection: React.FC<Props> = ({ signedIn, showToast, onNeedSignIn, onCha
         ))}
       </div>
       {view === 'swipe' && <NearYouControl />}
-      {composing && <AskComposer defaultArea={area} onClose={() => setComposing(false)} onPosted={() => { setComposing(false); void load(); }} showToast={showToast} spots={spots} events={events} />}
+      {composing && (
+        <AskComposer
+          defaultArea={area}
+          onClose={() => setComposing(false)}
+          onPosted={() => {
+            setComposing(false);
+            setView('mine');
+            setPostedNotice(true);
+            void load();
+          }}
+          showToast={showToast}
+          spots={spots}
+          events={events}
+        />
+      )}
+
+      {postedNotice && (
+        <div role="status" className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 px-3 py-2 text-[12px] font-semibold">
+          <span className="inline-flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>Posted to Rada! Your post is now in My posts.</span>
+          </span>
+          <button type="button" onClick={() => setPostedNotice(false)} aria-label="Dismiss" className="cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+        </div>
+      )}
 
       {offline && (
         <div className="flex items-center justify-between gap-2 rounded-2xl bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-200 px-3 py-2 text-[12px] font-semibold">
