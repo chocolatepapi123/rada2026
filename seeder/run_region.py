@@ -140,25 +140,16 @@ def regional_sb(method, path, json=None, prefer=None):
             and "limit=1" in path
         ):
             return _claim_own_anchor()
-        scoped = (
-            "resolve_status=eq.pending",
-            "resolve_status=eq.resolved&seed_status=in.(done,running)",
-            "resolve_status=eq.resolved&seed_status=eq.pending",
-            "seed_status=eq.pending&resolve_status=in.(pending,resolved)",
-            "select=spots_added&limit=1000",
-        )
-        if any(part in path for part in scoped) and "region=eq." not in path:
+        if "region=eq." not in path:
             path += f"&region=eq.{REGION}"
         rows = _original_sb(method, path, json=json, prefer=prefer)
         return _filter_region_rows(rows)
     if method == "PATCH" and path.startswith("seed_anchors?") and "region=eq." not in path:
         # Stale-running recovery and all anchor state changes stay within this region.
-        if "seed_status=eq.running" in path and "updated_at=lt." in path:
-            path += f"&region=eq.{REGION}"
-        elif path.startswith("seed_anchors?id=eq.") and not (isinstance(json, dict) and "region" in json):
+        if not (isinstance(json, dict) and "region" in json):
             path += f"&region=eq.{REGION}"
     if method == "PATCH" and path.startswith("seed_anchors?id=eq.") and isinstance(json, dict):
-        if json.get("seed_status") in {"pending", "done", "failed"}:
+        if json.get("seed_status") in {"pending", "done", "failed", "covered"}:
             json = {**json, "claimed_by": None, "claimed_at": None}
     return _original_sb(method, path, json=json, prefer=prefer)
 

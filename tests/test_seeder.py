@@ -1,8 +1,8 @@
 import csv
 import importlib.util
-import io
 import os
 import re
+import subprocess
 import sys
 import types
 import unittest
@@ -17,7 +17,15 @@ if str(SEEDER_DIR) not in sys.path:
 # Provide minimal offline stubs for third-party libraries if not installed in this sandbox.
 if "requests" not in sys.modules:
     req_stub = types.ModuleType("requests")
-    req_stub.RequestException = Exception
+
+    class _RequestException(Exception):
+        pass
+
+    class _Timeout(_RequestException):
+        pass
+
+    req_stub.RequestException = _RequestException
+    req_stub.Timeout = _Timeout
     req_stub.request = mock.MagicMock()
     req_stub.get = mock.MagicMock()
     sys.modules["requests"] = req_stub
@@ -34,23 +42,130 @@ class FakeS3:
         self.uploads.append(kwargs)
 
 
-def make_anchor(region="nairobi_west", institution="Test Campus", area="Westlands", radius_m=1500):
+def make_anchor(
+    aid="anchor-1",
+    region="nairobi_west",
+    institution="Test Campus",
+    area="Westlands",
+    radius_m=1500,
+    spots_added=0,
+    lat=-1.2647,
+    lng=36.8019,
+):
     return {
-        "id": "anchor-1",
+        "id": aid,
         "institution": institution,
         "area": area,
         "county": "Nairobi",
         "kind": "institution",
         "radius_m": radius_m,
-        "lat": -1.2647,
-        "lng": 36.8019,
+        "lat": lat,
+        "lng": lng,
         "region": region,
-        "spots_added": 0,
+        "spots_added": spots_added,
+        "resolve_status": "resolved",
+        "seed_status": "pending",
     }
 
 
 def make_ex():
     return {"hashes": set(), "pids": set(), "names": [], "skipped": set()}
+
+
+def _make_fake_sb(state):
+    """In-memory PostgREST simulator for seed_anchors / feature_switches / seed_runs workflow tests."""
+    anchors = state["anchors"]
+    switch = state.setdefault("switch", True)
+    runs = state.setdefault("runs", [])
+    patches = state.setdefault("patches", [])
+
+    def _match(row, path):
+        q = path.split("?", 1)[1] if "?" in path else ""
+        for part in q.split("&"):
+            if part.startswith("id=eq."):
+                if row.get("id") != part[6:]:
+                    return False
+            elif part.startswith("id=not.in.(") and part.endswith(")"):
+                excluded = set(part[11:-1].split(","))
+                if row.get("id") in excluded:
+                    return False
+            elif part.startswith("region=eq."):
+                if row.get("region") != part[10:]:
+                    return False
+            elif part.startswith("resolve_status=eq."):
+                if row.get("resolve_status") != part[18:]:
+                    return False
+            elif part == "resolve_status=in.(pending,resolved)":
+                if row.get("resolve_status") not in ("pending", "resolved"):
+                    return False
+            elif part.startswith("seed_status=eq."):
+                if row.get("seed_status") != part[15:]:
+                    return False
+            elif part == "seed_status=in.(done,running)":
+                if row.get("seed_status") not in ("done", "running"):
+                    return False
+            elif part == "spots_added=gt.0":
+                if not ((row.get("spots_added") or 0) > 0):
+                    return False
+            elif part == "spots_added=eq.0":
+                if (row.get("spots_added") or 0) != 0:
+                    return False
+        return True
+
+    def _sb(method, path, json=None, prefer=None):
+        m = method.upper()
+        if m == "GET" and path.startswith("feature_switches"):
+            return [{"enabled": switch}]
+        if m == "POST" and path.startswith("feature_switches"):
+            switch_val = bool(json[0]["enabled"])
+            state["switch"] = switch_val
+            return None
+        if m == "POST" and path == "seed_runs":
+            run = {"id": len(runs) + 1, **(json[0] if isinstance(json, list) and json else {})}
+            runs.append(run)
+            return [run]
+        if m == "PATCH" and path.startswith("seed_runs?"):
+            return None
+        if m == "GET" and path.startswith("seed_runs?"):
+            return []
+        if m == "GET" and path == "seed_anchors?select=spots_added&limit=1000":
+            return [{"spots_added": a.get("spots_added", 0)} for a in anchors]
+        if m == "GET" and path.startswith("seed_anchors?"):
+            matched = [dict(a) for a in anchors if _match(a, path)]
+            if "limit=1" in path:
+                return matched[:1]
+            return matched
+        if m == "POST" and path.startswith("seed_anchors?on_conflict=institution,area"):
+            rows = json if isinstance(json, list) else [json]
+            for incoming in rows:
+                existing = next(
+                    (a for a in anchors if a["institution"] == incoming["institution"] and a["area"] == incoming["area"]),
+                    None,
+                )
+                if existing:
+                    # Preserve seed_status, spots_added, resolve_status, coordinates, covered_by_anchor_id, note
+                    for k, v in incoming.items():
+                        existing[k] = v
+                else:
+                    anchors.append({
+                        "id": f"auto-{len(anchors) + 1}",
+                        "resolve_status": "pending",
+                        "seed_status": "pending",
+                        "spots_added": 0,
+                        **incoming,
+                    })
+            return None
+        if m == "PATCH" and path.startswith("seed_anchors?"):
+            patches.append((path, dict(json or {})))
+            for a in anchors:
+                if _match(a, path):
+                    a.update(json)
+            return None
+        if m == "GET" and (path.startswith("unclaimedspots") or path.startswith("seed_skipped") or path.startswith("photo_manifest")):
+            return []
+        return []
+
+    return _sb
 
 
 class TestRegionalMappingAndSQLRepair(unittest.TestCase):
@@ -85,7 +200,6 @@ class TestRegionalMappingAndSQLRepair(unittest.TestCase):
             elif county == "Nairobi":
                 self.assertIn(region, {"nairobi_west", "nairobi_north_east"})
 
-        # Verify SQL repair migration values match institutions.csv 1-to-1.
         sql_text = sql_path.read_text(encoding="utf-8")
         pairs = re.findall(
             r"\('((?:[^']|'')*)',\s*'((?:[^']|'')*)',\s*'([^']*)'\)",
@@ -98,6 +212,15 @@ class TestRegionalMappingAndSQLRepair(unittest.TestCase):
         self.assertEqual(len(sql_map), len(csv_map))
         self.assertEqual(sql_map, csv_map)
 
+    def test_status_integrity_migration_supports_covered_and_resets_unverified_done(self):
+        sql_path = ROOT / "supabase" / "migrations" / "20261211090000_seeder_status_integrity.sql"
+        self.assertTrue(sql_path.exists())
+        sql_text = sql_path.read_text(encoding="utf-8").lower()
+        self.assertIn("'covered'", sql_text)
+        self.assertIn("covered_by_anchor_id", sql_text)
+        self.assertIn("ilike 'covered by %'", sql_text)
+        self.assertIn("set seed_status = 'pending'", sql_text)
+
 
 class TestNormalizeGosom(unittest.TestCase):
     def test_normalize_handles_gosom_longtitude_web_site_and_categories_fallback(self):
@@ -105,7 +228,7 @@ class TestNormalizeGosom(unittest.TestCase):
             "place_id": "ChIJ123",
             "title": "Hidden Gem Cafe",
             "latitude": -1.265,
-            "longtitude": 36.802,  # gosom's actual JSON key spelling
+            "longtitude": 36.802,
             "category": "",
             "categories": ["Coffee shop", "Cafe"],
             "web_site": "https://example.co.ke",
@@ -151,6 +274,286 @@ class TestNormalizeGosom(unittest.TestCase):
         self.assertTrue(normed_link["permanentlyClosed"])
 
 
+class TestGeocodingStatusIntegrity(unittest.TestCase):
+    def test_geocoding_genuine_no_match_sets_unresolved_without_setting_seed_status_done(self):
+        anchor = make_anchor(aid="geo-1", institution="Unknown Place", area="CBD", lat=None, lng=None)
+        anchor["resolve_status"] = "pending"
+        state = {"anchors": [anchor]}
+        fake_sb = _make_fake_sb(state)
+
+        resp_200_empty = mock.MagicMock(status_code=200)
+        resp_200_empty.json.return_value = []
+
+        with (
+            mock.patch.object(seed, "sb", side_effect=fake_sb),
+            mock.patch.object(seed.requests, "get", return_value=resp_200_empty),
+            mock.patch.object(seed.time, "sleep"),
+        ):
+            seed.resolve_pending(10)
+
+        self.assertEqual(anchor["resolve_status"], "unresolved")
+        self.assertEqual(anchor["seed_status"], "pending")  # Must NOT be marked done
+
+    def test_geocoding_api_500_error_leaves_resolve_and_seed_pending_for_retry(self):
+        anchor = make_anchor(aid="geo-err", institution="Strathmore University", area="", lat=None, lng=None)
+        anchor["resolve_status"] = "pending"
+        state = {"anchors": [anchor]}
+        fake_sb = _make_fake_sb(state)
+
+        resp_503 = mock.MagicMock(status_code=503)
+        with (
+            mock.patch.object(seed, "sb", side_effect=fake_sb),
+            mock.patch.object(seed.requests, "get", return_value=resp_503),
+            mock.patch.object(seed.time, "sleep"),
+        ):
+            seed.resolve_pending(10)
+
+        self.assertEqual(anchor["resolve_status"], "pending")
+        self.assertEqual(anchor["seed_status"], "pending")
+        self.assertIn("503", anchor["note"])
+
+    def test_geocoding_rate_limit_429_and_timeout_leave_anchors_pending(self):
+        a1 = make_anchor(aid="geo-429", institution="Anchor 429", area="CBD", lat=None, lng=None)
+        a2 = make_anchor(aid="geo-to", institution="Anchor Timeout", area="CBD", lat=None, lng=None)
+        a1["resolve_status"] = "pending"
+        a2["resolve_status"] = "pending"
+        state = {"anchors": [a1, a2]}
+        fake_sb = _make_fake_sb(state)
+
+        resp_429 = mock.MagicMock(status_code=429)
+        with (
+            mock.patch.object(seed, "sb", side_effect=fake_sb),
+            mock.patch.object(seed.requests, "get", return_value=resp_429) as get_mock,
+            mock.patch.object(seed.time, "sleep"),
+        ):
+            seed.resolve_pending(10)
+
+        # Stops resolve pass after 429; both stay pending
+        self.assertEqual(get_mock.call_count, 1)
+        self.assertEqual(a1["resolve_status"], "pending")
+        self.assertEqual(a1["seed_status"], "pending")
+        self.assertEqual(a2["resolve_status"], "pending")
+
+        # Now test timeout specifically
+        state2 = {"anchors": [a2]}
+        fake_sb2 = _make_fake_sb(state2)
+        with (
+            mock.patch.object(seed, "sb", side_effect=fake_sb2),
+            mock.patch.object(seed.requests, "get", side_effect=seed.requests.Timeout("timed out")),
+            mock.patch.object(seed.time, "sleep"),
+        ):
+            seed.resolve_pending(10)
+
+        self.assertEqual(a2["resolve_status"], "pending")
+        self.assertEqual(a2["seed_status"], "pending")
+        self.assertIn("timeout", a2["note"].lower())
+
+
+class TestAnchorStatusLifecycleAndCaps(unittest.TestCase):
+    def setUp(self):
+        seed.STATS.update({k: 0 for k in seed.STATS})
+        seed.DAY_USED.update({"places": 0, "photos": 0})
+        seed.SEEDED_BASE["n"] = 0
+        seed.EMPTY.update({"n": 0, "ids": []})
+
+    def _run_main_with_state(self, state):
+        fake_sb = _make_fake_sb(state)
+        with (
+            mock.patch.object(seed, "sb", side_effect=fake_sb),
+            mock.patch.object(seed, "load_institutions"),
+            mock.patch.object(seed, "reset_stale"),
+            mock.patch.object(seed, "_face_models"),
+            mock.patch.object(seed, "resolve_pending"),
+            mock.patch.object(seed, "r2_client", return_value=FakeS3()),
+            mock.patch.object(seed, "SUPABASE_URL", "https://example.supabase.co"),
+            mock.patch.object(seed, "SERVICE_KEY", "svc-key"),
+            mock.patch.object(seed, "R2_ACCOUNT_ID", "acc"),
+            mock.patch.object(seed, "R2_KEY_ID", "kid"),
+            mock.patch.object(seed, "R2_SECRET", "sec"),
+            mock.patch.object(seed, "R2_PUBLIC_BASE", "https://cdn.example.com"),
+            mock.patch.object(seed, "time_ok", return_value=True),
+            mock.patch.object(seed.time, "sleep"),
+            mock.patch.object(sys, "argv", ["seed.py"]),
+        ):
+            return seed.main()
+
+    def test_scraper_timeout_leaves_anchor_pending_and_does_not_loop_in_same_run(self):
+        a = make_anchor(aid="to-1", institution="Timeout Campus")
+        state = {"anchors": [a]}
+        with (
+            mock.patch.object(seed.subprocess, "run", side_effect=subprocess.TimeoutExpired(cmd="docker", timeout=60)),
+            mock.patch.object(seed, "parse_results", return_value=[]),
+        ):
+            code = self._run_main_with_state(state)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(a["seed_status"], "pending")
+        self.assertIn("retryable", a["note"].lower())
+
+    def test_zero_eligible_candidates_does_not_mark_anchor_done(self):
+        a = make_anchor(aid="zero-1", institution="Unqualified Zone")
+        state = {"anchors": [a]}
+        # Scraper returns real places, but none qualify (e.g. unsupported categories)
+        scraped_raw = [
+            {"placeId": "p1", "title": "Equity Bank", "location": {"lat": -1.2647, "lng": 36.8019}, "categoryName": "Bank", "imageUrls": ["https://x/1", "https://x/2"]},
+            {"placeId": "p2", "title": "City Hospital", "location": {"lat": -1.2647, "lng": 36.8019}, "categoryName": "Hospital", "imageUrls": ["https://x/1", "https://x/2"]},
+        ]
+        with mock.patch.object(seed, "scrape_area", return_value=scraped_raw):
+            code = self._run_main_with_state(state)
+
+        self.assertEqual(code, 0)
+        self.assertNotEqual(a["seed_status"], "done")
+        self.assertEqual(a["seed_status"], "failed")
+        self.assertIn("0 eligible", a["note"])
+
+    def test_per_anchor_cap_interruption_leaves_anchor_pending_not_done(self):
+        a = make_anchor(aid="cap-anchor", institution="Busy Hub")
+        state = {"anchors": [a]}
+        candidates = [
+            {
+                "placeId": f"ChIJc{i}",
+                "title": f"Cafe {i}",
+                "location": {"lat": -1.2647, "lng": 36.8019},
+                "categoryName": "Cafe",
+                "imageUrls": ["https://img/1", "https://img/2"],
+            }
+            for i in range(4)
+        ]
+        with (
+            mock.patch.object(seed, "scrape_area", return_value=candidates),
+            mock.patch.object(seed, "add_spot", return_value=True) as add_mock,
+            mock.patch.object(seed, "MAX_SPOTS_PER_ANCHOR", 2),
+        ):
+            code = self._run_main_with_state(state)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(add_mock.call_count, 2)
+        self.assertEqual(a["spots_added"], 2)
+        self.assertEqual(a["seed_status"], "pending")  # Remaining candidates still unprocessed!
+        self.assertIn("per-anchor cap", a["note"])
+
+    def test_global_total_cap_interruption_leaves_anchor_pending_not_done(self):
+        a = make_anchor(aid="gcap-anchor", institution="Global Capped Hub")
+        state = {"anchors": [a]}
+        candidates = [
+            {
+                "placeId": f"ChIJg{i}",
+                "title": f"Spot {i}",
+                "location": {"lat": -1.2647, "lng": 36.8019},
+                "categoryName": "Restaurant",
+                "imageUrls": ["https://img/1", "https://img/2"],
+            }
+            for i in range(3)
+        ]
+
+        def fake_add(c, _a, _ex, _s3):
+            seed.STATS["spots_added"] += 1
+            return True
+
+        with (
+            mock.patch.object(seed, "scrape_area", return_value=candidates),
+            mock.patch.object(seed, "add_spot", side_effect=fake_add),
+            mock.patch.object(seed, "TOTAL_SPOT_CAP", 1),
+        ):
+            code = self._run_main_with_state(state)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(a["spots_added"], 1)
+        self.assertEqual(a["seed_status"], "pending")  # Candidate 2 & 3 never processed -> NOT done!
+        self.assertIn("total spot cap", a["note"])
+
+
+class TestCoverageHandlingAndWorkflowReruns(unittest.TestCase):
+    def setUp(self):
+        seed.STATS.update({k: 0 for k in seed.STATS})
+        seed.DAY_USED.update({"places": 0, "photos": 0})
+        seed.SEEDED_BASE["n"] = 0
+        seed.EMPTY.update({"n": 0, "ids": []})
+
+    def test_coverage_uses_explicit_covered_status_and_only_valid_completed_centers(self):
+        # Pending large center (spots_added=0) and running center MUST NOT cover smaller anchors.
+        pending_zone = make_anchor(
+            aid="pending-big",
+            institution="Karen Pending",
+            area="Karen",
+            radius_m=3000,
+            spots_added=0,
+            lat=-1.3192,
+            lng=36.7063,
+        )
+        running_zone = make_anchor(aid="running-big", institution="Westlands Running", radius_m=3000, spots_added=20)
+        running_zone["seed_status"] = "running"
+        zero_done = make_anchor(aid="zero-done", institution="Zero Done", radius_m=3000, spots_added=0)
+        zero_done["seed_status"] = "done"
+
+        small_campus = make_anchor(aid="small-1", institution="Graffins Westlands", radius_m=1500, spots_added=0)
+        state = {"anchors": [pending_zone, running_zone, zero_done, small_campus]}
+        fake_sb = _make_fake_sb(state)
+
+        with mock.patch.object(seed, "sb", side_effect=fake_sb):
+            seed.cluster()
+
+        # None of pending/running/0-spot-done may cover small-1
+        self.assertEqual(small_campus["seed_status"], "pending")
+
+        # Once a genuine center completes (seed_status='done', spots_added > 0), cluster marks small-1 as 'covered'
+        completed_center = make_anchor(aid="done-big", institution="Westlands", radius_m=2500, spots_added=35)
+        completed_center["seed_status"] = "done"
+        state["anchors"].append(completed_center)
+
+        with mock.patch.object(seed, "sb", side_effect=fake_sb):
+            seed.cluster()
+            # Re-check pending_work(): covered anchor must NOT be selected again
+            has_pending = seed.pending_work()
+
+        self.assertEqual(small_campus["seed_status"], "covered")
+        self.assertEqual(small_campus["covered_by_anchor_id"], "done-big")
+        self.assertEqual(small_campus["note"], "covered by Westlands")
+        # Pending Karen zone is still pending, while covered small_campus is excluded
+        self.assertTrue(has_pending)
+        state["anchors"].remove(pending_zone)
+        with mock.patch.object(seed, "sb", side_effect=fake_sb):
+            self.assertFalse(seed.pending_work())
+
+    def test_rerun_workflow_preserves_completed_and_covered_work(self):
+        done_anchor = make_anchor(aid="done-1", institution="Machakos Town", area="Machakos", region="machakos", radius_m=3100, spots_added=28)
+        done_anchor["seed_status"] = "done"
+        done_anchor["lat"] = -1.5177
+        done_anchor["lng"] = 37.2634
+        covered_anchor = make_anchor(aid="cov-1", institution="Machakos Sub", area="Machakos", region="machakos", radius_m=1200, spots_added=0)
+        covered_anchor["seed_status"] = "covered"
+        covered_anchor["covered_by_anchor_id"] = "done-1"
+
+        state = {"anchors": [done_anchor, covered_anchor]}
+        fake_sb = _make_fake_sb(state)
+
+        with (
+            mock.patch.object(seed, "sb", side_effect=fake_sb),
+            mock.patch.object(seed, "load_institutions"),
+            mock.patch.object(seed, "reset_stale"),
+            mock.patch.object(seed, "resolve_pending"),
+            mock.patch.object(seed, "_face_models"),
+            mock.patch.object(seed, "r2_client", return_value=FakeS3()),
+            mock.patch.object(seed, "scrape_area") as scrape_mock,
+            mock.patch.object(seed.time, "sleep"),
+            mock.patch.object(seed, "SUPABASE_URL", "https://example.supabase.co"),
+            mock.patch.object(seed, "SERVICE_KEY", "svc-key"),
+            mock.patch.object(seed, "R2_ACCOUNT_ID", "acc"),
+            mock.patch.object(seed, "R2_KEY_ID", "kid"),
+            mock.patch.object(seed, "R2_SECRET", "sec"),
+            mock.patch.object(seed, "R2_PUBLIC_BASE", "https://cdn.example.com"),
+            mock.patch.object(sys, "argv", ["seed.py"]),
+        ):
+            code = seed.main()
+
+        self.assertEqual(code, 0)
+        scrape_mock.assert_not_called()
+        self.assertEqual(done_anchor["seed_status"], "done")
+        self.assertEqual(done_anchor["spots_added"], 28)
+        self.assertEqual(covered_anchor["seed_status"], "covered")
+        self.assertEqual(covered_anchor["covered_by_anchor_id"], "done-1")
+
+
 class TestEligibilityCategoriesAndDiagnostics(unittest.TestCase):
     def test_zero_rating_and_zero_reviews_still_qualify(self):
         a = make_anchor()
@@ -173,7 +576,7 @@ class TestEligibilityCategoriesAndDiagnostics(unittest.TestCase):
         cand = seed.evaluate(item, a, ex, rejects=rejects)
         self.assertIsNotNone(cand)
         self.assertEqual(cand["cats"], ["Nyama Choma & Grills", "Restaurants", "Rooftops"])
-        self.assertEqual(cand["score"], 2)  # image count only, no rating bias
+        self.assertEqual(cand["score"], 2)
         self.assertEqual(sum(rejects.values()), 0)
 
     def test_category_exclusions_and_group_filtering(self):
@@ -256,7 +659,7 @@ class TestEligibilityCategoriesAndDiagnostics(unittest.TestCase):
             mock.patch.object(seed, "photos_ok", return_value=True),
             mock.patch.object(seed, "time_ok", return_value=True),
         ):
-            added, finished, scraped = seed.seed_anchor(a, ex, s3)
+            added, finished, scraped, _ = seed.seed_anchor(a, ex, s3)
         self.assertEqual((added, finished, scraped), (1, True, 2))
         self.assertEqual(add_mock.call_count, 1)
 
@@ -290,20 +693,17 @@ class TestPhotoQualityAndGlobalDuplicates(unittest.TestCase):
         pil_mod.Image = image_mod
 
         with mock.patch.dict(sys.modules, {"PIL": pil_mod, "PIL.Image": image_mod}):
-            # Too small (< 500px) -> photos_other
             image_mod.open = lambda _bio: FakePILImage((400, 400))
             data, rej, _ = seed.process_image(b"small")
             self.assertIsNone(data)
             self.assertEqual(rej, "photos_other")
 
-            # Blank / flat image -> photos_blank
             image_mod.open = lambda _bio: FakePILImage((800, 800))
             with mock.patch.object(seed, "is_blank", return_value=True):
                 data, rej, _ = seed.process_image(b"blank")
             self.assertIsNone(data)
             self.assertEqual(rej, "photos_blank")
 
-            # Face detected -> photos_face
             with (
                 mock.patch.object(seed, "is_blank", return_value=False),
                 mock.patch.object(seed, "has_face", return_value=True),
@@ -312,7 +712,6 @@ class TestPhotoQualityAndGlobalDuplicates(unittest.TestCase):
             self.assertIsNone(data)
             self.assertEqual(rej, "photos_face")
 
-            # Too light WebP (< MIN_WEBP_BYTES) -> photos_blank
             image_mod.open = lambda _bio: FakePILImage((800, 800), webp_size=2000)
             with (
                 mock.patch.object(seed, "is_blank", return_value=False),
@@ -323,7 +722,6 @@ class TestPhotoQualityAndGlobalDuplicates(unittest.TestCase):
             self.assertIsNone(data)
             self.assertEqual(rej, "photos_blank")
 
-            # Clean real photo -> webp bytes + hash
             image_mod.open = lambda _bio: FakePILImage((1200, 900), webp_size=24000)
             with (
                 mock.patch.object(seed, "is_blank", return_value=False),
@@ -424,7 +822,6 @@ class TestPhotoQualityAndGlobalDuplicates(unittest.TestCase):
         self.assertIn("ChIJblankonly", ex["skipped"])
         self.assertEqual(sb_calls[0][1], "seed_skipped?on_conflict=place_id")
 
-        # Quota exhaustion mid-spot must NOT blacklist the place.
         ex2 = make_ex()
         sb_calls2 = []
         cand2 = {**cand, "pid": "ChIJquotastop"}
@@ -489,13 +886,25 @@ class TestRegionalExecutionAndQuotas(unittest.TestCase):
             {"Syokimau", "Athi River Town", "Mlolongo", "Machakos Town"},
         )
 
-        # Attempting to upsert a Nairobi anchor under machakos must fail loudly.
         with self.assertRaises(seed.Fatal):
             mod.regional_sb(
                 "POST",
                 "seed_anchors?on_conflict=institution,area",
                 json=[{"institution": "Strathmore University", "area": "", "region": "machakos"}],
             )
+
+    def test_regional_get_and_patch_isolation_across_queries(self):
+        mod, recorded = self._load_run_region("kiambu")
+        mod.regional_sb("GET", "seed_anchors?resolve_status=eq.resolved&seed_status=eq.done&spots_added=gt.0&select=id,lat,lng,institution,area,radius_m")
+        mod.regional_sb("PATCH", "seed_anchors?id=eq.abc-123", json={"seed_status": "covered", "covered_by_anchor_id": "center-1"})
+
+        get_call = [c for c in recorded if c[0] == "GET"][0]
+        self.assertIn("region=eq.kiambu", get_call[1])
+
+        patch_call = [c for c in recorded if c[0] == "PATCH"][0]
+        self.assertIn("region=eq.kiambu", patch_call[1])
+        self.assertIsNone(patch_call[2]["claimed_by"])
+        self.assertIsNone(patch_call[2]["claimed_at"])
 
     def test_claim_recovers_misassigned_anchor_without_scraping(self):
         mod, recorded = self._load_run_region("machakos")
@@ -549,17 +958,14 @@ class TestRegionalExecutionAndQuotas(unittest.TestCase):
         res_ok = chain_check_region.check_region("kiambu", make_get(), env=env)
         self.assertTrue(res_ok["chain"])
 
-        # Regional spot cap reached (1000 of 1000) stops chaining even when anchors remain.
         res_spot_cap = chain_check_region.check_region("nairobi_west", make_get(spots=1000), env=env)
         self.assertFalse(res_spot_cap["chain"])
 
-        # Legacy usage apportioned / 5 pushes region over 800 place cap -> stops chaining.
         res_legacy_cap = chain_check_region.check_region(
             "kajiado", make_get(places=600, legacy_places=100), env=env
         )
         self.assertFalse(res_legacy_cap["chain"])
 
-        # Kill switch off -> stops chaining.
         res_off = chain_check_region.check_region("machakos", make_get(enabled=False), env=env)
         self.assertFalse(res_off["chain"])
 
@@ -592,7 +998,6 @@ class TestRegionalExecutionAndQuotas(unittest.TestCase):
             sys.argv = ["seed.py"]
             code = seed.main()
         self.assertEqual(code, 0)
-        # Switch was NOT turned off for other regions.
         self.assertFalse(any(c[1].startswith("feature_switches") and c[0] == "POST" for c in recorded))
 
 

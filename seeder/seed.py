@@ -208,6 +208,14 @@ class StopRun(Exception):
     """Time budget or daily cap reached mid-anchor; the anchor resumes next run."""
 
 
+class NominatimTransientError(Exception):
+    """Temporary geocoding failure (timeout, 429 rate limit, 5xx, network or parse error)."""
+
+
+class RetryableAnchorError(Exception):
+    """Temporary anchor processing error (scraper timeout, transient scrape error); keep pending."""
+
+
 def log(*a):
     print(*a, flush=True)
 
@@ -381,14 +389,14 @@ def gmaps_scrape(queries, lat, lng, radius_m):
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=GMAPS_TIMEOUT_MIN * 60)
         except FileNotFoundError:
             raise Fatal("docker is not available on this runner")
-        except subprocess.TimeoutExpired:
-            raise RuntimeError(f"scraper exceeded {GMAPS_TIMEOUT_MIN} min")
+        except subprocess.TimeoutExpired as e:
+            raise RetryableAnchorError(f"scraper exceeded {GMAPS_TIMEOUT_MIN} min") from e
         items = parse_results(os.path.join(work, "results.json"))
         if r.returncode != 0 and not items:
             tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-12:])
             if "Unable to find image" in tail or "pull access denied" in tail or "invalid reference" in tail:
                 raise Fatal("could not pull the scraper image: " + tail[-300:])
-            raise RuntimeError(f"scraper exit {r.returncode}: {tail[-300:]}")
+            raise RetryableAnchorError(f"scraper exit {r.returncode}: {tail[-300:]}")
         return items
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -696,34 +704,67 @@ def in_bbox(lat, lng):
 
 
 def nominatim_search(q):
-    r = requests.get(
-        "https://nominatim.openstreetmap.org/search",
-        params={"q": q, "format": "jsonv2", "limit": 5, "countrycodes": "ke",
-                "viewbox": f"{BBOX[2]},{BBOX[1]},{BBOX[3]},{BBOX[0]}", "bounded": 1},
-        headers={"User-Agent": NOMINATIM_UA}, timeout=30,
-    )
+    req_exc = getattr(requests, "RequestException", Exception)
+    timeout_exc = getattr(requests, "Timeout", TimeoutError)
+    try:
+        r = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": q, "format": "jsonv2", "limit": 5, "countrycodes": "ke",
+                    "viewbox": f"{BBOX[2]},{BBOX[1]},{BBOX[3]},{BBOX[0]}", "bounded": 1},
+            headers={"User-Agent": NOMINATIM_UA}, timeout=30,
+        )
+    except timeout_exc as e:
+        raise NominatimTransientError(f"nominatim timeout: {e}") from e
+    except req_exc as e:
+        raise NominatimTransientError(f"nominatim request failed: {e}") from e
     time.sleep(1.1)  # Nominatim policy: max 1 request per second
     if r.status_code == 429:
         time.sleep(30)
-        return []
+        raise NominatimTransientError("nominatim rate limit (429)")
     if r.status_code != 200:
-        return []
-    return r.json()
+        raise NominatimTransientError(f"nominatim HTTP {r.status_code}")
+    try:
+        data = r.json()
+    except ValueError as e:
+        raise NominatimTransientError(f"nominatim invalid JSON: {e}") from e
+    if not isinstance(data, list):
+        raise NominatimTransientError("nominatim unexpected JSON payload")
+    return data
 
 
 def resolve_pending(limit):
     rows = sb("GET", f"seed_anchors?resolve_status=eq.pending&select=*&order=institution.asc&limit={limit}")
-    ok = bad = 0
+    ok = bad = transient_errors = 0
     for r in rows:
         place_hint = r.get("area") or r.get("county") or ""
-        results = nominatim_search(f"{r['institution']}, {place_hint}, Kenya".replace(" ,", ","))
-        if not results and place_hint:
-            results = nominatim_search(f"{r['institution']}, Kenya")
+        try:
+            results = nominatim_search(f"{r['institution']}, {place_hint}, Kenya".replace(" ,", ","))
+            if not results and place_hint:
+                results = nominatim_search(f"{r['institution']}, Kenya")
+        except NominatimTransientError as e:
+            transient_errors += 1
+            log(f"resolve transient error for {r['institution']!r}: {e}")
+            sb(
+                "PATCH",
+                f"seed_anchors?id=eq.{r['id']}",
+                json={
+                    "resolve_status": "pending",
+                    "seed_status": "pending",
+                    "note": f"geocoding retry needed: {e}"[:200],
+                    "updated_at": now_iso(),
+                },
+                prefer="return=minimal",
+            )
+            if "429" in str(e):
+                log("nominatim rate limit hit; stopping resolve_pending pass cleanly")
+                break
+            continue
+
         pick = None
         for p in results:
             try:
                 lat, lng = float(p["lat"]), float(p["lon"])
-            except (KeyError, ValueError):
+            except (KeyError, ValueError, TypeError):
                 continue
             if not in_bbox(lat, lng):
                 continue
@@ -732,54 +773,86 @@ def resolve_pending(limit):
                 break
         if pick:
             p, lat, lng = pick
-            patch = {"lat": lat, "lng": lng, "place_id": f"osm:{p.get('osm_type', '')}{p.get('osm_id', '')}",
-                     "resolved_name": (p.get("display_name") or "")[:200],
-                     "resolve_status": "resolved", "updated_at": now_iso()}
+            patch = {
+                "lat": lat,
+                "lng": lng,
+                "place_id": f"osm:{p.get('osm_type', '')}{p.get('osm_id', '')}",
+                "resolved_name": (p.get("display_name") or "")[:200],
+                "resolve_status": "resolved",
+                "seed_status": "pending",
+                "updated_at": now_iso(),
+            }
             ok += 1
         else:
             top = (results[0].get("display_name") if results else None) or "no result"
-            patch = {"resolve_status": "unresolved", "seed_status": "done",
-                     "note": f"no confident match (top result: {top[:120]})", "updated_at": now_iso()}
+            patch = {
+                "resolve_status": "unresolved",
+                "seed_status": "pending",
+                "note": f"no confident match (top result: {top[:120]})",
+                "updated_at": now_iso(),
+            }
             bad += 1
         sb("PATCH", f"seed_anchors?id=eq.{r['id']}", json=patch, prefer="return=minimal")
-    log(f"resolve: {ok} resolved, {bad} unresolved")
+    log(f"resolve: {ok} resolved, {bad} unresolved, {transient_errors} transient errors")
 
 
 def plan_clusters(centers, pending):
-    """centers: [(lat,lng,label,radius_m)] already being covered. pending: [{id,lat,lng,institution,radius_m}],
-    biggest first. An anchor is covered if it sits well inside a center's circle (within 40% of its
-    radius) or its whole circle fits inside. Returns [(anchor_id, covered_by_label)]."""
-    centers = list(centers)
+    """centers: [(id, lat, lng, label, radius_m)] of ALREADY PROCESSED valid centers
+    (resolve_status='resolved', seed_status='done', spots_added > 0).
+    pending: [{id, lat, lng, institution, radius_m}].
+    An anchor is covered if it sits well inside a valid processed center's circle (within 40%
+    of its radius) or its whole circle fits inside. Pending anchors are NEVER promoted to
+    coverage centers before they have actually completed with spots_added > 0.
+    Returns [(anchor_id, center_id, covered_by_label)]."""
+    valid_centers = list(centers)
     covered = []
     for a in pending:
+        if a.get("lat") is None or a.get("lng") is None:
+            continue
         ar = a.get("radius_m") or 1500
         hit = None
-        for c in centers:
-            d = haversine(c[0], c[1], a["lat"], a["lng"])
-            if d <= 0.4 * c[3] or d + ar <= c[3]:
+        for c in valid_centers:
+            cid, clat, clng, clabel, cr = c
+            d = haversine(clat, clng, a["lat"], a["lng"])
+            if d <= 0.4 * cr or d + ar <= cr:
                 hit = c
                 break
         if hit:
-            covered.append((a["id"], hit[2]))
-        else:
-            centers.append((a["lat"], a["lng"], a["institution"], ar))
+            covered.append((a["id"], hit[0], hit[3]))
     return covered
 
 
 def cluster():
-    done = sb("GET", "seed_anchors?resolve_status=eq.resolved&seed_status=in.(done,running)"
-                     "&spots_added=gt.0&select=lat,lng,institution,area,radius_m")
-    centers = [(d["lat"], d["lng"], d["institution"], d.get("radius_m") or 1500)
-               for d in done if d.get("lat") is not None]
-    pending = sb("GET", "seed_anchors?resolve_status=eq.resolved&seed_status=eq.pending"
-                        "&spots_added=eq.0&select=id,lat,lng,institution,area,radius_m"
-                        "&order=radius_m.desc,institution.asc")
+    done = sb(
+        "GET",
+        "seed_anchors?resolve_status=eq.resolved&seed_status=eq.done"
+        "&spots_added=gt.0&select=id,lat,lng,institution,area,radius_m",
+    )
+    centers = [
+        (d["id"], d["lat"], d["lng"], d["institution"], d.get("radius_m") or 1500)
+        for d in done
+        if d.get("lat") is not None and d.get("lng") is not None and (d.get("spots_added") or 0) > 0
+    ]
+    pending = sb(
+        "GET",
+        "seed_anchors?resolve_status=eq.resolved&seed_status=eq.pending"
+        "&spots_added=eq.0&select=id,lat,lng,institution,area,radius_m"
+        "&order=radius_m.desc,institution.asc",
+    )
     covered = plan_clusters(centers, pending)
-    for aid, label in covered:
-        sb("PATCH", f"seed_anchors?id=eq.{aid}",
-           json={"seed_status": "done", "note": f"covered by {label}", "updated_at": now_iso()},
-           prefer="return=minimal")
-    log(f"cluster: {len(covered)} anchors merged into larger nearby areas")
+    for aid, cid, label in covered:
+        sb(
+            "PATCH",
+            f"seed_anchors?id=eq.{aid}",
+            json={
+                "seed_status": "covered",
+                "covered_by_anchor_id": cid,
+                "note": f"covered by {label}",
+                "updated_at": now_iso(),
+            },
+            prefer="return=minimal",
+        )
+    log(f"cluster: {len(covered)} anchors marked covered by processed nearby centers")
 
 
 # --------------------------------------------------------------------------- seeding
@@ -966,9 +1039,11 @@ def interleave_by_category(ranked):
 
 
 def seed_anchor(a, ex, s3):
-    """Returns (spots_added, finished, scraped). finished=False means time/caps ran out mid-way."""
+    """Returns (spots_added, finished, scraped, detail_note).
+    finished=False means time, quotas, per-anchor cap, or global spot cap interrupted before
+    all eligible candidates could be processed; the anchor must stay pending/retryable."""
     if not places_ok() or not time_ok():
-        return 0, False, 0
+        return 0, False, 0, "paused before scrape due to quota or time budget"
     items = scrape_area(a)
     rejects = new_rejection_counts()
     candidates = [e for e in (evaluate(i, a, ex, rejects=rejects) for i in items) if e]
@@ -983,14 +1058,22 @@ def seed_anchor(a, ex, s3):
     rej_summary = ", ".join(f"{k}={v}" for k, v in rejects.items() if v) or "none"
     log(f"  radius {int(a.get('radius_m') or 0)} m: scraped {len(items)} places, {len(ranked)} new candidates (rejected: {rej_summary})")
     added = 0
-    for c in ranked:
-        if added >= MAX_SPOTS_PER_ANCHOR or total_cap_reached():
-            break
+    for idx, c in enumerate(ranked):
+        if added >= MAX_SPOTS_PER_ANCHOR:
+            return added, False, len(items), f"paused at per-anchor cap ({added}/{MAX_SPOTS_PER_ANCHOR}; {len(ranked) - idx} candidates remaining)"
+        if total_cap_reached():
+            return added, False, len(items), f"paused at total spot cap ({TOTAL_SPOT_CAP}; {len(ranked) - idx} candidates remaining)"
         if not time_ok() or not photos_ok():
-            return added, False, len(items)
+            return added, False, len(items), f"paused on time or photo quota ({len(ranked) - idx} candidates remaining)"
         if add_spot(c, a, ex, s3):
             added += 1
-    return added, True, len(items)
+        elif not time_ok() or not photos_ok():
+            return added, False, len(items), "paused mid-spot on time or photo quota"
+    if len(items) > 0 and added == 0:
+        if len(ranked) == 0:
+            return 0, True, len(items), f"scraped {len(items)} places with 0 eligible candidates ({rej_summary})"
+        return 0, True, len(items), f"scraped {len(items)} places, {len(ranked)} candidates, added 0 spots after photo checks"
+    return added, True, len(items), ""
 
 
 def pending_work():
@@ -1086,19 +1169,34 @@ def main():
         ex = load_existing()
         s3 = r2_client()
 
+        deferred_ids = set()
         while time_ok() and caps_ok() and switch_enabled() and not total_cap_reached():
+            excl = ""
+            if deferred_ids and not os.environ.get("RADAA_REGION"):
+                excl = "&id=not.in.(" + ",".join(sorted(deferred_ids)) + ")"
             rows = sb("GET", "seed_anchors?resolve_status=eq.resolved&seed_status=eq.pending"
-                             "&select=*&order=kind.asc,radius_m.desc,institution.asc&limit=1")
+                             f"{excl}&select=*&order=kind.asc,radius_m.desc,institution.asc&limit=1")
             if not rows:
                 break
             a = rows[0]
+            if a["id"] in deferred_ids:
+                sb("PATCH", f"seed_anchors?id=eq.{a['id']}",
+                   json={"seed_status": "pending", "updated_at": now_iso()}, prefer="return=minimal")
+                break
             log(f"anchor [{a.get('kind')}]: {a['institution']} ({a.get('area') or a.get('county')})")
             sb("PATCH", f"seed_anchors?id=eq.{a['id']}",
                json={"seed_status": "running", "updated_at": now_iso()}, prefer="return=minimal")
             try:
-                added, finished, scraped = seed_anchor(a, ex, s3)
+                added, finished, scraped, detail_note = seed_anchor(a, ex, s3)
             except Fatal:
                 raise
+            except RetryableAnchorError as e:
+                deferred_ids.add(a["id"])
+                sb("PATCH", f"seed_anchors?id=eq.{a['id']}",
+                   json={"seed_status": "pending", "note": f"retryable: {e}"[:300], "updated_at": now_iso()},
+                   prefer="return=minimal")
+                log(f"  RETRYABLE: {e}")
+                continue
             except Exception as e:  # noqa: BLE001
                 sb("PATCH", f"seed_anchors?id=eq.{a['id']}",
                    json={"seed_status": "failed", "note": str(e)[:300], "updated_at": now_iso()},
@@ -1126,12 +1224,26 @@ def main():
                 EMPTY["n"] = 0
                 EMPTY["ids"] = []
             total = (a.get("spots_added") or 0) + added
-            sb("PATCH", f"seed_anchors?id=eq.{a['id']}",
-               json={"seed_status": "done" if finished else "pending", "spots_added": total,
-                     "updated_at": now_iso()}, prefer="return=minimal")
-            if finished:
+            if not finished:
+                next_status = "pending"
+                status_note = detail_note or "paused before completing all candidates"
+                deferred_ids.add(a["id"])
+            elif scraped > 0 and added == 0 and total == 0:
+                # Scraper returned places but zero eligible spots were added; do not mark as done.
+                next_status = "failed"
+                status_note = detail_note or f"scraped {scraped} places but added 0 eligible spots"
+            else:
+                next_status = "done"
+                status_note = detail_note or (a.get("note") if total > 0 else "")
+            patch = {"seed_status": next_status, "spots_added": total, "updated_at": now_iso()}
+            if status_note:
+                patch["note"] = status_note[:300]
+            sb("PATCH", f"seed_anchors?id=eq.{a['id']}", json=patch, prefer="return=minimal")
+            if next_status == "done":
                 STATS["anchors_done"] += 1
-            log(f"  +{added} spots ({'done' if finished else 'paused, will resume'})")
+                if total > 0:
+                    cluster()
+            log(f"  +{added} spots ({next_status}{': ' + status_note if status_note and next_status != 'done' else ''})")
             if not finished and not caps_ok():
                 break
             time.sleep(10)  # be gentle with Google between areas
