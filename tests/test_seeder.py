@@ -78,6 +78,17 @@ def _make_fake_sb(state):
     switch = state.setdefault("switch", True)
     runs = state.setdefault("runs", [])
     patches = state.setdefault("patches", [])
+    gets = state.setdefault("gets", [])
+
+    def _project(row, path):
+        q = path.split("?", 1)[1] if "?" in path else ""
+        for part in q.split("&"):
+            if part.startswith("select="):
+                cols = part[7:]
+                if cols and cols != "*":
+                    wanted = [c.strip() for c in cols.split(",") if c.strip()]
+                    return {k: row[k] for k in wanted if k in row}
+        return dict(row)
 
     def _match(row, path):
         q = path.split("?", 1)[1] if "?" in path else ""
@@ -114,6 +125,8 @@ def _make_fake_sb(state):
 
     def _sb(method, path, json=None, prefer=None):
         m = method.upper()
+        if m == "GET":
+            gets.append(path)
         if m == "GET" and path.startswith("feature_switches"):
             return [{"enabled": switch}]
         if m == "POST" and path.startswith("feature_switches"):
@@ -131,7 +144,7 @@ def _make_fake_sb(state):
         if m == "GET" and path == "seed_anchors?select=spots_added&limit=1000":
             return [{"spots_added": a.get("spots_added", 0)} for a in anchors]
         if m == "GET" and path.startswith("seed_anchors?"):
-            matched = [dict(a) for a in anchors if _match(a, path)]
+            matched = [_project(a, path) for a in anchors if _match(a, path)]
             if "limit=1" in path:
                 return matched[:1]
             return matched
@@ -514,6 +527,54 @@ class TestCoverageHandlingAndWorkflowReruns(unittest.TestCase):
         state["anchors"].remove(pending_zone)
         with mock.patch.object(seed, "sb", side_effect=fake_sb):
             self.assertFalse(seed.pending_work())
+
+    def test_cluster_query_selects_spots_added_and_enforces_positive_spots_center(self):
+        zero_done = make_anchor(aid="zero-center", institution="Empty Center", radius_m=3000, spots_added=0)
+        zero_done["seed_status"] = "done"
+        valid_done = make_anchor(aid="valid-center", institution="Westlands Valid", radius_m=2500, spots_added=12)
+        valid_done["seed_status"] = "done"
+        nearby_pending = make_anchor(aid="nearby-1", institution="Nearby College", radius_m=1200, spots_added=0)
+
+        # Simulate PostgREST returning only requested select= fields, even if a 0-spot row slipped into centers query.
+        gets = []
+
+        def strict_select_sb(method, path, json=None, prefer=None):
+            if method == "GET":
+                gets.append(path)
+                cols = []
+                for part in (path.split("?", 1)[1] if "?" in path else "").split("&"):
+                    if part.startswith("select="):
+                        cols = [c.strip() for c in part[7:].split(",") if c.strip()]
+                if "seed_status=eq.done" in path:
+                    rows = [zero_done, valid_done]
+                    return [{k: r[k] for k in cols if k in r} for r in rows]
+                if "seed_status=eq.pending" in path:
+                    rows = [nearby_pending]
+                    return [{k: r[k] for k in cols if k in r} for r in rows]
+            if method == "PATCH" and path == f"seed_anchors?id=eq.{nearby_pending['id']}":
+                nearby_pending.update(json)
+            return None
+
+        # First verify only the zero-spot center cannot cover nearby_pending even if returned by the query.
+        with mock.patch.object(seed, "sb", side_effect=strict_select_sb):
+            valid_done["spots_added"] = 0
+            seed.cluster()
+        self.assertEqual(nearby_pending["seed_status"], "pending")
+        self.assertIsNone(nearby_pending.get("covered_by_anchor_id"))
+
+        # Check the completed-centers query explicitly requested spots_added in select=...
+        center_queries = [q for q in gets if "seed_status=eq.done" in q]
+        self.assertTrue(center_queries)
+        select_part = next(p[7:] for p in center_queries[0].split("&") if p.startswith("select="))
+        self.assertIn("spots_added", select_part.split(","))
+
+        # Now set spots_added > 0 on valid_done; strict select= returns spots_added so coverage succeeds.
+        valid_done["spots_added"] = 12
+        with mock.patch.object(seed, "sb", side_effect=strict_select_sb):
+            seed.cluster()
+        self.assertEqual(nearby_pending["seed_status"], "covered")
+        self.assertEqual(nearby_pending["covered_by_anchor_id"], "valid-center")
+        self.assertEqual(nearby_pending["note"], "covered by Westlands Valid")
 
     def test_rerun_workflow_preserves_completed_and_covered_work(self):
         done_anchor = make_anchor(aid="done-1", institution="Machakos Town", area="Machakos", region="machakos", radius_m=3100, spots_added=28)

@@ -826,7 +826,7 @@ def cluster():
     done = sb(
         "GET",
         "seed_anchors?resolve_status=eq.resolved&seed_status=eq.done"
-        "&spots_added=gt.0&select=id,lat,lng,institution,area,radius_m",
+        "&spots_added=gt.0&select=id,lat,lng,institution,area,radius_m,spots_added",
     )
     centers = [
         (d["id"], d["lat"], d["lng"], d["institution"], d.get("radius_m") or 1500)
