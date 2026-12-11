@@ -28,10 +28,10 @@ import {
   isSupabaseConfigured,
   consumeOAuthUrlError,
   hasOAuthCallbackInUrl,
-  readPendingGoogleConsent,
   clearPendingGoogleConsent,
-  isNewGoogleRegistration,
-  recordUserLegalConsent,
+  acceptCurrentLegalConsent,
+  resolveSessionLegalConsent,
+  type LegalConsentCheckResult,
   type SignUpConsent,
 } from './lib/supabase';
 import * as cloud from './lib/cloudSync';
@@ -44,6 +44,7 @@ import { SplashScreen, SplashFace } from './components/SplashScreen.tsx';
 import { ToastProvider, showToast as triggerToast, type ToastOptions } from './components/Toast.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
+import { LEGAL_VERSION } from './components/LegalModal.tsx';
 import { Overlays } from './components/Overlays.tsx';
 import { SaveToCollectionModal, type SaveTargetInfo } from './components/SaveToCollectionModal.tsx';
 import { SavedPlacesModal } from './components/SavedPlacesModal.tsx';
@@ -368,10 +369,31 @@ export default function App() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isGuestMode, setIsGuestMode] = useState<boolean>(false);
   setDemoGuest(!session?.user?.id || isGuestMode); // guests get the pitch demo (see demoMode.ts)
-  useIntents(session?.user?.id);
+  const [legalConsentStatus, setLegalConsentStatus] = useState<'unknown' | 'checking' | 'accepted' | 'required' | 'error'>('unknown');
+  const [legalConsentError, setLegalConsentError] = useState<string>('');
+  const legalConsentStatusRef = useRef<'unknown' | 'checking' | 'accepted' | 'required' | 'error'>('unknown');
+  legalConsentStatusRef.current = legalConsentStatus;
+  const legalConsentUidRef = useRef<string | null>(null);
+  const activeSessionUidRef = useRef<string | null>(null);
+  const consentSeqRef = useRef<number>(0);
+  const inFlightConsentRef = useRef<{ uid: string; epoch: number; promise: Promise<LegalConsentCheckResult> } | null>(null);
+
+  const isConsentChecking =
+    isSupabaseConfigured &&
+    Boolean(session?.user?.id) &&
+    (legalConsentStatus === 'unknown' || legalConsentStatus === 'checking');
+  const needsGoogleConsent =
+    isSupabaseConfigured &&
+    Boolean(session?.user?.id) &&
+    (legalConsentStatus === 'required' || legalConsentStatus === 'error');
+  const isConsentBlocked =
+    isSupabaseConfigured &&
+    Boolean(session?.user?.id) &&
+    legalConsentStatus !== 'accepted';
+
+  useIntents(isConsentBlocked ? undefined : session?.user?.id);
   const [authModalMessage, setAuthModalMessage] = useState<string>('');
   const [authModalError, setAuthModalError] = useState<string>('');
-  const [needsGoogleConsent, setNeedsGoogleConsent] = useState<boolean>(false);
   const [showSplash, setShowSplash] = useState<boolean>(true);
   const [userRole, setUserRole] = useState<'user' | 'merchant' | 'admin'>('user');
   const [isAdminOpen, setIsAdminOpen] = useState(false);
@@ -403,6 +425,12 @@ export default function App() {
     } catch (err) {
       console.warn('Sign out during suspension error:', err);
     }
+    activeSessionUidRef.current = null;
+    legalConsentUidRef.current = null;
+    legalConsentStatusRef.current = 'unknown';
+    inFlightConsentRef.current = null;
+    setLegalConsentStatus('unknown');
+    setLegalConsentError('');
     setSession(null);
     setUserRole('user');
     setIsGuestMode(false);
@@ -431,7 +459,88 @@ export default function App() {
     return false;
   };
 
-  // Safe Supabase Session Listener & Onboarding Gate
+  const verifySessionConsent = useCallback(
+    async (
+      targetSession: any,
+      opts?: { background?: boolean; force?: boolean }
+    ): Promise<LegalConsentCheckResult> => {
+      const uid = targetSession?.user?.id;
+      if (!isSupabaseConfigured || !uid) {
+        return { status: 'accepted' };
+      }
+      const epoch = authEpochRef.current;
+      if (
+        !opts?.force &&
+        inFlightConsentRef.current &&
+        inFlightConsentRef.current.uid === uid &&
+        inFlightConsentRef.current.epoch === epoch
+      ) {
+        return inFlightConsentRef.current.promise;
+      }
+
+      const seq = ++consentSeqRef.current;
+      const sameSettledUser =
+        legalConsentUidRef.current === uid &&
+        (legalConsentStatusRef.current === 'accepted' ||
+          legalConsentStatusRef.current === 'required' ||
+          legalConsentStatusRef.current === 'error');
+
+      if (!opts?.background || !sameSettledUser) {
+        legalConsentUidRef.current = uid;
+        legalConsentStatusRef.current = 'checking';
+        setLegalConsentStatus('checking');
+        setLegalConsentError('');
+      }
+
+      const promise = resolveSessionLegalConsent({ currentLegalVersion: LEGAL_VERSION })
+        .then((res) => {
+          if (
+            authTransitionActiveRef.current ||
+            epoch !== authEpochRef.current ||
+            seq !== consentSeqRef.current ||
+            activeSessionUidRef.current !== uid
+          ) {
+            return res;
+          }
+          legalConsentUidRef.current = uid;
+          legalConsentStatusRef.current = res.status;
+          setLegalConsentStatus(res.status);
+          setLegalConsentError(res.status === 'accepted' ? '' : (res.errorMessage || ''));
+          return res;
+        })
+        .catch((err): LegalConsentCheckResult => {
+          const fallback: LegalConsentCheckResult = {
+            status: 'error',
+            errorMessage: err?.message
+              ? String(err.message)
+              : 'Could not verify account terms status. Please try again.',
+          };
+          if (
+            !authTransitionActiveRef.current &&
+            epoch === authEpochRef.current &&
+            seq === consentSeqRef.current &&
+            activeSessionUidRef.current === uid
+          ) {
+            legalConsentUidRef.current = uid;
+            legalConsentStatusRef.current = 'error';
+            setLegalConsentStatus('error');
+            setLegalConsentError(fallback.errorMessage || '');
+          }
+          return fallback;
+        })
+        .finally(() => {
+          if (inFlightConsentRef.current?.promise === promise) {
+            inFlightConsentRef.current = null;
+          }
+        });
+
+      inFlightConsentRef.current = { uid, epoch, promise };
+      return promise;
+    },
+    []
+  );
+
+  // Safe Supabase Session Listener & Fail-Closed Consent Gate
   useEffect(() => {
     let mounted = true;
     const oauthUrlError = consumeOAuthUrlError();
@@ -446,33 +555,59 @@ export default function App() {
     }, isOAuthReturn ? 4000 : 600);
 
     if (isSupabaseConfigured && supabase && supabase.auth) {
-      supabase.auth.getSession().then(async ({ data: { session } }) => {
-        if (mounted && !authTransitionActiveRef.current) {
-          // Show the app right away; the suspension check runs next and signs a suspended account out.
-          setSession(session);
-          if (session) {
-            if (blockedLogoutUidRef.current !== session.user?.id) {
-              rememberSession(session);
-            }
-            setIsGuestMode(false);
-            setIsAuthModalOpen(false);
-            setAuthModalError('');
+      supabase.auth.getSession().then(async ({ data: { session: initialSession } }) => {
+        if (!mounted || authTransitionActiveRef.current) return;
+        if (initialSession?.user?.id) {
+          if (blockedLogoutUidRef.current === initialSession.user.id) {
+            setAuthLoading(false);
+            return;
+          }
+          const uid = initialSession.user.id;
+          activeSessionUidRef.current = uid;
+          legalConsentUidRef.current = uid;
+          legalConsentStatusRef.current = 'checking';
+          setLegalConsentStatus('checking');
+          setLegalConsentError('');
+          setSession(initialSession);
+          setIsGuestMode(false);
+          setIsAuthModalOpen(false);
+          setAuthModalError('');
+
+          const isSuspended = await checkSuspensionState(uid).catch(() => false);
+          if (!mounted || isSuspended || authTransitionActiveRef.current) {
+            if (mounted) setAuthLoading(false);
+            return;
+          }
+
+          const consentResult = await verifySessionConsent(initialSession);
+          if (!mounted || authTransitionActiveRef.current) return;
+          if (consentResult.status === 'accepted' && blockedLogoutUidRef.current !== uid) {
+            rememberSession(initialSession);
           }
           setAuthLoading(false);
-          if (!session) {
-            setIsAuthModalOpen(true);
-          } else if (session.user?.id) {
-            checkSuspensionState(session.user.id).catch(() => false);
-          }
+        } else {
+          activeSessionUidRef.current = null;
+          legalConsentUidRef.current = null;
+          legalConsentStatusRef.current = 'unknown';
+          setLegalConsentStatus('unknown');
+          setLegalConsentError('');
+          setSession(null);
+          setAuthLoading(false);
+          setIsAuthModalOpen(true);
         }
       }).catch(() => {
         if (mounted) {
+          activeSessionUidRef.current = null;
+          legalConsentUidRef.current = null;
+          legalConsentStatusRef.current = 'unknown';
+          setLegalConsentStatus('unknown');
+          setLegalConsentError('');
           setAuthLoading(false);
           setIsAuthModalOpen(true);
         }
       });
 
-      const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
         // Capture auth epoch at event dispatch time so stale callbacks from before logout never re-save the outgoing user.
         const eventEpoch = authEpochRef.current;
         // Run outside the callback: awaiting Supabase queries inside it holds the auth lock and
@@ -480,28 +615,54 @@ export default function App() {
         setTimeout(async () => {
           try {
             if (!mounted || authTransitionActiveRef.current || eventEpoch !== authEpochRef.current) return;
-            if (event === 'SIGNED_OUT' || !session) {
+            if (event === 'SIGNED_OUT' || !nextSession) {
+              activeSessionUidRef.current = null;
+              legalConsentUidRef.current = null;
+              legalConsentStatusRef.current = 'unknown';
+              inFlightConsentRef.current = null;
               setSession(null);
+              setLegalConsentStatus('unknown');
+              setLegalConsentError('');
               return;
             }
             if (event === 'SIGNED_IN') {
               blockedLogoutUidRef.current = null;
             }
-            if (session?.user?.id) {
-              if (blockedLogoutUidRef.current === session.user.id) {
+            if (nextSession?.user?.id) {
+              const uid = nextSession.user.id;
+              if (blockedLogoutUidRef.current === uid) {
                 return;
               }
-              const isSuspended = await checkSuspensionState(session.user.id).catch(() => false);
-              if (isSuspended) return;
-            }
-            if (!mounted || authTransitionActiveRef.current || eventEpoch !== authEpochRef.current) return;
-            setSession(session);
-            if (session) {
-              rememberSession(session);
+              const alreadySettledSameUser =
+                legalConsentUidRef.current === uid &&
+                (legalConsentStatusRef.current === 'accepted' ||
+                  legalConsentStatusRef.current === 'required' ||
+                  legalConsentStatusRef.current === 'error');
+              activeSessionUidRef.current = uid;
+              if (!alreadySettledSameUser) {
+                legalConsentUidRef.current = uid;
+                legalConsentStatusRef.current = 'checking';
+                setLegalConsentStatus('checking');
+                setLegalConsentError('');
+              }
+              setSession(nextSession);
               setIsGuestMode(false);
               setIsAuthModalOpen(false);
               setAuthModalMessage('');
               setAuthModalError('');
+
+              const isSuspended = await checkSuspensionState(uid).catch(() => false);
+              if (isSuspended || !mounted || authTransitionActiveRef.current || eventEpoch !== authEpochRef.current) return;
+
+              const consentResult = await verifySessionConsent(nextSession, {
+                background: alreadySettledSameUser,
+                force: event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED',
+              });
+              if (!mounted || authTransitionActiveRef.current || eventEpoch !== authEpochRef.current) return;
+              if (consentResult.status === 'accepted') {
+                rememberSession(nextSession);
+              }
+              setAuthLoading(false);
             }
           } catch (err) {
             console.warn('[RADA Auth] onAuthStateChange caught exception:', err);
@@ -518,11 +679,29 @@ export default function App() {
       setAuthLoading(false);
       setIsAuthModalOpen(true);
     }
-  }, []);
+  }, [verifySessionConsent]);
+
+  // Re-verify consent via has_current_consent() after deep-link / history navigation for authenticated users.
+  useEffect(() => {
+    if (!isSupabaseConfigured || !session?.user?.id) return;
+    const recheckOnDeepLink = () => {
+      if (isProgrammaticBackRef.current) return;
+      void verifySessionConsent(session, {
+        background: legalConsentStatusRef.current === 'accepted',
+        force: true,
+      });
+    };
+    window.addEventListener('popstate', recheckOnDeepLink);
+    window.addEventListener('hashchange', recheckOnDeepLink);
+    return () => {
+      window.removeEventListener('popstate', recheckOnDeepLink);
+      window.removeEventListener('hashchange', recheckOnDeepLink);
+    };
+  }, [session?.user?.id, verifySessionConsent]);
 
   // Load logged-in user's role and verify profile active state
   useEffect(() => {
-    if (!session?.user?.id || !isSupabaseConfigured) {
+    if (!session?.user?.id || !isSupabaseConfigured || isConsentBlocked) {
       setUserRole('user');
       return;
     }
@@ -569,7 +748,7 @@ export default function App() {
     };
 
     loadUserRole();
-  }, [session]);
+  }, [session, isConsentBlocked]);
 
   // When Admin Dashboard is opened, trigger fresh sync from Supabase immediately
   useEffect(() => {
@@ -588,8 +767,14 @@ export default function App() {
       // Clear all account-specific state & local caches immediately under the transition cover
       // so private data from the outgoing account can never appear under another account or Guest mode.
       userDataUidRef.current = null;
+      activeSessionUidRef.current = null;
+      legalConsentUidRef.current = null;
+      legalConsentStatusRef.current = 'unknown';
+      inFlightConsentRef.current = null;
       setUserDataReady(false);
       setSession(null);
+      setLegalConsentStatus('unknown');
+      setLegalConsentError('');
       setUserRole('user');
       setIsGuestMode(false);
       setActiveBusinessId('');
@@ -601,7 +786,6 @@ export default function App() {
       setGoingEventIds([]);
       setAuthModalMessage('');
       setAuthModalError('');
-      setNeedsGoogleConsent(false);
       clearPendingGoogleConsent();
       setIsAuthModalOpen(false);
       setIsProfilePageOpen(false);
@@ -697,14 +881,14 @@ export default function App() {
   // orange while the splash / loading screen shows, otherwise the page background (white, or #121113 in dark mode).
   useEffect(() => {
     const pageTop = applyAppColor(appColor, isDarkMode);
-    const color = (showSplash || authLoading || accountTransitioning) ? '#E05328' : pageTop;
+    const color = (showSplash || authLoading || isConsentChecking || accountTransitioning) ? '#E05328' : pageTop;
     let m = document.querySelector('meta[name="theme-color"]');
     if (!m) { m = document.createElement('meta'); m.setAttribute('name', 'theme-color'); document.head.appendChild(m); }
     m.setAttribute('content', color);
     // Android app (Capacitor wrapper): tell the native side so the phone bars show the same colour.
     // Top = colour at the top of the screen; bottom = colour at the bottom (where the floating nav fades into).
     let bottom = color;
-    if (!(showSplash || authLoading || accountTransitioning)) {
+    if (!(showSplash || authLoading || isConsentChecking || accountTransitioning)) {
       const rgb = document.documentElement.style.getPropertyValue('--rada-fade-rgb').split(',').map((n) => parseInt(n, 10));
       bottom = rgb.length === 3 && rgb.every((n) => !Number.isNaN(n))
         ? '#' + rgb.map((n) => n.toString(16).padStart(2, '0')).join('').toUpperCase()
@@ -712,7 +896,7 @@ export default function App() {
     }
     try { (window as any).Capacitor?.Plugins?.RadaBars?.setColor({ color, bottom }); } catch {}
     document.documentElement.style.colorScheme = isDarkMode ? 'dark' : 'light';
-  }, [isDarkMode, showSplash, authLoading, accountTransitioning, appColor]);
+  }, [isDarkMode, showSplash, authLoading, isConsentChecking, accountTransitioning, appColor]);
 
   // Get the profile page ready in the background so tapping the photo opens it straight away
   // (it used to download on the first tap, which looked like nothing happened).
@@ -762,7 +946,7 @@ export default function App() {
   }, [wantedTab, tabComps]);
   // Quietly load the other main tabs after the app is up, so the first tap on any of them is instant.
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || isConsentBlocked) return;
     const c: any = (navigator as any).connection || {};
     if (c.saveData) return;
     const timers = Object.keys(TAB_COMPONENTS).map((key, i) =>
@@ -773,7 +957,7 @@ export default function App() {
       }, 600 + i * 500)
     );
     return () => timers.forEach(clearTimeout);
-  }, [authLoading]);
+  }, [authLoading, isConsentBlocked]);
   const SpotsTab: React.ComponentType<any> = tabComps.spots || TabFallback;
   const OutingsTab: React.ComponentType<any> = tabComps.outings || TabFallback;
   const SocialsTab: React.ComponentType<any> = tabComps.socials || TabFallback;
@@ -795,7 +979,7 @@ export default function App() {
   }, [paneTab, readyTabs]);
   // Warm the Spots tab (the heaviest one) in the background once the app is idle, so the first tap is instant.
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || isConsentBlocked) return;
     const c: any = (navigator as any).connection || {};
     if (c.saveData || document.documentElement.classList.contains('low-end')) return;
     const t = setTimeout(() => {
@@ -807,7 +991,7 @@ export default function App() {
       if (ric) ric(run, { timeout: 3000 }); else run();
     }, 2500);
     return () => clearTimeout(t);
-  }, [authLoading]);
+  }, [authLoading, isConsentBlocked]);
 
   const triggerProgrammaticBack = useCallback(() => {
     isProgrammaticBackRef.current = true;
@@ -1882,6 +2066,12 @@ export default function App() {
 
   // Explicit refresh (header refresh icon). No pull-down gesture anywhere in the app.
   const handleHeaderRefresh = () => {
+    if (isSupabaseConfigured && session?.user?.id) {
+      void verifySessionConsent(session, {
+        background: legalConsentStatusRef.current === 'accepted',
+        force: true,
+      });
+    }
     loadExternalEvents(true);
     setStatuses(prev => cleanStatuses(prev));
     syncRef.current?.();
@@ -1999,7 +2189,7 @@ export default function App() {
     try { localStorage.removeItem('rada_conversations'); localStorage.removeItem('rada_pending_requests'); localStorage.removeItem('rada_sent_requests'); } catch {}
   }, []);
   const socials = useSocialsCloud(
-    demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined),
+    demoAwareUserId(session?.user?.id && !isGuestMode && !isConsentBlocked ? session.user.id : undefined),
     currentUserProfile?.handle || ''
   );
   const conversations = socials.conversations;
@@ -2152,7 +2342,7 @@ export default function App() {
   );
 
   // Swipe left/right on the main content to move between tabs (blocked while any modal / full-screen view is open).
-  useTabSwipe(mainRef, { enabled: !authLoading && !isAnyModalOpen, activeTab, onChange: changeTab });
+  useTabSwipe(mainRef, { enabled: !authLoading && !isConsentBlocked && !isAnyModalOpen, activeTab, onChange: changeTab });
 
   const lastBackPressRef = useRef<number>(0);
   const prevModalOpenRef = useRef<boolean>(false);
@@ -2169,7 +2359,7 @@ export default function App() {
     isAnyModalOpen,
     activeTab,
     closeTopModals: () => {
-      if (isAuthModalOpen && !needsGoogleConsent) setIsAuthModalOpen(false);
+      if (isAuthModalOpen && !needsGoogleConsent && !isConsentBlocked) setIsAuthModalOpen(false);
       if (isProfilePageOpen) setIsProfilePageOpen(false);
       if (isSavedModalOpen) setIsSavedModalOpen(false);
       if (isAdminOpen) setIsAdminOpen(false);
@@ -2366,7 +2556,7 @@ export default function App() {
 
   // Once the user leaves the Outings tab, clear the shared-link parameters from the address bar
   useEffect(() => {
-    if (activeTab === 'outings') return;
+    if (activeTab === 'outings' || isConsentBlocked) return;
     try {
       const params = new URLSearchParams(window.location.search);
       if (!params.has('tab') && !params.has('outing')) return;
@@ -2459,7 +2649,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || isConsentBlocked) return;
     const uid: string | undefined = session?.user?.id;
 
     const syncFromCloud = async () => {
@@ -2637,7 +2827,7 @@ export default function App() {
       clearTimeout(resumeTimer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [authLoading, session?.user?.id]);
+  }, [authLoading, isConsentBlocked, session?.user?.id]);
 
   // ---------------------------------------------------------------
   // PER-USER DATA (Vault tickets, emergency contacts, own profile)
@@ -2646,7 +2836,7 @@ export default function App() {
   const userDataUidRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || isConsentChecking) return;
     const uid: string | undefined = session?.user?.id;
     setUserDataReady(false);
     userDataUidRef.current = null;
@@ -2661,7 +2851,7 @@ export default function App() {
       }
       return;
     }
-    if (needsGoogleConsent) return;
+    if (isConsentBlocked) return;
     let cancelled = false;
 
     // A different account signed in on this phone: clear the previous person's personal data
@@ -2680,42 +2870,6 @@ export default function App() {
       const isFirstSession = !remote?.profile;
       const ensured = await cloud.ensureProfileForAuthUser(session.user, { isFirstSession });
       if (cancelled) return;
-
-      const pendingGoogleConsent = readPendingGoogleConsent();
-      const newGoogleReg = isNewGoogleRegistration(session.user, {
-        hasRemoteProfile: Boolean(remote?.profile),
-        profileCreated: ensured.created,
-      });
-
-      if (newGoogleReg) {
-        if (pendingGoogleConsent) {
-          try {
-            const updatedUser = await recordUserLegalConsent(pendingGoogleConsent);
-            clearPendingGoogleConsent();
-            if (cancelled) return;
-            if (updatedUser) {
-              setSession((prev: any) => (prev?.user?.id === uid ? { ...prev, user: updatedUser } : prev));
-            }
-          } catch {
-            if (!cancelled) {
-              setNeedsGoogleConsent(true);
-              setIsAuthModalOpen(true);
-            }
-            return;
-          }
-        } else {
-          // Brand-new Google registration started without explicit signup consent (e.g. via Log In tab).
-          // Require explicit acceptance without fabricating consent.
-          if (!cancelled) {
-            setNeedsGoogleConsent(true);
-            setAuthModalError('');
-            setIsAuthModalOpen(true);
-          }
-          return;
-        }
-      } else {
-        clearPendingGoogleConsent();
-      }
 
       if (ensured.created) {
         logPlatformEvent('signup');
@@ -2764,11 +2918,11 @@ export default function App() {
     })().catch(e => console.warn('User data load failed:', e));
 
     return () => { cancelled = true; };
-  }, [authLoading, session?.user?.id, needsGoogleConsent]);
+  }, [authLoading, isConsentChecking, isConsentBlocked, session?.user?.id]);
 
   useEffect(() => {
     const uid: string | undefined = session?.user?.id;
-    if (!uid || isGuestMode || !userDataReady || userDataUidRef.current !== uid) return;
+    if (!uid || isGuestMode || isConsentBlocked || !userDataReady || userDataUidRef.current !== uid) return;
 
     const timer = setTimeout(async () => {
       const res = await cloud.saveUserData(uid, {
@@ -3451,10 +3605,57 @@ export default function App() {
             </div>
           )}
 
-      {authLoading ? (
+      {authLoading || isConsentChecking ? (
         <div className="fixed inset-0 z-[9998]" style={{ background: '#E05328' }}>
           <SplashFace progressMs={1600} />
         </div>
+      ) : isConsentBlocked ? (
+        <ErrorBoundary overlay fallbackTitle="Sign in unavailable" onReset={() => {}}>
+          <AuthModal
+            isOpen={true}
+            onSuccess={() => {}}
+            initialError={legalConsentError || authModalError}
+            needsGoogleConsent={true}
+            consentCheckStatus={legalConsentStatus === 'error' ? 'error' : 'required'}
+            onRetryConsentCheck={async () => {
+              if (!session) return;
+              const res = await verifySessionConsent(session, { force: true });
+              if (res.status === 'accepted') {
+                if (blockedLogoutUidRef.current !== session.user?.id) {
+                  rememberSession(session);
+                }
+                setIsAuthModalOpen(false);
+                setIsGuestMode(false);
+                setAuthModalMessage('');
+                setAuthModalError('');
+              } else if (res.errorMessage) {
+                throw new Error(res.errorMessage);
+              }
+            }}
+            onGoogleConsentAccepted={async (consent: SignUpConsent) => {
+              await acceptCurrentLegalConsent(consent);
+              clearPendingGoogleConsent();
+              if (session?.user?.id) {
+                legalConsentUidRef.current = session.user.id;
+                legalConsentStatusRef.current = 'accepted';
+                if (blockedLogoutUidRef.current !== session.user.id) {
+                  rememberSession(session);
+                }
+              }
+              setLegalConsentError('');
+              setLegalConsentStatus('accepted');
+              setIsAuthModalOpen(false);
+              setIsGuestMode(false);
+              setAuthModalMessage('');
+              setAuthModalError('');
+            }}
+            onGoogleConsentCancel={async () => {
+              clearPendingGoogleConsent();
+              setLegalConsentError('');
+              await handleSignOut();
+            }}
+          />
+        </ErrorBoundary>
       ) : (
         <>
 
@@ -4096,10 +4297,10 @@ export default function App() {
           )}
 
           {isAuthModalOpen && (
-            <ErrorBoundary overlay fallbackTitle="Sign in unavailable" onReset={() => { if (!needsGoogleConsent) setIsAuthModalOpen(false); }}>
+            <ErrorBoundary overlay fallbackTitle="Sign in unavailable" onReset={() => { setIsAuthModalOpen(false); }}>
               <AuthModal
                 isOpen={isAuthModalOpen}
-                onClose={needsGoogleConsent ? undefined : () => { setIsAuthModalOpen(false); setIsGuestMode(true); setAuthModalError(''); }}
+                onClose={() => { setIsAuthModalOpen(false); setIsGuestMode(true); setAuthModalError(''); }}
                 onSuccess={() => {
                   blockedLogoutUidRef.current = null;
                   setIsAuthModalOpen(false);
@@ -4107,27 +4308,9 @@ export default function App() {
                   setAuthModalMessage('');
                   setAuthModalError('');
                 }}
-                onContinueAsGuest={needsGoogleConsent ? undefined : () => { setIsGuestMode(true); setIsAuthModalOpen(false); setAuthModalMessage(''); setAuthModalError(''); }}
+                onContinueAsGuest={() => { setIsGuestMode(true); setIsAuthModalOpen(false); setAuthModalMessage(''); setAuthModalError(''); }}
                 customMessage={authModalMessage}
                 initialError={authModalError}
-                needsGoogleConsent={needsGoogleConsent}
-                onGoogleConsentAccepted={async (consent: SignUpConsent) => {
-                  const updatedUser = await recordUserLegalConsent(consent);
-                  clearPendingGoogleConsent();
-                  if (updatedUser && session?.user?.id) {
-                    setSession((prev: any) => (prev?.user?.id === session.user.id ? { ...prev, user: updatedUser } : prev));
-                  }
-                  setNeedsGoogleConsent(false);
-                  setIsAuthModalOpen(false);
-                  setIsGuestMode(false);
-                  setAuthModalMessage('');
-                  setAuthModalError('');
-                }}
-                onGoogleConsentCancel={async () => {
-                  clearPendingGoogleConsent();
-                  setNeedsGoogleConsent(false);
-                  await handleSignOut();
-                }}
               />
             </ErrorBoundary>
           )}

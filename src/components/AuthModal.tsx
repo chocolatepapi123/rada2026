@@ -52,8 +52,10 @@ interface AuthModalProps {
   customMessage?: string;
   initialError?: string;
   needsGoogleConsent?: boolean;
+  consentCheckStatus?: 'required' | 'error';
   onGoogleConsentAccepted?: (consent: SignUpConsent) => Promise<void>;
   onGoogleConsentCancel?: () => Promise<void>;
+  onRetryConsentCheck?: () => Promise<void>;
 }
 
 type View = 'form' | 'verify' | 'forgot' | 'reset';
@@ -75,8 +77,10 @@ export function AuthModal({
   customMessage,
   initialError,
   needsGoogleConsent = false,
+  consentCheckStatus = 'required',
   onGoogleConsentAccepted,
   onGoogleConsentCancel,
+  onRetryConsentCheck,
 }: AuthModalProps) {
   const [view, setView] = useState<View>('form');
   const [isSignUp, setIsSignUp] = useState(true);
@@ -102,18 +106,18 @@ export function AuthModal({
   const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null);
 
   useEffect(() => {
-    if (initialError) setErrorMsg(initialError);
+    setErrorMsg(initialError || '');
   }, [initialError]);
 
   useEffect(() => {
     if (needsGoogleConsent) {
       setAgeConfirmed(false);
       setTermsAccepted(false);
-      setErrorMsg('');
+      setErrorMsg(initialError || '');
       setLoading(false);
       setGoogleLoading(false);
     }
-  }, [needsGoogleConsent]);
+  }, [needsGoogleConsent, initialError]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -230,6 +234,19 @@ export function AuthModal({
     }
   }
 
+  async function handleRetryConsentCheck() {
+    if (!onRetryConsentCheck || loading || googleLoading) return;
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      await onRetryConsentCheck();
+    } catch (err) {
+      setErrorMsg(friendlyAuthError(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   // ---------- form: sign up / log in ----------
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -317,7 +334,11 @@ export function AuthModal({
   }
 
   // ---------- copy ----------
-  const headline = needsGoogleConsent
+  const isConsentError = needsGoogleConsent && consentCheckStatus === 'error';
+
+  const headline = isConsentError
+    ? 'Verify your account'
+    : needsGoogleConsent
     ? 'Complete your sign up'
     : view === 'forgot' || view === 'reset'
     ? (view === 'reset' ? 'Check your email' : 'Reset your password')
@@ -325,7 +346,9 @@ export function AuthModal({
     ? 'Check your email'
     : 'Welcome to RADAA';
 
-  const subline = needsGoogleConsent
+  const subline = isConsentError
+    ? 'We could not confirm your account terms right now. Retry or sign out to continue.'
+    : needsGoogleConsent
     ? 'Confirm you are 18+ and accept our policies to finish creating your RADAA account.'
     : view === 'forgot'
     ? 'Enter your email and we will send you a code to reset your password.'
@@ -458,8 +481,45 @@ export function AuthModal({
           </div>
         )}
 
-        {/* ===== NEW GOOGLE ACCOUNT CONSENT COMPLETION ===== */}
-        {needsGoogleConsent && (
+        {/* ===== DEFERRED LEGAL CONSENT GATE ===== */}
+        {needsGoogleConsent && isConsentError && (
+          <div className="space-y-4">
+            {onRetryConsentCheck && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleRetryConsentCheck()}
+                className={primaryBtnCls}
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Checking status...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Retry Verification</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            )}
+            {onGoogleConsentCancel && (
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void onGoogleConsentCancel()}
+                  className="text-slate-500 hover:text-slate-900 text-xs font-semibold hover:underline transition cursor-pointer disabled:opacity-50"
+                >
+                  Cancel &amp; Sign Out
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {needsGoogleConsent && !isConsentError && (
           <form onSubmit={handleGoogleConsentSubmit} className="space-y-4">
             <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5">
               {consentCheckboxes}

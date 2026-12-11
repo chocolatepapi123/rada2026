@@ -159,60 +159,170 @@ export function isGoogleAuthUser(
   return false;
 }
 
-/**
- * Identifies a brand-new Google OAuth registration lacking stored consent, without falsely
- * flagging returning or legacy Google users so existing users are never re-prompted.
- */
-export function isNewGoogleRegistration(
-  user:
-    | {
-        created_at?: string | null;
-        last_sign_in_at?: string | null;
-        user_metadata?: Record<string, any> | null;
-        app_metadata?: Record<string, any> | null;
-        identities?: Array<{ provider?: string }> | null;
-      }
-    | null
-    | undefined,
-  opts: { hasRemoteProfile: boolean; profileCreated: boolean; nowMs?: number }
-): boolean {
-  if (!user || !isGoogleAuthUser(user)) return false;
-  if (hasUserLegalConsent(user)) return false;
-  if (opts.hasRemoteProfile) return false;
-  if (opts.profileCreated) return true;
+export type LegalConsentStatus = 'accepted' | 'required' | 'error';
 
-  const nowMs = opts.nowMs ?? Date.now();
-  const createdMs = user.created_at ? Date.parse(user.created_at) : NaN;
-  if (!Number.isFinite(createdMs)) return false;
-  const lastSignInMs = user.last_sign_in_at ? Date.parse(user.last_sign_in_at) : createdMs;
-  const createdNearSignIn = Number.isFinite(lastSignInMs) && Math.abs(lastSignInMs - createdMs) <= 2 * 60 * 1000;
-  const createdRecently = nowMs - createdMs >= -60_000 && nowMs - createdMs <= 10 * 60 * 1000;
-  return createdNearSignIn && createdRecently;
+export interface LegalConsentCheckResult {
+  status: LegalConsentStatus;
+  rpcMissing?: boolean;
+  errorMessage?: string;
 }
 
-export async function recordUserLegalConsent(
-  consent: SignUpConsent & { acceptedAt?: string }
-) {
+export interface LegalConsentRpcClient {
+  rpc: (fn: string, params?: Record<string, unknown>) => PromiseLike<{ data: unknown; error: any }>;
+}
+
+export function isMissingConsentRpcError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as Record<string, any>;
+  const code = String(e.code || '').toUpperCase();
+  const status = Number(e.status || e.statusCode || 0);
+  const msg = String(e.message || e.details || e.hint || '').toLowerCase();
+  return (
+    code === 'PGRST202' ||
+    code === '42883' ||
+    status === 404 ||
+    msg.includes('could not find the function') ||
+    (msg.includes('function') && msg.includes('does not exist'))
+  );
+}
+
+/**
+ * Checks whether the current authenticated user has accepted the active legal terms
+ * via public.has_current_consent(). Always fails closed on errors or missing RPCs.
+ */
+export async function checkCurrentLegalConsent(
+  client: LegalConsentRpcClient = supabase
+): Promise<LegalConsentCheckResult> {
+  try {
+    const { data, error } = await client.rpc('has_current_consent');
+    if (error) {
+      const rpcMissing = isMissingConsentRpcError(error);
+      return {
+        status: 'error',
+        rpcMissing,
+        errorMessage: rpcMissing
+          ? 'Account verification service is currently unavailable. Please try again shortly or sign out.'
+          : friendlyAuthError(error),
+      };
+    }
+    if (data === true) {
+      return { status: 'accepted' };
+    }
+    if (data === false) {
+      return { status: 'required' };
+    }
+    return {
+      status: 'error',
+      errorMessage: 'Could not verify account terms status. Please try again.',
+    };
+  } catch (err) {
+    const rpcMissing = isMissingConsentRpcError(err);
+    return {
+      status: 'error',
+      rpcMissing,
+      errorMessage: rpcMissing
+        ? 'Account verification service is currently unavailable. Please try again shortly or sign out.'
+        : friendlyAuthError(err),
+    };
+  }
+}
+
+/**
+ * Persists legal consent via public.accept_legal_consent(terms_version, privacy_version, age_confirmed)
+ * and rechecks has_current_consent() before resolving.
+ */
+export async function acceptCurrentLegalConsent(
+  consent: SignUpConsent,
+  client: LegalConsentRpcClient = supabase
+): Promise<LegalConsentCheckResult> {
   if (!consent?.ageConfirmed) throw new Error('You must be 18 or older to use RADAA.');
   if (!consent?.termsAccepted) {
     throw new Error('Please agree to the Terms, Privacy Policy and Community Guidelines to continue.');
   }
   const version = (consent?.legalVersion || '').trim();
   if (!version) throw new Error('Legal policy version is required.');
-  const acceptedAt =
-    consent.acceptedAt && Number.isFinite(Date.parse(consent.acceptedAt))
-      ? consent.acceptedAt
-      : new Date().toISOString();
 
-  const { data, error } = await supabase.auth.updateUser({
-    data: {
-      age_confirmed_18: true,
-      terms_accepted_at: acceptedAt,
-      legal_version: version,
-    },
+  const { error } = await client.rpc('accept_legal_consent', {
+    terms_version: version,
+    privacy_version: version,
+    age_confirmed: true,
   });
-  if (error) throw error;
-  return data.user ?? null;
+  if (error) {
+    if (isMissingConsentRpcError(error)) {
+      throw new Error(
+        'Could not save your consent because the verification service is updating. Please try again shortly or sign out.'
+      );
+    }
+    throw error;
+  }
+
+  const recheck = await checkCurrentLegalConsent(client);
+  if (recheck.status !== 'accepted') {
+    throw new Error(
+      recheck.errorMessage ||
+        'Your consent could not be confirmed yet. Please try again or sign out.'
+    );
+  }
+  return recheck;
+}
+
+/**
+ * Verifies session legal consent via has_current_consent(). When consent is required and
+ * valid pre-OAuth signup consent was saved in this browser tab for the current legal version,
+ * submits accept_legal_consent() and rechecks has_current_consent(). Fails closed otherwise.
+ */
+export async function resolveSessionLegalConsent(
+  opts: {
+    currentLegalVersion: string;
+    pendingConsent?: PendingGoogleConsent | null;
+  },
+  deps?: {
+    client?: LegalConsentRpcClient;
+    readPendingConsent?: () => PendingGoogleConsent | null;
+    clearPendingConsent?: () => void;
+  }
+): Promise<LegalConsentCheckResult> {
+  const client = deps?.client ?? supabase;
+  const readPending = deps?.readPendingConsent ?? readPendingGoogleConsent;
+  const clearPending = deps?.clearPendingConsent ?? clearPendingGoogleConsent;
+
+  const current = await checkCurrentLegalConsent(client);
+  if (current.status === 'accepted') {
+    clearPending();
+    return current;
+  }
+  if (current.status === 'error') {
+    return current;
+  }
+
+  const pending = opts.pendingConsent !== undefined ? opts.pendingConsent : readPending();
+  const expectedVersion = (opts.currentLegalVersion || '').trim();
+  if (
+    pending &&
+    pending.ageConfirmed === true &&
+    pending.termsAccepted === true &&
+    expectedVersion &&
+    pending.legalVersion === expectedVersion
+  ) {
+    try {
+      await acceptCurrentLegalConsent(pending, client);
+      return { status: 'accepted' };
+    } catch (err) {
+      const rpcMissing = isMissingConsentRpcError(err);
+      return {
+        status: rpcMissing ? 'error' : 'required',
+        rpcMissing,
+        errorMessage: friendlyAuthError(err),
+      };
+    } finally {
+      clearPending();
+    }
+  }
+
+  if (pending) {
+    clearPending();
+  }
+  return { status: 'required' };
 }
 
 /** Starts Google OAuth sign-in/sign-up and returns to the app origin. */
