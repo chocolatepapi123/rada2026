@@ -57,15 +57,15 @@ const ONLINE_PLATFORMS = [
 const EVENT_CATEGORIES: {
   id: EventItem['category'];
   label: string;
-  radaCategory: string;
+  slug: string;
 }[] = [
-  { id: 'concerts', label: 'Concerts & Live Festivals', radaCategory: 'concerts' },
-  { id: 'nightlife', label: 'Nightlife Club Rave', radaCategory: 'nightlife' },
-  { id: 'art', label: 'Art & Cultural Showcase', radaCategory: 'arts' },
-  { id: 'cinemas', label: 'Film & Cinema Screening', radaCategory: 'cinemas' },
-  { id: 'tech', label: 'Tech, Startups & Gaming', radaCategory: 'business' },
-  { id: 'sports', label: 'Sports & Fitness', radaCategory: 'sports' },
-  { id: 'online', label: 'Online / Virtual', radaCategory: 'online' },
+  { id: 'concerts', label: 'Concerts & Live Festivals', slug: 'concerts' },
+  { id: 'nightlife', label: 'Nightlife Club Rave', slug: 'nightlife' },
+  { id: 'art', label: 'Art & Cultural Showcase', slug: 'arts' },
+  { id: 'cinemas', label: 'Film & Cinema Screening', slug: 'cinemas' },
+  { id: 'tech', label: 'Tech, Startups & Gaming', slug: 'business' },
+  { id: 'sports', label: 'Sports & Fitness', slug: 'sports' },
+  { id: 'online', label: 'Online / Virtual', slug: 'online' },
 ];
 
 const COVER_PRESETS: { label: string; url: string }[] = [
@@ -432,8 +432,8 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
       id: editingEvent ? editingEvent.id : `user-ev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       title: cleanTitle,
       category: isOnline ? 'online' : eventCategory,
+      categories: [isOnline ? 'online' : catMeta?.slug || eventCategory],
       genre: eventGenre.trim() || (isOnline ? `Online · ${platform}` : catMeta?.label || 'Event'),
-      radaCategory: isOnline ? 'online' : catMeta?.radaCategory || eventCategory,
       date: readableDate,
       time: displayHours,
       startAt: startAtIso,

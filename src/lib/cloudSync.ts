@@ -2600,7 +2600,7 @@ export async function fetchPlatformStats(): Promise<PlatformStats> {
     }
   };
 
-  const [users, hosts, businesses, listings] = await Promise.all([
+  const [users, hosts, businesses, unclaimedSpotsCount, listings] = await Promise.all([
     count(() => supabase.from('profiles').select('*', { count: 'exact', head: true })),
     count(() =>
       supabase
@@ -2609,16 +2609,17 @@ export async function fetchPlatformStats(): Promise<PlatformStats> {
         .or('is_creator.eq.true,account_type.eq.professional')
     ),
     count(() => supabase.from('rada_businesses').select('*', { count: 'exact', head: true })),
+    count(() => supabase.from('unclaimedspots').select('*', { count: 'exact', head: true })),
     fetchListings(),
   ]);
 
   out.totalUsers = users;
   out.professionalHosts = hosts;
   out.totalBusinesses = businesses;
+  out.totalSpots = unclaimedSpotsCount;
+  out.unclaimedSpots = unclaimedSpotsCount;
   if (listings) {
-    out.totalSpots = listings.spot.length;
     out.totalEvents = listings.event.length;
-    out.unclaimedSpots = listings.spot.filter((s: any) => s.is_claimed === false).length;
   }
   return out;
 }

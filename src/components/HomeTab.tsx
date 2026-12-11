@@ -3,7 +3,7 @@ import { pinFeaturedEvents } from '../lib/featuredEvents.ts';
 import { useUnclaimedSpots, spotInCategory, mergeSpots, formatOpeningHours } from '../lib/spotsFeed.ts';
 import { resolveSpotBudget, budgetBadge } from '../lib/spotBudget.ts';
 import { useLocationPreference, distanceKm } from '../lib/geo.ts';
-import { SPOT_CATEGORIES, getSpotCategoryIds } from '../lib/spotCategories.ts';
+import { SPOT_CATEGORIES, getSpotCategoryIds, parseExtraCategories } from '../lib/spotCategories.ts';
 import { getSpotCategoryAccent, accentPillStyle, accentVars } from '../lib/spotAccentTheme.ts';
 import { rankSpots, useNearYou } from '../lib/spotRanking.ts';
 import { useProgressiveCount } from '../lib/useProgressive.ts';
@@ -15,8 +15,10 @@ import { BRAND_LOGO_TRANSPARENT } from '../lib/brand.ts';
 import { CinemaMovieSheet } from './CinemaExplorer.tsx';
 import { SpotsExplorer } from './SpotsExplorer.tsx';
 import { cleanMovieTitle, formatCinemaShortDate } from '../lib/cinemaProviders.ts';
+import { dedupeCinemaMovies, fetchSeededCinema, useMovieGenres } from '../lib/cinemaDb.ts';
+import { fetchExternalEvents, useEventCategories } from '../lib/externalEvents.ts';
 import { localPosterFor } from '../lib/localPosters.ts';
-import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
+import { SpotCategoryTile, SpotCategoryBadges } from './SpotCategoryBadge.tsx';
 import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
 import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 import { OfferPoster } from './OfferPoster.tsx';
@@ -67,11 +69,10 @@ import { searchSpots } from '../lib/searchTags.ts';
 import { recordInterest, categoriesForQuery } from '../lib/interests.ts';
 import { AdminConfirmModal, AdminActionType, AdminTargetAccount } from './AdminConfirmModal.tsx';
 import { deleteAccountAdmin, setUserSuspension, revokeBusinessStatus, fetchAdminUsers } from '../lib/cloudSync';
-import { getCategoryBadgeStyle } from '../utils/calendarUtils.ts';
 import {
-  EVENT_CATEGORY_FILTERS,
   eventMatchesCategory,
   eventMatchesSearch,
+  getEventCategoryLabels,
   getEventPriceLabel,
   getSourceLabel,
   sortEvents,
@@ -149,6 +150,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedVibe] = useState('all');
   const [selectedGenre, setSelectedGenre] = useState('all');
+  const [selectedCinemaGenre, setSelectedCinemaGenre] = useState('All');
   const [selectedCinemaLoc, setSelectedCinemaLoc] = useState('all');
   const [sheetMovie, setSheetMovie] = useState<CinemaMovie | null>(null);
   const [sheetOffer, setSheetOffer] = useState<BusinessOffer | null>(null);
@@ -483,6 +485,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     spot_id?: string;
     name: string;
     category?: string;
+    extra_categories?: string[];
     neighborhood?: string;
     address?: string;
     thumbnail?: string;
@@ -494,12 +497,18 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     const matched = displaySpots.find(
       (sp) => String(sp.id).replace(/^unclaimed-/i, '') === cleanUuid
     );
-    if (matched) return matched as SpotItem;
+    if (matched) {
+      const extras = parseExtraCategories((matched as any).extra_categories ?? raw.extra_categories);
+      return (extras.length > 0 && !(matched as any).extra_categories?.length
+        ? { ...matched, extra_categories: extras }
+        : matched) as SpotItem;
+    }
 
     return {
       id: rawId.startsWith('unclaimed-') ? rawId : `unclaimed-${rawId}`,
       title: raw.name || 'Spot',
       category: (raw.category || 'Hangouts & Leisure') as any,
+      extra_categories: parseExtraCategories(raw.extra_categories),
       neighborhood: raw.neighborhood || '',
       address: raw.address || '',
       description: '',
@@ -622,13 +631,59 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     return hr >= 7 && hr < 20;
   }, []);
 
+  const { categories: dbEventCategories, labelMap: eventCategoryLabelMap } = useEventCategories();
+  const [dbFilteredEvents, setDbFilteredEvents] = useState<EventItem[] | null>(null);
+  const { genres: dbMovieGenres } = useMovieGenres();
+  const [dbGenreMovies, setDbGenreMovies] = useState<CinemaMovie[] | null>(null);
+
   // Filter live events with real-time query, vibe, genre, price tier, date, category and Home filters
   const homeEventCategoryId = selectedEventCategory;
+
+  useEffect(() => {
+    if (!homeEventCategoryId || homeEventCategoryId === 'all') {
+      setDbFilteredEvents(null);
+      return;
+    }
+    let cancelled = false;
+    fetchExternalEvents({ categorySlug: homeEventCategoryId }).then((rows) => {
+      if (!cancelled) setDbFilteredEvents(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [homeEventCategoryId]);
+
+  useEffect(() => {
+    if (!selectedCinemaGenre || selectedCinemaGenre === 'All') {
+      setDbGenreMovies(null);
+      return;
+    }
+    let cancelled = false;
+    fetchSeededCinema(false, selectedCinemaGenre).then((rows) => {
+      if (!cancelled) setDbGenreMovies(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCinemaGenre]);
+
+  const activeEventsPool = useMemo(() => {
+    if (homeEventCategoryId === 'all' || dbFilteredEvents === null) return events;
+    const seenIds = new Set(dbFilteredEvents.map((e) => String(e.id)));
+    const localMatching = events.filter(
+      (e) =>
+        !seenIds.has(String(e.id)) &&
+        (!e.source || e.isUserCreated) &&
+        eventMatchesCategory(e, homeEventCategoryId),
+    );
+    return [...dbFilteredEvents, ...localMatching];
+  }, [homeEventCategoryId, dbFilteredEvents, events]);
+
   const filteredEvents = useMemo(() => {
-    return events.filter(e => {
+    return activeEventsPool.filter(e => {
       if (!isUpcoming(e)) return false;
       const matchesVibe = selectedVibe === 'all' || e.category === selectedVibe;
-      const genreText = `${e.genre || ''} ${e.title || ''} ${e.description || ''} ${(e.tags || []).join(' ')}`.toLowerCase();
+      const genreText = `${e.title || ''} ${e.description || ''} ${(e.categories || []).join(' ')} ${(e.tags || []).join(' ')}`.toLowerCase();
       const matchesGenre = selectedGenre === 'all' || genreText.includes(selectedGenre.toLowerCase());
 
       // Home filters
@@ -646,7 +701,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         eventMatchesSearch(e, searchQuery)
       );
     });
-  }, [events, selectedVibe, selectedGenre, selectedEventPriceTier, selectedEventDateRange, homeEventCategoryId, searchQuery, selectedHomeDate, selectedHomeBudget, selectedHomeArea, selectedHomeCategory]);
+  }, [activeEventsPool, selectedVibe, selectedGenre, selectedEventPriceTier, selectedEventDateRange, homeEventCategoryId, searchQuery, selectedHomeDate, selectedHomeBudget, selectedHomeArea, selectedHomeCategory]);
 
   // Events Suite: soonest first (or cheapest when asked); capped for the home carousel
   const sortedEvents = useMemo(() => {
@@ -659,7 +714,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     });
   }, [filteredEvents, eventSortBy]);
 
-  // Filter and sort cinema movies from near you silently
+  // Filter, deduplicate by normalized title, and sort cinema movies
   const filteredCinemaMovies = useMemo(() => {
     const effectiveOrigin = feedOrigin || { lat: -1.2864, lng: 36.8172 };
     const getCinemaCoords = (m: CinemaMovie) => {
@@ -675,11 +730,23 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       return { lat: -1.2864, lng: 36.8172 };
     };
 
-    const res = cinemaMovies.filter(m => {
+    const sourceList = selectedCinemaGenre !== 'All' && dbGenreMovies !== null
+      ? dbGenreMovies
+      : cinemaMovies;
+
+    const res = sourceList.filter(m => {
       const matchesLoc = selectedCinemaLoc === 'all' || m.location === selectedCinemaLoc;
-      const matchesGenre = selectedGenre === 'all' || (m.genre && m.genre.toLowerCase().includes(selectedGenre.toLowerCase()));
-      
-      if (!matchesLoc || !matchesGenre) return false;
+      const genresArr = Array.isArray(m.genres) && m.genres.length > 0
+        ? m.genres
+        : (m.genre ? m.genre.split(/[,/·|]+/).map(s => s.trim()).filter(Boolean) : []);
+      const matchesHomeGenre = selectedGenre === 'all' ||
+        genresArr.some(g => g.toLowerCase().includes(selectedGenre.toLowerCase())) ||
+        (m.genre && m.genre.toLowerCase().includes(selectedGenre.toLowerCase()));
+      const matchesCinemaGenre = selectedCinemaGenre === 'All' ||
+        genresArr.some(g => g.toLowerCase() === selectedCinemaGenre.toLowerCase()) ||
+        (m.genre && m.genre.toLowerCase().includes(selectedCinemaGenre.toLowerCase()));
+
+      if (!matchesLoc || !matchesHomeGenre || !matchesCinemaGenre) return false;
 
       // Home area filter
       if (selectedHomeArea !== 'all') {
@@ -693,6 +760,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         m.title.toLowerCase().includes(q) ||
         (m.locationName && m.locationName.toLowerCase().includes(q)) ||
         (m.location && m.location.toLowerCase().includes(q)) ||
+        genresArr.some(g => g.toLowerCase().includes(q)) ||
         (m.genre && m.genre.toLowerCase().includes(q))
       );
     });
@@ -704,8 +772,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       return cleanMovieTitle(a.title).localeCompare(cleanMovieTitle(b.title));
     });
 
-    return res;
-  }, [cinemaMovies, selectedCinemaLoc, selectedGenre, searchQuery, feedOrigin, selectedHomeArea]);
+    return dedupeCinemaMovies(res);
+  }, [cinemaMovies, dbGenreMovies, selectedCinemaLoc, selectedCinemaGenre, selectedGenre, searchQuery, feedOrigin, selectedHomeArea]);
 
   // Filter offers by active status (published & non-expired), category and search query
   const activePromos = useActivePromotions();
@@ -1613,9 +1681,9 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             </div>
           </div>
 
-          {/* Scrollable Event Category Filter Pills */}
+          {/* Scrollable Event Category Filter Pills (from event_categories ordered by sort) */}
           <div className="flex gap-1.5 overflow-x-auto hide-scrollbar pb-1 text-xs">
-            {EVENT_CATEGORY_FILTERS.filter(c => c.id === 'all' || c.id === selectedEventCategory || events.some(e => isUpcoming(e) && eventMatchesCategory(e, c.id))).map((cat) => ({ id: cat.id, label: cat.id === 'all' ? 'All Events' : cat.label })).map((cat) => (
+            {[{ id: 'all', label: 'All Events' }, ...dbEventCategories.map(c => ({ id: c.slug, label: c.label }))].map((cat) => (
               <button
                 key={cat.id}
                 type="button"
@@ -1637,7 +1705,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               <span className="text-slate-400 font-bold uppercase text-[10px]">Active Filters:</span>
               {selectedEventCategory !== 'all' && (
                 <span className="bg-[#E0533C]/10 text-[#E0533C] px-2.5 py-0.5 rounded-full font-bold">
-{EVENT_CATEGORY_FILTERS.find(c => c.id === selectedEventCategory)?.label || selectedEventCategory}
+                  {eventCategoryLabelMap.get(selectedEventCategory.toLowerCase()) || selectedEventCategory}
                 </span>
               )}
               {selectedGenre !== 'all' && (
@@ -1674,7 +1742,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:overflow-visible">
               {sortedEvents.slice(0, 12).map((evt) => {
                 const online = isOnlineEvent(evt);
-                const badgeStyle = getCategoryBadgeStyle(evt.category, evt.genre);
+                const eventCategoryChips = getEventCategoryLabels(evt, eventCategoryLabelMap);
 
                 return (
                 <div
@@ -1698,10 +1766,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1 z-10">
-                        <span className={`text-[9px] font-black px-2.5 py-1 rounded-md shadow-xs ${badgeStyle.bg} ${badgeStyle.text}`}>
-                          {evt.genre || evt.category}
-                        </span>
+                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1 z-10 max-w-[70%] flex-wrap justify-end">
+                        {eventCategoryChips.slice(0, 2).map((chip) => (
+                          <span key={chip} className="text-[9px] font-black px-2 py-0.5 rounded-md shadow-xs bg-black/70 text-white backdrop-blur-xs">
+                            {chip}
+                          </span>
+                        ))}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1825,23 +1895,38 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         </div>
       )}
 
-      {/* IN CINEMAS (Official Posters, Showtime by Date removed, Movie Genre filter added) */}
-      {(selectedHomeSection === 'all' || selectedHomeSection === 'cinemas') && (selectedVibe === 'all' || selectedVibe === 'cinemas') && filteredCinemaMovies.length > 0 && (
+      {/* IN CINEMAS (DB movie_genres dropdown + normalized deduplication + genres chips) */}
+      {(selectedHomeSection === 'all' || selectedHomeSection === 'cinemas') && (selectedVibe === 'all' || selectedVibe === 'cinemas') && (filteredCinemaMovies.length > 0 || selectedCinemaGenre !== 'All') && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Film className="w-4 h-4 text-[#2D6A4F]" />
               <h2 className="text-xs font-black tracking-wider uppercase text-slate-900 dark:text-slate-100">
                 In Cinemas
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => onOpenDedicatedViewAll('In Cinemas', 'cinemas')}
-              className="text-[11px] font-bold text-[#E0533C] hover:underline cursor-pointer"
-            >
-              All Movies
-            </button>
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Filter movies by genre"
+                value={selectedCinemaGenre}
+                onChange={(e) => setSelectedCinemaGenre(e.target.value)}
+                className="h-7 px-2.5 rounded-full text-[11px] font-bold bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2D6A4F] cursor-pointer"
+              >
+                <option value="All">All</option>
+                {dbMovieGenres.map((g) => (
+                  <option key={g.label} value={g.label}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => onOpenDedicatedViewAll('In Cinemas', 'cinemas')}
+                className="text-[11px] font-bold text-[#E0533C] hover:underline cursor-pointer whitespace-nowrap"
+              >
+                All Movies
+              </button>
+            </div>
           </div>
 
           {/* Mall Location Pills */}
@@ -1862,59 +1947,81 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </div>
 
           {/* Movies Carousel with Official Posters & Genres */}
-          <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-3 lg:grid-cols-4 md:gap-3.5 md:overflow-visible">
-            {filteredCinemaMovies.slice(0, moviesShown).map((movie) => (
-              <div
-                key={movie.id}
-                onClick={() => setSheetMovie(movie)}
-                className="cinema-card flex flex-col justify-between w-52 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-2.5 shrink-0 shadow-sm cursor-pointer hover:border-[#2D6A4F] transition group"
-              >
-                <div>
-                  <div
-                    className="h-60 bg-slate-200 dark:bg-slate-800 rounded-2xl mb-2.5 bg-cover bg-center relative overflow-hidden shadow-xs"
-                    style={{ backgroundImage: [movie.img, localPosterFor(movie.title)].filter(Boolean).map(u => `url('${u}')`).join(', ') || undefined }}
-                  >
-                    <span className="absolute top-2 right-2 bg-[#2D6A4F] text-white text-[9px] font-black px-2 py-0.5 rounded-md shadow-xs">
-                      {movie.format}
-                    </span>
-                    {movie.genre && (
-                      <span className="absolute bottom-2 left-2 bg-black/75 text-white text-[9px] font-bold px-2 py-0.5 rounded-md">
-                        {movie.genre}
+          {filteredCinemaMovies.length > 0 ? (
+            <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-3 lg:grid-cols-4 md:gap-3.5 md:overflow-visible">
+              {filteredCinemaMovies.slice(0, moviesShown).map((movie) => {
+                const movieGenres = Array.isArray(movie.genres) && movie.genres.length > 0
+                  ? movie.genres
+                  : (movie.genre ? movie.genre.split(/[,/·|]+/).map(s => s.trim()).filter(Boolean) : []);
+                return (
+                <div
+                  key={movie.id}
+                  onClick={() => setSheetMovie(movie)}
+                  className="cinema-card flex flex-col justify-between w-52 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-2.5 shrink-0 shadow-sm cursor-pointer hover:border-[#2D6A4F] transition group"
+                >
+                  <div>
+                    <div
+                      className="h-60 bg-slate-200 dark:bg-slate-800 rounded-2xl mb-2.5 bg-cover bg-center relative overflow-hidden shadow-xs"
+                      style={{ backgroundImage: [movie.img, localPosterFor(movie.title)].filter(Boolean).map(u => `url('${u}')`).join(', ') || undefined }}
+                    >
+                      <span className="absolute top-2 right-2 bg-[#2D6A4F] text-white text-[9px] font-black px-2 py-0.5 rounded-md shadow-xs">
+                        {movie.format}
                       </span>
+                      {movieGenres.length > 0 && (
+                        <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1">
+                          {movieGenres.slice(0, 3).map((gLabel) => (
+                            <span key={gLabel} className="bg-black/75 text-white text-[9px] font-bold px-2 py-0.5 rounded-md">
+                              {gLabel}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <h3 className="font-extrabold text-xs line-clamp-1 text-slate-900 dark:text-slate-100 group-hover:text-[#2D6A4F] transition">
+                      {cleanMovieTitle(movie.title)}
+                    </h3>
+                    {movie.locationName && (
+                      <p className="text-[11px] font-semibold text-[#E0533C] mt-0.5 flex items-center gap-1">
+                        <MapPin className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{movie.locationName}</span>
+                      </p>
+                    )}
+                    {(movie.times || (movie.status === 'coming_soon' && movie.date)) && (
+                      <p className="text-[10px] text-[#475569] dark:text-slate-300 mt-0.5 flex items-center gap-1">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span className="truncate">
+                          {movie.times || `Opens ${formatCinemaShortDate(movie.date)}`}
+                        </span>
+                      </p>
                     )}
                   </div>
-                  <h3 className="font-extrabold text-xs line-clamp-1 text-slate-900 dark:text-slate-100 group-hover:text-[#2D6A4F] transition">
-                    {cleanMovieTitle(movie.title)}
-                  </h3>
-                  {movie.locationName && (
-                    <p className="text-[11px] font-semibold text-[#E0533C] mt-0.5 flex items-center gap-1">
-                      <MapPin className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{movie.locationName}</span>
-                    </p>
-                  )}
-                  {(movie.times || (movie.status === 'coming_soon' && movie.date)) && (
-                    <p className="text-[10px] text-[#475569] dark:text-slate-300 mt-0.5 flex items-center gap-1">
-                      <Clock className="w-3 h-3 shrink-0" />
-                      <span className="truncate">
-                        {movie.times || `Opens ${formatCinemaShortDate(movie.date)}`}
-                      </span>
-                    </p>
-                  )}
-                </div>
 
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSheetMovie(movie);
-                  }}
-                  className="mt-3 w-full py-2 bg-[#2D6A4F] hover:bg-emerald-800 text-white rounded-xl text-[11px] font-black transition shadow-xs flex items-center justify-center gap-1.5"
-                >
-                  <Film className="w-3.5 h-3.5" />
-                  <span>Showtimes</span>
-                </button>
-              </div>
-            ))}
-          </div>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSheetMovie(movie);
+                    }}
+                    className="mt-3 w-full py-2 bg-[#2D6A4F] hover:bg-emerald-800 text-white rounded-xl text-[11px] font-black transition shadow-xs flex items-center justify-center gap-1.5"
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    <span>Showtimes</span>
+                  </button>
+                </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-dashed border-slate-300 dark:border-slate-800 rounded-3xl p-5 text-center space-y-2">
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-200">No movies found in {selectedCinemaGenre}.</p>
+              <button
+                type="button"
+                onClick={() => setSelectedCinemaGenre('All')}
+                className="px-3.5 py-1.5 rounded-xl bg-[#2D6A4F] text-white text-[11px] font-black cursor-pointer"
+              >
+                Show All Genres
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1945,6 +2052,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 spot_id: tSpot.spot_id,
                 name: tSpot.name,
                 category: tSpot.category,
+                extra_categories: tSpot.extra_categories,
                 neighborhood: tSpot.neighborhood,
                 address: tSpot.address,
                 thumbnail: tSpot.thumbnail,
@@ -2010,10 +2118,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                         <MapPin className="w-3 h-3 text-[#FD5701] shrink-0" />
                         <span className="truncate">{tSpot.neighborhood || tSpot.address || 'Nairobi'}</span>
                       </p>
-                      {tSpot.category && (
-                        <span className="inline-block text-[10px] font-bold text-slate-500 dark:text-slate-400 truncate">
-                          {tSpot.category}
-                        </span>
+                      {(spotItem.category || tSpot.category) && (
+                        <SpotCategoryBadges
+                          category={spotItem.category || tSpot.category}
+                          extraCategories={spotItem.extra_categories ?? tSpot.extra_categories}
+                          size="xs"
+                        />
                       )}
                     </div>
                   </div>
@@ -2080,6 +2190,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                           id: sp.id,
                           name: sp.name,
                           category: sp.category,
+                          extra_categories: sp.extra_categories,
                           neighborhood: sp.neighborhood,
                           address: sp.address,
                           thumbnail: sp.thumbnail,
@@ -2136,10 +2247,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                                   <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
                                   <span className="truncate">{sp.neighborhood || sp.address || 'Nairobi'}</span>
                                 </p>
-                                {sp.category && (
-                                  <span className="inline-block text-[10px] font-bold text-slate-500 dark:text-slate-400 truncate">
-                                    {sp.category}
-                                  </span>
+                                {(spotItem.category || sp.category) && (
+                                  <SpotCategoryBadges
+                                    category={spotItem.category || sp.category}
+                                    extraCategories={spotItem.extra_categories ?? sp.extra_categories}
+                                    size="xs"
+                                  />
                                 )}
                               </div>
                             </div>
@@ -2223,6 +2336,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                             </div>
                           )}
                         </div>
+                        <SpotCategoryBadges category={spot.category} extraCategories={spot.extra_categories} size="xs" />
                         <p className="text-[11px] text-[#475569] dark:text-slate-300 flex items-center gap-1 truncate">
                           <MapPin className="w-3 h-3 text-[#E0533C] shrink-0" />
                           <span className="truncate">{spot.neighborhood || spot.address}</span>

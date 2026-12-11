@@ -16,6 +16,8 @@ import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl 
 import { searchProfiles, type CloudProfileHit } from '../lib/socialsCloud.ts';
 import { getStoredLanguage, saveStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
 import { SupportAndInfoModal } from './SupportAndInfoModal.tsx';
+import { useEventCategories } from '../lib/externalEvents.ts';
+import { getEventCategoryLabels } from '../utils/eventUtils.ts';
 import { 
   X, 
   Car,  
@@ -94,7 +96,7 @@ import { getEventPriceLabel, getSourceLabel, isOnlineEvent } from '../utils/even
 import { deduplicateAndLimitPhotos, readFilesAsDataUrls } from '../utils/mediaUtils.ts';
 import { AdminConfirmModal } from './AdminConfirmModal.tsx';
 import { ReviewReplyBlock } from './RetentionBits';
-import { SpotCategoryBadge } from './SpotCategoryBadge.tsx';
+import { SpotCategoryBadges } from './SpotCategoryBadge.tsx';
 import { safeExternalWebsite } from '../lib/outsideSpots.ts';
 import { getSpotCategoryIds } from '../lib/spotCategories.ts';
 import { NotOnRadaaBadge, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
@@ -274,6 +276,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
   const [planEvent, setPlanEvent] = useState<EventItem | null>(null);
   const [isLegalHelpOpen, setIsLegalHelpOpen] = useState(false);
   const [isBlockedAccountsOpen, setIsBlockedAccountsOpen] = useState(false);
+  const { labelMap: eventCategoryLabelMap } = useEventCategories();
 
   // Spot Active Photo Index & direct photo upload
   const [activeSpotImgIndex, setActiveSpotImgIndex] = useState(0);
@@ -794,7 +797,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
                       Proof Under Review
                     </span>
                   ) : null}
-                  <SpotCategoryBadge category={selectedSpot.category} size="sm" />
+                  <SpotCategoryBadges category={selectedSpot.category} extraCategories={selectedSpot.extra_categories} size="sm" className="justify-end" />
                 </div>
               </div>
               {selectedSpot.address?.trim() && (
@@ -1729,7 +1732,7 @@ export const Overlays: React.FC<OverlaysProps> = ({
                       imageUrl: selectedEvent.img,
                       date: `${selectedEvent.date}${selectedEvent.time ? ` · ${selectedEvent.time}` : ''}`,
                       location: selectedEvent.location,
-                      category: selectedEvent.genre || selectedEvent.category,
+                      category: getEventCategoryLabels(selectedEvent, eventCategoryLabelMap).join(', '),
                       price: selectedEvent.priceMin === 0 ? 'Free' : selectedEvent.priceMin ? `From KES ${selectedEvent.priceMin.toLocaleString()}` : undefined,
                       hostName: selectedEvent.host,
                       url: window.location.href,
@@ -1776,9 +1779,13 @@ export const Overlays: React.FC<OverlaysProps> = ({
                     : (selectedEvent.source ? `via ${getSourceLabel(selectedEvent.source)}` : 'Be the first to go')}
                 </span>
               </div>
-              {selectedEvent.genre && (
-                <div className="absolute bottom-3 left-3 bg-[#E0533C] text-white text-[10px] font-black px-3 py-1 rounded-full shadow">
-                  {selectedEvent.genre}
+              {getEventCategoryLabels(selectedEvent, eventCategoryLabelMap).length > 0 && (
+                <div className="absolute bottom-3 left-3 right-24 flex flex-wrap gap-1.5">
+                  {getEventCategoryLabels(selectedEvent, eventCategoryLabelMap).map((chip) => (
+                    <div key={chip} className="bg-[#E0533C] text-white text-[10px] font-black px-3 py-1 rounded-full shadow">
+                      {chip}
+                    </div>
+                  ))}
                 </div>
               )}
               {isOnlineEvent(selectedEvent) && (

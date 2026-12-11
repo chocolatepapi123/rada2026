@@ -1,10 +1,12 @@
 import { supabase, isSupabaseConfigured } from './supabase.ts';
+import { parseExtraCategories } from './spotCategories.ts';
 
 export interface TrendingSpotItem {
   rank: number;
   spot_id: string;
   name: string;
   category: string;
+  extra_categories?: string[];
   neighborhood: string;
   address: string;
   thumbnail: string;
@@ -70,6 +72,7 @@ export async function fetchTrendingSpotsRpc(): Promise<TrendingSpotsResponse | n
         spot_id: String(s.spot_id || ''),
         name: String(s.name || ''),
         category: String(s.category || ''),
+        extra_categories: parseExtraCategories(s.extra_categories),
         neighborhood: String(s.neighborhood || ''),
         address: String(s.address || ''),
         thumbnail: String(s.thumbnail || ''),

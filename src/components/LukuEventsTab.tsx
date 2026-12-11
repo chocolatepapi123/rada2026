@@ -22,17 +22,17 @@ import {
   parseEventDate
 } from '../utils/calendarUtils.ts';
 import {
-  EVENT_CATEGORY_FILTERS,
   eventMatchesCategory,
   eventMatchesSearch,
   eventOccursOnDay,
+  getEventCategoryLabels,
   getEventPriceLabel,
   getSourceLabel,
   getTodayParts,
   isOnlineEvent,
   isRealToday
 } from '../utils/eventUtils.ts';
-import { getCategoryAccent } from '../utils/categoryAccents.ts';
+import { fetchExternalEvents, useEventCategories } from '../lib/externalEvents.ts';
 import type { ToastOptions } from './Toast.tsx';
 
 /** Does a live (startAt) or merchant-created (date string) event fall on this day? */
@@ -82,6 +82,8 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [focusedEventId, setFocusedEventId] = useState<number | string | null>(highlightEventId);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const { categories: dbCategories, labelMap } = useEventCategories();
+  const [dbFilteredEvents, setDbFilteredEvents] = useState<EventItem[] | null>(null);
 
   useEffect(() => {
     const focusSearch = () => {
@@ -106,11 +108,42 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
     setFocusedEventId(highlightEventId);
   }, [highlightEventId]);
 
+  useEffect(() => {
+    if (!selectedCategory || selectedCategory === 'all') {
+      setDbFilteredEvents(null);
+      return;
+    }
+    let cancelled = false;
+    fetchExternalEvents({ categorySlug: selectedCategory }).then((rows) => {
+      if (!cancelled) setDbFilteredEvents(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCategory]);
+
+  const filterChips = useMemo(() => {
+    const items = dbCategories.map((c) => ({ id: c.slug, label: c.label }));
+    return [{ id: 'all', label: 'All' }, ...items];
+  }, [dbCategories]);
+
+  const activeEvents = useMemo(() => {
+    if (selectedCategory === 'all' || dbFilteredEvents === null) return events;
+    const seenIds = new Set(dbFilteredEvents.map((e) => String(e.id)));
+    const localMatching = events.filter(
+      (e) =>
+        !seenIds.has(String(e.id)) &&
+        (!e.source || e.isUserCreated) &&
+        eventMatchesCategory(e, selectedCategory),
+    );
+    return [...dbFilteredEvents, ...localMatching];
+  }, [selectedCategory, dbFilteredEvents, events]);
+
   React.useEffect(() => {
     // Parent only knows the original event categories; tech/sports roll up to the generic 'events'
     const parentCategory =
       selectedCategory === 'nightlife' ? 'nightlife'
-      : selectedCategory === 'music' ? 'concerts'
+      : selectedCategory === 'music' || selectedCategory === 'concerts' ? 'concerts'
       : selectedCategory === 'arts' ? 'art'
       : 'events';
     onCategoryChange?.(parentCategory);
@@ -145,27 +178,27 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
   const daysWithEvents = useMemo(() => {
     const daysSet = new Set<number>();
     dayCells.forEach(day => {
-      const hasMatch = events.some(evt => eventOnDay(evt, selectedYear, selectedMonth, day));
+      const hasMatch = activeEvents.some(evt => eventOnDay(evt, selectedYear, selectedMonth, day));
       if (hasMatch) {
         daysSet.add(day);
       }
     });
     return daysSet;
-  }, [events, selectedYear, selectedMonth, dayCells]);
+  }, [activeEvents, selectedYear, selectedMonth, dayCells]);
 
   // Selected date is today check
   const isSelectedDayToday = selectedDay !== null && isRealToday(selectedYear, selectedMonth, selectedDay);
 
   // Filter events for the currently selected day
   const dayEvents = useMemo(() => {
-    return events
+    return activeEvents
       .filter(e => {
         // while searching, look at every day (a picked day would hide matches on other days)
         const matchesDay = searchQuery.trim() !== '' || selectedDay === null || eventOnDay(e, selectedYear, selectedMonth, selectedDay);
         return matchesDay && eventMatchesCategory(e, selectedCategory) && eventMatchesSearch(e, searchQuery);
       })
       .sort((a, b) => (a.startAt || '').localeCompare(b.startAt || ''));
-  }, [events, selectedDay, selectedYear, selectedMonth, selectedCategory, searchQuery]);
+  }, [activeEvents, selectedDay, selectedYear, selectedMonth, selectedCategory, searchQuery]);
 
   // Clean formatted date header
   const dateHeader = useMemo(() => {
@@ -373,7 +406,7 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
         role="tablist"
         aria-label="Event categories"
       >
-        {EVENT_CATEGORY_FILTERS.map((f) => {
+        {filterChips.map((f) => {
           const active = selectedCategory === f.id;
           return (
             <button
@@ -388,7 +421,7 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
                   : 'bg-white dark:bg-[#1C1A1E] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#E0533C]/60 dark:hover:border-[#D17A68]/60'
               }`}
             >
-              <CategoryIcon name={f.icon} />
+              <CategoryIcon name={f.id} />
               <span>{f.label}</span>
             </button>
           );
@@ -431,7 +464,7 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
       {dayEvents.length > 0 ? (
         <div className="space-y-3">
           {dayEvents.map((event) => {
-            const accent = getCategoryAccent(event.category, event.title, event.genre);
+            const categoryChips = getEventCategoryLabels(event, labelMap);
             const priceDisplay = getEventPriceLabel(event);
             const isMatch = focusedEventId && String(event.id) === String(focusedEventId);
             const saved = isEventSaved(event.id);
@@ -456,10 +489,19 @@ export const LukuEventsTab: React.FC<LukuEventsTabProps> = ({
                 >
                   <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent sm:hidden" />
                   
-                  {/* Category / Genre Badge */}
-                  <span className={`absolute top-2.5 left-2.5 text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider backdrop-blur-md ${accent.pillClass}`}>
-                    {event.genre || accent.badge}
-                  </span>
+                  {/* Category chips from event.categories */}
+                  {categoryChips.length > 0 && (
+                    <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap gap-1 pointer-events-none">
+                      {categoryChips.map((chip) => (
+                        <span
+                          key={chip}
+                          className="text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider backdrop-blur-md bg-black/70 text-white border border-white/15"
+                        >
+                          {chip}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {online && (
                     <span className="absolute top-2.5 right-2.5 bg-sky-600/90 text-white text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1 shadow-xs">
                       <Globe className="w-2.5 h-2.5" />

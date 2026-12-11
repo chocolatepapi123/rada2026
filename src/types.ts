@@ -377,8 +377,8 @@ export interface EventItem {
   address?: string;
   currency?: string;
   country?: string;
-  /** raw rada_category from the database (nightlife, concerts, arts, food, ...) */
-  radaCategory?: string;
+  /** category slugs from public.external_events.categories / public.event_categories */
+  categories?: string[];
   /** Google Place ID when the scraper found one */
   placeId?: string;
   priceMin?: number | null;
@@ -412,6 +412,8 @@ export interface CinemaMovie {
   id: number | string;
   title: string;
   genre?: string;
+  /** Normalized genre labels from cinema_movies.genres / movie_genres */
+  genres?: string[];
   /** Release date (YYYY-MM-DD) from the live feed. */
   date: string;
   /** "2D" | "3D" | "IMAX" (older feed: rating or "Now Showing" label). */

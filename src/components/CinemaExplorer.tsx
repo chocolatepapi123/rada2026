@@ -6,6 +6,8 @@ import { shareContent } from '../utils/shareUtils.ts';
 import { CinemaMovie, CinemaShowtime } from '../types.ts';
 import { distanceKm, LatLng } from '../lib/geo.ts';
 import { AREAS, areaOf, cleanMovieTitle, providerOf, titleKey, PROVIDERS } from '../lib/cinemaProviders.ts';
+import { fetchSeededCinema, useMovieGenres } from '../lib/cinemaDb.ts';
+import { isSupabaseConfigured } from '../lib/supabase.ts';
 import { LOCAL_POSTERS } from '../lib/localPosters.ts';
 import { pickSessionTopTen, getCurrentWeekRangeLabel } from '../lib/topTen.ts';
 import { SingleSlideCarousel } from './SingleSlideCarousel.tsx';
@@ -18,7 +20,7 @@ interface CinemaExplorerProps {
   userCoords?: LatLng | null;
 }
 
-const GENRE_FILTERS = ['All', 'Action', 'Adventure', 'Animation', 'Comedy', 'Drama', 'Horror', 'Sci-Fi', 'Thriller', 'Romance'];
+const FALLBACK_GENRES = ['Action', 'Adventure', 'Animation', 'Comedy', 'Drama', 'Horror', 'Sci-Fi', 'Thriller', 'Romance'];
 const PAGE_SIZE = 16;
 const NAIROBI_CENTRE: LatLng = { lat: -1.2864, lng: 36.8172 };
 
@@ -66,6 +68,7 @@ interface MovieGroup {
   fallbackImg?: string;
   synopsis?: string;
   genre?: string;
+  genres: string[];
   rating?: string;
   runtimeMin?: number;
   trailerUrl?: string;
@@ -82,6 +85,27 @@ interface MovieGroup {
   dates: string[];
 }
 
+function collectGroupGenres(entries: CinemaMovie[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (val: unknown) => {
+    const clean = String(val || '').trim();
+    if (!clean) return;
+    const k = clean.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(clean);
+  };
+  for (const e of entries) {
+    if (Array.isArray(e.genres) && e.genres.length > 0) {
+      for (const g of e.genres) push(g);
+    } else if (e.genre) {
+      for (const part of e.genre.split(/[,/·|]+/)) push(part);
+    }
+  }
+  return out;
+}
+
 function buildGroups(movies: CinemaMovie[]): MovieGroup[] {
   const buckets = new Map<string, CinemaMovie[]>();
   for (const m of movies) {
@@ -94,6 +118,7 @@ function buildGroups(movies: CinemaMovie[]): MovieGroup[] {
   for (const [key, entries] of buckets) {
     const first = <K extends keyof CinemaMovie>(f: K) => entries.map(e => e[f]).find(Boolean) as CinemaMovie[K] | undefined;
     const title = cleanMovieTitle([...entries].sort((a, b) => a.title.length - b.title.length)[0].title);
+    const genres = collectGroupGenres(entries);
     const venueLabels = [...new Set(entries.flatMap(entryVenueLabels))];
     const areaIds = new Set<string>();
     const coords: LatLng[] = [];
@@ -114,7 +139,8 @@ function buildGroups(movies: CinemaMovie[]): MovieGroup[] {
       img: (first('img') as string) || LOCAL_POSTERS[key] || '',
       fallbackImg: LOCAL_POSTERS[key],
       synopsis: first('synopsis'),
-      genre: first('genre'),
+      genre: genres.length ? genres.join(', ') : first('genre'),
+      genres,
       rating: first('rating'),
       runtimeMin: first('runtimeMin'),
       trailerUrl: first('trailerUrl'),
@@ -277,6 +303,15 @@ const MovieSheet: React.FC<SheetProps> = ({ group, onClose, onBook, focusShowtim
                 ))}
                 {group.providerIds.map(p => <ProviderDot key={p} id={p} />)}
               </div>
+              {group.genres.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {group.genres.map(g => (
+                    <span key={g} className="px-2 py-0.5 rounded-md bg-[#2D6A4F]/12 text-[#2D6A4F] dark:text-emerald-300 text-[10px] font-bold">
+                      {g}
+                    </span>
+                  ))}
+                </div>
+              )}
               {meta.length > 0 && <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{meta.join(' · ')}</p>}
               {group.comingSoon && group.releaseDate && (
                 <p className="text-[12px] font-extrabold text-[#2D6A4F]">Opens {fmtShortDate(group.releaseDate)}</p>
@@ -513,17 +548,44 @@ export const CinemaExplorer: React.FC<CinemaExplorerProps> = ({ movies, onBookMo
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [openFocusShowtimes, setOpenFocusShowtimes] = useState(false);
 
+  const { genres: dbGenres } = useMovieGenres();
+  const [genreFilteredMovies, setGenreFilteredMovies] = useState<CinemaMovie[] | null>(null);
+
+  useEffect(() => {
+    if (!selectedGenre || selectedGenre === 'All') {
+      setGenreFilteredMovies(null);
+      return;
+    }
+    let cancelled = false;
+    fetchSeededCinema(false, selectedGenre).then(rows => {
+      if (!cancelled) setGenreFilteredMovies(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedGenre]);
+
+  const activeMovies = useMemo(() => {
+    if (selectedGenre !== 'All' && isSupabaseConfigured && genreFilteredMovies !== null) {
+      return genreFilteredMovies;
+    }
+    return movies;
+  }, [selectedGenre, genreFilteredMovies, movies]);
+
   const origin = useMemo(() => userCoords || NAIROBI_CENTRE, [userCoords]);
-  const groups = useMemo(() => buildGroups(movies), [movies]);
+  const groups = useMemo(() => buildGroups(activeMovies), [activeMovies]);
 
   useEffect(() => { setVisibleCount(PAGE_SIZE); }, [query, selectedGenre, selectedArea]);
 
   const genreOptions = useMemo<DropdownOption[]>(() => {
-    const present = GENRE_FILTERS.filter(
-      g => g === 'All' || groups.some(m => !m.comingSoon && (m.genre || '').toLowerCase().includes(g.toLowerCase())),
-    );
-    return present.map(g => ({ id: g, label: g === 'All' ? 'All genres' : g }));
-  }, [groups]);
+    const list = dbGenres.length > 0
+      ? dbGenres.map(g => g.label)
+      : FALLBACK_GENRES;
+    return [
+      { id: 'All', label: 'All' },
+      ...list.map(label => ({ id: label, label })),
+    ];
+  }, [dbGenres]);
 
   const areasPresent = useMemo(() => {
     const ids = new Set(groups.flatMap(g => [...g.areaIds]));
@@ -534,9 +596,13 @@ export const CinemaExplorer: React.FC<CinemaExplorerProps> = ({ movies, onBookMo
     (g: MovieGroup) => {
       const q = query.toLowerCase().trim();
       if (selectedArea !== 'all' && !g.areaIds.has(selectedArea)) return false;
-      if (selectedGenre !== 'All' && !(g.genre || '').toLowerCase().includes(selectedGenre.toLowerCase())) return false;
+      if (selectedGenre !== 'All') {
+        const target = selectedGenre.toLowerCase();
+        const hasGenre = g.genres.some(x => x.toLowerCase() === target) || (g.genre || '').toLowerCase().includes(target);
+        if (!hasGenre) return false;
+      }
       if (q) {
-        const hay = [g.title, g.genre, ...g.formats, ...g.venueLabels, ...g.providerIds.map(id => providerOf(id).label)]
+        const hay = [g.title, g.genre, ...g.genres, ...g.formats, ...g.venueLabels, ...g.providerIds.map(id => providerOf(id).label)]
           .filter(Boolean).join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
@@ -670,6 +736,15 @@ export const CinemaExplorer: React.FC<CinemaExplorerProps> = ({ movies, onBookMo
                           {meta}
                         </p>
                       )}
+                      {g.genres.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {g.genres.slice(0, 3).map(genreLabel => (
+                            <span key={genreLabel} className="px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                              {genreLabel}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-3">
                         {shortDesc}
                       </p>
@@ -776,7 +851,17 @@ export const CinemaExplorer: React.FC<CinemaExplorerProps> = ({ movies, onBookMo
                     </div>
 
                     <h4 className="font-extrabold text-xs text-slate-900 dark:text-slate-100 line-clamp-1 group-hover:text-[#2D6A4F] transition">{g.title}</h4>
-                    {g.genre && <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">{[g.genre, fmtRuntime(g.runtimeMin)].filter(Boolean).join(' · ')}</p>}
+                    {g.genres.length > 0 ? (
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {g.genres.slice(0, 3).map(genreLabel => (
+                          <span key={genreLabel} className="px-1.5 py-0.5 rounded-md bg-slate-200/75 dark:bg-slate-800 text-[9px] font-bold text-slate-700 dark:text-slate-300">
+                            {genreLabel}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      g.genre && <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">{[g.genre, fmtRuntime(g.runtimeMin)].filter(Boolean).join(' · ')}</p>
+                    )}
                     {venueText && (
                       <p className="text-[11px] text-[#2D6A4F] font-bold mt-0.5 flex items-center gap-1">
                         <MapPin className="w-3 h-3 shrink-0" /><span className="truncate">{venueText}</span>

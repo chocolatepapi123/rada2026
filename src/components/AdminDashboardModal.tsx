@@ -3,6 +3,7 @@ import {
   X, Search, ShieldCheck, Clock, XCircle, RefreshCw, LayoutDashboard, MapPinPlus, Users,
   BadgeCheck, Crown, Trash2, Ban, UserX, Store, Calendar, ImagePlus, CircleDollarSign,
   Film, Flag, ExternalLink, FileText, CheckCircle2, AlertCircle, MapPin, Phone, Mail, Globe, Image as ImageIcon, Compass,
+  AlertTriangle, Tag,
 } from 'lucide-react';
 import type {
   BusinessAccount, SpotCategory, SpotItem, AdminUserRecord, PlatformStats,
@@ -12,7 +13,7 @@ import { isOfficialAdmin, DEFAULT_DELEGATED_PERMISSIONS, SUPER_ADMIN_PERMISSIONS
 import { fetchBusinesses,
   fetchPlatformStats, fetchAdminUsers, setUserSuspension, revokeCreatorStatus,
   revokeBusinessStatus, deleteAccountAdmin, publishUnclaimedSpot,
-  fetchUnclaimedSpots, deleteListing, reviewBusiness, fetchSpotClaims, reviewSpotClaim,
+  deleteListing, reviewBusiness, fetchSpotClaims, reviewSpotClaim,
   fetchPendingUserSpots, approveCommunitySpot, rejectCommunitySpot,
   setUserAdminRole
 } from '../lib/cloudSync';
@@ -25,15 +26,16 @@ import { AdminHealthPanel } from './AdminHealthPanel';
 import { AdminPromotionsPanel } from './AdminPromotionsPanel';
 import { AdminManualPayments } from './AdminManualPayments';
 import { AdminYourNextMovePanel } from './AdminYourNextMovePanel.tsx';
+import { AdminSpotReviewPanel, SpotCategoryEditorModal, type EditableSpotTarget } from './AdminSpotReviewPanel.tsx';
 import { supabase } from '../lib/supabase';
 import { initialBusinesses } from '../data/initialData.ts';
 import type { ToastOptions } from './Toast.tsx';
 import { RadaSelect } from './RadaPickers.tsx';
-import { SPOT_CATEGORIES as CANONICAL_SPOT_CATEGORIES } from '../lib/spotCategories';
-import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
+import { SPOT_CATEGORIES as CANONICAL_SPOT_CATEGORIES, parseExtraCategories } from '../lib/spotCategories';
+import { SpotCategoryTile, SpotCategoryBadges } from './SpotCategoryBadge.tsx';
 
 type VerificationStatus = 'pending' | 'approved' | 'rejected';
-type TabId = 'overview' | 'ynm' | 'pending_spots' | 'claims' | 'verification' | 'spots' | 'cinema' | 'users' | 'subscriptions' | 'promotions' | 'payments' | 'reports' | 'health' | 'launch';
+type TabId = 'overview' | 'ynm' | 'pending_spots' | 'spot_review' | 'claims' | 'verification' | 'spots' | 'cinema' | 'users' | 'subscriptions' | 'promotions' | 'payments' | 'reports' | 'health' | 'launch';
 
 export interface AdminDashboardProps {
   businesses: BusinessAccount[];
@@ -129,6 +131,9 @@ export function AdminDashboardModal({
   const [activeRejectingSpotId, setActiveRejectingSpotId] = useState<number | string | null>(null);
   const [rejectSpotReason, setRejectSpotReason] = useState<Record<string | number, string>>({});
   const [previewSpotPhoto, setPreviewSpotPhoto] = useState<string | null>(null);
+  const [editingSpotCats, setEditingSpotCats] = useState<EditableSpotTarget | null>(null);
+  const [spotReviewSyncToken, setSpotReviewSyncToken] = useState(0);
+  const [communitySpotSearch, setCommunitySpotSearch] = useState('');
 
   useEffect(() => {
     if (spotClaims && spotClaims.length > 0) {
@@ -155,6 +160,7 @@ export function AdminDashboardModal({
       id: r.id,
       title: r.name,
       category: r.category,
+      extra_categories: parseExtraCategories(r.extra_categories),
       neighborhood: r.neighborhood || r.address || '',
       address: r.address,
       img: r.thumbnail,
@@ -170,10 +176,9 @@ export function AdminDashboardModal({
   const loadAll = useCallback(async () => {
     const rb = (await fetchBusinesses()) || [];
     setRemoteBiz(rb);
-    const [s, u, sp, cl, ps, dbUnclaimed] = await Promise.all([
+    const [s, u, cl, ps, dbUnclaimed] = await Promise.all([
       fetchPlatformStats(),
       fetchAdminUsers(rb.length ? rb : businessesProp),
-      fetchUnclaimedSpots(),
       fetchSpotClaims(),
       fetchPendingUserSpots(),
       fetchUnclaimedFromDb(),
@@ -181,9 +186,7 @@ export function AdminDashboardModal({
     setStats(s);
     setUsers(u);
     setUsersError(u === null);
-    // live table first; keep any extra rows the old loader returned (matched by id)
-    const seen = new Set((dbUnclaimed || []).map(x => String(x.id)));
-    setUnclaimed([...(dbUnclaimed || []), ...(sp || []).filter((x: any) => !seen.has(String(x.id)))]);
+    setUnclaimed(dbUnclaimed || []);
     setPendingSpots(ps || []);
     if (cl && cl.length > 0) {
       setLiveClaims(cl);
@@ -552,6 +555,7 @@ export function AdminDashboardModal({
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" />, enabled: true },
     { id: 'ynm', label: 'Your Next Move', icon: <Compass className="w-4 h-4" />, enabled: isOfficial || currentUserRole === 'admin' || myPermissions.canManageSpots },
     { id: 'pending_spots', label: 'Pending Spots', icon: <MapPin className="w-4 h-4" />, badge: pendingSpots.length, enabled: myPermissions.canManageSpots },
+    { id: 'spot_review', label: 'Spot Review', icon: <AlertTriangle className="w-4 h-4" />, enabled: myPermissions.canManageSpots },
     { id: 'claims', label: 'Spot Claims', icon: <ShieldCheck className="w-4 h-4" />, badge: pendingClaimsCount, enabled: myPermissions.canApproveClaims },
     { id: 'verification', label: 'Businesses', icon: <BadgeCheck className="w-4 h-4" />, badge: counts.pending, enabled: myPermissions.canVerifyMerchants },
     { id: 'spots', label: 'Add Community Spot', icon: <MapPinPlus className="w-4 h-4" />, enabled: myPermissions.canManageSpots },
@@ -655,8 +659,8 @@ export function AdminDashboardModal({
                   <h2 className="text-sm font-black mb-2">Platform</h2>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-8 gap-3">
                     <StatCard label="Total users" value={num(stats?.totalUsers)} icon={<Users className="w-5 h-5" />} />
-                    <StatCard label="Total spots" value={num(stats?.totalSpots, spotsCount)} icon={<MapPinPlus className="w-5 h-5" />} />
-                    <StatCard label="Community spots" value={unclaimed.length} icon={<MapPinPlus className="w-5 h-5 text-emerald-600" />} />
+                    <StatCard label="Total spots" value={num(stats?.totalSpots ?? stats?.unclaimedSpots)} icon={<MapPinPlus className="w-5 h-5" />} />
+                    <StatCard label="Community spots" value={num(stats?.unclaimedSpots ?? stats?.totalSpots)} icon={<MapPinPlus className="w-5 h-5 text-emerald-600" />} />
                     <StatCard label="Pending spots" value={pendingSpots.length} icon={<MapPin className="w-5 h-5 text-orange-500" />} />
                     <StatCard label="Total events" value={num(stats?.totalEvents, eventsCount)} icon={<Calendar className="w-5 h-5" />} />
                     <StatCard label="Businesses" value={num(stats?.totalBusinesses, businesses.length)} icon={<Store className="w-5 h-5" />} />
@@ -1303,25 +1307,82 @@ export function AdminDashboardModal({
                 </div>
 
                 <div className="space-y-3">
-                  <h2 className="text-sm font-black">Community listings ({unclaimed.length})</h2>
-                  {unclaimed.length === 0 ? (
-                    <p className="text-sm text-slate-500 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-4">
-                      No community listings yet.
-                    </p>
-                  ) : unclaimed.map(s => (
-                    <div key={String(s.id)} className="flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-                      {s.img && <img loading="lazy" decoding="async" src={s.img} alt="" className="w-12 h-12 rounded-lg object-cover shrink-0" />}
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold truncate">{s.title}</p>
-                        <p className="text-xs text-slate-500 truncate">{s.neighborhood} • is_claimed: false</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-black">
+                      Community listings ({num(stats?.unclaimedSpots ?? stats?.totalSpots, unclaimed.length)})
+                    </h2>
+                  </div>
+                  <SearchBox
+                    value={communitySpotSearch}
+                    onChange={setCommunitySpotSearch}
+                    placeholder="Search spots by name, area, or category..."
+                  />
+                  {(() => {
+                    const q = communitySpotSearch.trim().toLowerCase();
+                    const filtered = q
+                      ? unclaimed.filter((s) =>
+                          [s.title, s.neighborhood, s.category, ...(s.extra_categories || [])]
+                            .some((v) => String(v || '').toLowerCase().includes(q))
+                        )
+                      : unclaimed;
+                    if (filtered.length === 0) {
+                      return (
+                        <p className="text-sm text-slate-500 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-4">
+                          {unclaimed.length === 0 ? 'No community listings yet.' : 'No spots match that search.'}
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="space-y-2 max-h-[68vh] overflow-y-auto pr-1">
+                        {filtered.slice(0, 120).map(s => (
+                          <div key={String(s.id)} className="flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+                            {s.img && <img loading="lazy" decoding="async" src={s.img} alt="" className="w-12 h-12 rounded-lg object-cover shrink-0" />}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="text-sm font-bold truncate">{s.title}</p>
+                              <p className="text-xs text-slate-500 truncate">{s.neighborhood || 'Nairobi'} • is_claimed: false</p>
+                              <SpotCategoryBadges category={s.category} extraCategories={s.extra_categories} size="xs" />
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingSpotCats({
+                                    id: String(s.id),
+                                    name: String(s.title || 'Spot'),
+                                    category: String(s.category || ''),
+                                    extra_categories: parseExtraCategories(s.extra_categories),
+                                    thumbnail: s.img,
+                                  })
+                                }
+                                className="px-2.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-900 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/30 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                                aria-label={`Edit categories for ${s.title}`}
+                              >
+                                <Tag className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">Categories</span>
+                              </button>
+                              <button onClick={() => removeSpot(s)} className="p-2 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer" aria-label="Delete spot">
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                      <button onClick={() => removeSpot(s)} className="p-2 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30" aria-label="Delete spot">
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })()}
                 </div>
               </div>
+            )}
+
+            {tab === 'spot_review' && (
+              <AdminSpotReviewPanel
+                toast={toast}
+                onEditCategories={(target) => setEditingSpotCats(target)}
+                onMutated={() => {
+                  onRefresh?.();
+                  void fetchPlatformStats().then(setStats);
+                }}
+                categorySyncToken={spotReviewSyncToken}
+              />
             )}
 
             {tab === 'ynm' && <AdminYourNextMovePanel showToast={toast} />}
@@ -2105,6 +2166,23 @@ export function AdminDashboardModal({
           </div>
         </div>
       )}
+      <SpotCategoryEditorModal
+        spot={editingSpotCats}
+        onClose={() => setEditingSpotCats(null)}
+        toast={toast}
+        onSaved={(spotId, primary, extra) => {
+          const cleanId = spotId.replace(/^unclaimed-/i, '');
+          setUnclaimed((prev) =>
+            prev.map((s) =>
+              String(s.id).replace(/^unclaimed-/i, '') === cleanId
+                ? { ...s, category: primary, extra_categories: extra }
+                : s
+            )
+          );
+          setSpotReviewSyncToken((t) => t + 1);
+          onRefresh?.();
+        }}
+      />
     </div>
   );
 }

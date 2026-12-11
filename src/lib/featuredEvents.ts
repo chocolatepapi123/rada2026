@@ -87,7 +87,7 @@ const extra = (x: Extra): EventItem => {
     host: x.host,
     currency: 'KES',
     country: 'KE',
-    radaCategory: x.cat,
+    categories: x.cat ? [x.cat] : [],
     priceMin: minPrices.length ? Math.min(...minPrices) : null,
     tags: ['trending', ...x.tags],
   });
@@ -1332,7 +1332,7 @@ export const FEATURED_EVENTS: EventItem[] = [
     host: 'SolFest',
     currency: 'KES',
     country: 'KE',
-    radaCategory: 'concerts',
+    categories: ['concerts'],
     priceMin: 12026,
     tags: ['trending', 'music festival', 'solfest'],
   }),
@@ -1362,7 +1362,7 @@ export const FEATURED_EVENTS: EventItem[] = [
     host: 'Kodong Klan',
     currency: 'KES',
     country: 'KE',
-    radaCategory: 'concerts',
+    categories: ['concerts'],
     priceMin: 5000,
     tags: ['trending', 'live music', 'kodong klan'],
   }),
@@ -1396,7 +1396,7 @@ export const FEATURED_EVENTS: EventItem[] = [
     host: 'KOLACOPIA x Active Vibes KE',
     currency: 'KES',
     country: 'KE',
-    radaCategory: 'concerts',
+    categories: ['concerts'],
     priceMin: 3500,
     tags: ['trending', 'afrobeats', 'amapiano', 'detty dezemba'],
   }),
@@ -1431,14 +1431,15 @@ export function pinFeaturedEvents(events: EventItem[]): EventItem[] {
 /** Ensures every event has an image URL and non-empty images array. */
 export function withEventPoster(event: EventItem): EventItem {
   if (event.img && event.img.trim()) return event;
+  const cats = (event.categories || []).map(c => c.toLowerCase());
   const fallback =
-    event.radaCategory === 'sports'
+    cats.includes('sports')
       ? 'https://images.unsplash.com/photo-1552674605-db6ffd4facb5?auto=format&fit=crop&w=900&q=80'
-      : event.radaCategory === 'food'
+      : cats.includes('food')
         ? 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=900&q=80'
-        : event.radaCategory === 'business'
+        : cats.includes('business') || cats.includes('tech')
           ? 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=900&q=80'
-          : event.radaCategory === 'arts'
+          : cats.includes('arts')
             ? 'https://images.unsplash.com/photo-1531243269054-5ebf6f34081e?auto=format&fit=crop&w=900&q=80'
             : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=900&q=80';
   return { ...event, img: fallback, images: [fallback] };

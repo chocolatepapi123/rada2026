@@ -57,7 +57,7 @@ const BUDGET_TAGS: Record<string, string[]> = {
   high: ['expensive', 'expensive date', 'splurge', 'premium', 'luxury', 'high end', 'upscale', 'classy date', 'fancy', 'special occasion'],
 };
 
-const FIELDS = ['category', 'subcategory', 'type', 'cuisine', 'vibe', 'amenities', 'landmark', 'exactLocationTag', 'title', 'description'];
+const FIELDS = ['category', 'extra_categories', 'extraCategories', 'subcategory', 'type', 'cuisine', 'vibe', 'amenities', 'landmark', 'exactLocationTag', 'title', 'description'];
 
 const flat = (v: any): string => (Array.isArray(v) ? v.join(' ') : v == null ? '' : String(v));
 
@@ -106,7 +106,7 @@ export function spotSearchScore(spot: AnySpot, query: string, budget?: string | 
 
   const title = flat(spot.title).toLowerCase();
   const area = `${flat(spot.neighborhood)} ${flat(spot.address)} ${flat(spot.landmark)}`.toLowerCase();
-  const desc = `${flat(spot.description)} ${flat(spot.category)}`.toLowerCase();
+  const desc = `${flat(spot.description)} ${flat(spot.category)} ${flat(spot.extra_categories)} ${flat(spot.extraCategories)}`.toLowerCase();
   const hidden = spotHiddenTags(spot, budget);
 
   let total = 0;

@@ -35,7 +35,7 @@ import { useActivePromotions, sortSpotsByCategoryPromotion } from '../lib/promot
 import { useProgressiveCount } from '../lib/useProgressive.ts';
 import { logPlatformEvent } from '../lib/platformAnalytics';
 import { recordInterest, categoriesForQuery } from '../lib/interests.ts';
-import { SpotCategoryTile } from './SpotCategoryBadge.tsx';
+import { SpotCategoryTile, SpotCategoryBadges } from './SpotCategoryBadge.tsx';
 import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
 import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 import { REVIEW_DELETED_EVENT, removeReviewFromMap, type ReviewDeletedDetail } from '../lib/reviewUtils.ts';
@@ -677,6 +677,8 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
                 </>
               )}
             </div>
+
+            <SpotCategoryBadges category={spot.category} extraCategories={spot.extra_categories} size="xs" />
 
             <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
               {spot.description}

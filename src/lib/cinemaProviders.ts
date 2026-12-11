@@ -127,7 +127,7 @@ export const areaOf = (venueLabel: string): Area | undefined => {
 // Title normalisation: "Dune: Part Three -2D IMAX" and "Dune: Part Three"
 // become the same key, so one film = one card across all providers.
 // ---------------------------------------------------------------------
-const FORMAT_WORDS = /\b(imax|3d|2d|4dx|atmos|vip|subbed|dubbed|hindi|encore)\b/gi;
+const FORMAT_WORDS = /\b(?:dolby\s+atmos|imax|3d|2d|4dx|atmos|screenx|vip|subbed|dubbed|hindi|encore)\b/gi;
 
 export function titleKey(title: string): string {
   return cleanMovieTitle(title)

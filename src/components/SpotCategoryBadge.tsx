@@ -1,5 +1,5 @@
 import React from 'react';
-import { getCategoryDef, FALLBACK_CATEGORY } from '../lib/spotCategories.ts';
+import { getCategoryDef, getSpotCategoryIds, parseExtraCategories, FALLBACK_CATEGORY } from '../lib/spotCategories.ts';
 
 interface SpotCategoryTileProps {
   category?: string | null;
@@ -62,5 +62,43 @@ export const SpotCategoryBadge: React.FC<SpotCategoryBadgeProps> = ({
       <SpotCategoryTile category={category} size={size === 'xs' ? 'xs' : 'sm'} />
       <span className="truncate">{label}</span>
     </span>
+  );
+};
+
+interface SpotCategoryBadgesProps {
+  category?: string | null;
+  extraCategories?: unknown;
+  size?: 'xs' | 'sm';
+  max?: number;
+  className?: string;
+}
+
+/**
+ * Renders all categories for a spot ([primary, ...extra_categories]) as deduplicated chips.
+ */
+export const SpotCategoryBadges: React.FC<SpotCategoryBadgesProps> = ({
+  category,
+  extraCategories,
+  size = 'xs',
+  max,
+  className = '',
+}) => {
+  const ids = getSpotCategoryIds({ category, extra_categories: extraCategories });
+  const rawExtras = parseExtraCategories(extraCategories);
+  const items: string[] = ids.length > 0
+    ? [...ids]
+    : category
+      ? [category, ...rawExtras.filter((x) => x !== category)]
+      : rawExtras;
+
+  if (items.length === 0) return null;
+  const visible = typeof max === 'number' && max > 0 ? items.slice(0, max) : items;
+
+  return (
+    <div className={`flex flex-wrap items-center gap-1 ${className}`}>
+      {visible.map((cat) => (
+        <SpotCategoryBadge key={cat} category={cat} size={size} />
+      ))}
+    </div>
   );
 };

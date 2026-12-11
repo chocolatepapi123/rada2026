@@ -3,7 +3,7 @@ import { Bookmark, MapPin, Compass, ArrowUpRight } from 'lucide-react';
 import type { SavedItem, SpotItem } from '../types.ts';
 import { getSpotCategoryIds } from '../lib/spotCategories.ts';
 import { getSpotCategoryAccent, accentVars } from '../lib/spotAccentTheme.ts';
-import { SpotCategoryBadge } from './SpotCategoryBadge.tsx';
+import { SpotCategoryBadges } from './SpotCategoryBadge.tsx';
 import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
 
 export const NotOnRadaaBadge: React.FC<{
@@ -161,7 +161,7 @@ export const OutsidePlacesSection: React.FC<OutsidePlacesSectionProps> = ({
                     </h4>
 
                     <div>
-                      <SpotCategoryBadge category={primaryCatId} size="xs" />
+                      <SpotCategoryBadges category={spot.category} extraCategories={spot.extra_categories} size="xs" />
                     </div>
 
                     {(spot.address || spot.neighborhood) && (

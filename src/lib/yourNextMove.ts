@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from './supabase.ts';
+import { parseExtraCategories } from './spotCategories.ts';
 
 export interface YnmSpotSummary {
   id: string;
@@ -7,6 +8,7 @@ export interface YnmSpotSummary {
   source: 'manual' | 'category';
   address: string;
   category: string;
+  extra_categories?: string[];
   thumbnail: string;
   neighborhood: string;
   reviews_count: number;
@@ -120,6 +122,7 @@ function normalizeYnmResponse(data: any): YnmResponse | null {
               source: s.source === 'manual' ? 'manual' : 'category',
               address: String(s.address || ''),
               category: String(s.category || ''),
+              extra_categories: parseExtraCategories(s.extra_categories),
               thumbnail: String(s.thumbnail || ''),
               neighborhood: String(s.neighborhood || ''),
               reviews_count: Number(s.reviews_count ?? 0),

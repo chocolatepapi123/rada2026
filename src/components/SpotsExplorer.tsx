@@ -14,7 +14,7 @@ import { useActivePromotions, sortSpotsByCategoryPromotion } from '../lib/promot
 import { isStockSpotImage, formatOpeningHours } from '../lib/spotsFeed.ts';
 import { pickSessionTopTen, getCurrentWeekRangeLabel } from '../lib/topTen.ts';
 import { SingleSlideCarousel } from './SingleSlideCarousel.tsx';
-import { SpotCategoryBadge, SpotCategoryTile } from './SpotCategoryBadge.tsx';
+import { SpotCategoryBadges, SpotCategoryTile } from './SpotCategoryBadge.tsx';
 import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
 import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
 import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
@@ -390,8 +390,8 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800/80">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <SpotCategoryBadge category={primaryCatId} size="xs" />
+                      <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+                        <SpotCategoryBadges category={spot.category} extraCategories={spot.extra_categories} size="xs" />
                         {budgetText && (
                           <span className="px-2 py-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-[10px] font-extrabold text-slate-700 dark:text-slate-300 shrink-0">
                             {budgetText}
@@ -553,7 +553,7 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
                   </div>
 
                   <div className="mt-1">
-                    <SpotCategoryBadge category={primaryCatId} size="xs" />
+                    <SpotCategoryBadges category={spot.category} extraCategories={spot.extra_categories} size="xs" />
                   </div>
 
                   <p className="text-[11px] text-[#475569] dark:text-slate-300 mt-1 flex items-center gap-1 truncate font-medium">

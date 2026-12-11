@@ -13,8 +13,7 @@ export interface ExternalEventRow {
   source: string;
   source_url: string;
   title: string;
-  category: string | null;
-  rada_category: string | null;
+  categories: string[] | null;
   start_at: string;
   end_at: string | null;
   has_time: boolean | null;
@@ -144,23 +143,36 @@ export function isOnlineEvent(e?: Partial<EventItem> | null): boolean {
   if (!e) return false;
   if (e.isOnline) return true;
   if (e.category === 'online') return true;
-  if ((e.radaCategory || '').toLowerCase() === 'online') return true;
+  if (Array.isArray(e.categories) && e.categories.some(c => c.toLowerCase() === 'online')) return true;
   if (e.meetingUrl) return true;
   const hay = `${e.location || ''} ${e.platform || ''} ${e.address || ''}`;
   return ONLINE_TEXT_RE.test(hay);
 }
 
-function legacyCategory(radaCategory: string | null, title: string): EventItem['category'] {
-  switch ((radaCategory || '').toLowerCase()) {
-    case 'nightlife': return 'nightlife';
-    case 'concerts': return 'concerts';
-    case 'sports': return 'sports';
-    case 'cinemas': return 'cinemas';
-    case 'online': return 'online';
-    case 'business': return 'tech';
-    default:
-      return TECH_RE.test(title) ? 'tech' : 'art';
+function normalizeCategories(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const slug = String(item || '').trim();
+    if (!slug) continue;
+    const key = slug.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(slug);
   }
+  return out;
+}
+
+function legacyCategoryFromCategories(categories: string[], title: string): EventItem['category'] {
+  const lower = categories.map(c => c.toLowerCase());
+  if (lower.includes('online')) return 'online';
+  if (lower.includes('nightlife')) return 'nightlife';
+  if (lower.includes('concerts') || lower.includes('music') || lower.includes('live-music')) return 'concerts';
+  if (lower.includes('sports') || lower.includes('fitness')) return 'sports';
+  if (lower.includes('cinemas') || lower.includes('cinema') || lower.includes('film')) return 'cinemas';
+  if (lower.includes('tech') || lower.includes('business')) return 'tech';
+  return TECH_RE.test(title) ? 'tech' : 'art';
 }
 
 /** Accepts "2026-10-30 18:00:00+00" (raw Postgres) as well as proper ISO strings. */
@@ -190,11 +202,13 @@ export function mapExternalRow(row: ExternalEventRow): EventItem {
   const hasCoords = typeof row.lat === 'number' && typeof row.lng === 'number';
   const priceMin = row.price_min == null ? null : Number(row.price_min);
 
+  const categories = normalizeCategories(row.categories);
+
   return {
     id: row.id,
     title: row.title,
-    category: legacyCategory(row.rada_category, row.title),
-    genre: row.category || undefined,
+    category: legacyCategoryFromCategories(categories, row.title),
+    categories,
     date: formatEventDate(startIso),
     time,
     location: row.venue || row.address || 'Venue on event page',
@@ -214,7 +228,6 @@ export function mapExternalRow(row: ExternalEventRow): EventItem {
     address: row.address || undefined,
     currency,
     country: row.country || undefined,
-    radaCategory: row.rada_category || undefined,
     placeId: row.place_id || undefined,
     priceMin: priceMin != null && !isNaN(priceMin) ? priceMin : null,
     tags: Array.isArray(row.tags) ? row.tags : []
@@ -390,34 +403,54 @@ export const EVENT_CATEGORY_FILTERS: { id: EventCategoryFilter; label: string; i
   { id: 'cinema', label: 'Cinema', icon: 'cinema' }
 ];
 
-export function eventMatchesCategory(e: EventItem, f: string): boolean {
-  if (f === 'all') return true;
-  if (f === 'online') return isOnlineEvent(e);
-  const rc = (e.radaCategory || '').toLowerCase();
-  if (!rc) {
-    // merchant- or user-created events only have the legacy category
-    switch (f) {
-      case 'nightlife': return e.category === 'nightlife';
-      case 'music': return e.category === 'concerts';
-      case 'arts': return e.category === 'art';
-      case 'sports': return e.category === 'sports';
-      case 'tech': return e.category === 'tech';
-      case 'cinema': return e.category === 'cinemas';
-      default: return false;
-    }
+export function formatEventCategorySlug(slug: string, labelMap?: Map<string, string>): string {
+  const clean = String(slug || '').trim();
+  if (!clean) return '';
+  const hit = labelMap?.get(clean.toLowerCase());
+  if (hit) return hit;
+  return titleCase(clean);
+}
+
+/** Category chip labels strictly from event.categories (mapped via event_categories labels when available). */
+export function getEventCategoryLabels(
+  e: Pick<EventItem, 'categories'>,
+  labelMap?: Map<string, string>,
+): string[] {
+  const cats = Array.isArray(e.categories) ? e.categories : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const slug of cats) {
+    const label = formatEventCategorySlug(slug, labelMap);
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(label);
   }
-  const isTech = TECH_RE.test(e.title);
-  switch (f) {
-    case 'nightlife': return rc === 'nightlife';
-    case 'music': return rc === 'concerts';
-    case 'arts': return rc === 'arts' || rc === 'fashion';
-    case 'food': return rc === 'food';
-    case 'sports': return rc === 'sports';
-    case 'tech': return rc === 'business' || (isTech && rc !== 'nightlife' && rc !== 'concerts');
-    case 'community': return ['community', 'faith', 'family', 'charity', 'outdoors'].includes(rc);
-    case 'learn': return rc === 'education';
-    case 'cinema': return rc === 'cinemas';
-    default: return true;
+  return out;
+}
+
+export function eventMatchesCategory(e: EventItem, f: string): boolean {
+  const slug = String(f || '').trim().toLowerCase();
+  if (!slug || slug === 'all') return true;
+  if (slug === 'online' && isOnlineEvent(e)) return true;
+  const cats = Array.isArray(e.categories) ? e.categories.map(c => String(c || '').trim().toLowerCase()).filter(Boolean) : [];
+  if (cats.length > 0) {
+    return cats.includes(slug);
+  }
+  // Legacy fallback only for user-created local events saved before categories[] existed
+  switch (slug) {
+    case 'nightlife': return e.category === 'nightlife';
+    case 'music':
+    case 'concerts': return e.category === 'concerts';
+    case 'arts':
+    case 'art': return e.category === 'art';
+    case 'sports': return e.category === 'sports';
+    case 'tech':
+    case 'business': return e.category === 'tech';
+    case 'cinema':
+    case 'cinemas': return e.category === 'cinemas';
+    default: return e.category === slug;
   }
 }
 
@@ -425,8 +458,9 @@ export function eventMatchesSearch(e: EventItem, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
   const hay = [
-    e.title, e.location, e.address, e.host, e.genre, e.description, e.date, e.platform,
+    e.title, e.location, e.address, e.host, e.description, e.date, e.platform,
     isOnlineEvent(e) ? 'online virtual livestream remote' : '',
+    ...(e.categories || []),
     ...(e.tags || []),
     ...(e.tiers || []).map(t => t.name),
     ...(e.artists || []).map(a => a.name)

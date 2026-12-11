@@ -15,9 +15,10 @@ import { shareContent } from '../utils/shareUtils.ts';
 import { 
   doesEventMatchDay, 
   getCleanDateHeader, 
-  getCategoryBadgeStyle, 
   isDateToday 
 } from '../utils/calendarUtils.ts';
+import { useEventCategories } from '../lib/externalEvents.ts';
+import { getEventCategoryLabels } from '../utils/eventUtils.ts';
 import type { ToastOptions } from './Toast.tsx';
 import { RadaSelect } from './RadaPickers.tsx';
 
@@ -38,6 +39,7 @@ export const VaultTab: React.FC<VaultTabProps> = ({
   showToast,
 }) => {
   const today = new Date();
+  const { labelMap: eventCategoryLabelMap } = useEventCategories();
   const [selectedMonth, setSelectedMonth] = useState(today.getMonth());
   const [selectedYear, setSelectedYear] = useState(today.getFullYear());
   const [selectedDay, setSelectedDay] = useState<number | null>(today.getDate());
@@ -336,7 +338,7 @@ export const VaultTab: React.FC<VaultTabProps> = ({
         {dayEvents.length > 0 ? (
           <div className="space-y-3">
             {dayEvents.map((evt) => {
-              const badgeStyle = getCategoryBadgeStyle(evt.category, evt.genre);
+              const categoryChips = getEventCategoryLabels(evt, eventCategoryLabelMap);
 
               return (
                 <div
@@ -350,9 +352,15 @@ export const VaultTab: React.FC<VaultTabProps> = ({
                     style={{ backgroundImage: `url('${evt.img}')` }}
                   >
                     <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent sm:hidden" />
-                    <span className={`absolute top-2.5 left-2.5 text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider backdrop-blur-md ${badgeStyle.bg} ${badgeStyle.text} border ${badgeStyle.border}`}>
-                      {evt.genre || evt.category}
-                    </span>
+                    {categoryChips.length > 0 && (
+                      <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap gap-1">
+                        {categoryChips.map((chip) => (
+                          <span key={chip} className="text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider backdrop-blur-md bg-black/70 text-white border border-white/15">
+                            {chip}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {/* Event Body */}
@@ -362,9 +370,11 @@ export const VaultTab: React.FC<VaultTabProps> = ({
                         <h4 className="font-extrabold text-sm text-slate-900 dark:text-slate-100 group-hover:text-[#E05328] dark:group-hover:text-[#D17A68] transition line-clamp-1">
                           {evt.title}
                         </h4>
-                        <span className="hidden sm:inline-block shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                          {evt.genre || evt.category}
-                        </span>
+                        {categoryChips[0] && (
+                          <span className="hidden sm:inline-block shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                            {categoryChips[0]}
+                          </span>
+                        )}
                       </div>
 
                       {/* Time & Location */}

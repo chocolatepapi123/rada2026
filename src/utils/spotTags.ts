@@ -1,4 +1,5 @@
 import { SpotItem } from '../types';
+import { getSpotCategoryIds, getCategoryDef, parseExtraCategories } from '../lib/spotCategories.ts';
 
 /**
  * In-app tags automatically assigned to spots for intelligent search matching.
@@ -70,19 +71,31 @@ export function getSpotSearchTags(spot: Partial<SpotItem>): string[] {
   }
 
   const category = (spot.category || '').toLowerCase();
+  const extraCats = parseExtraCategories((spot as any)?.extra_categories ?? (spot as any)?.extraCategories);
+  const resolvedCatIds = getSpotCategoryIds(spot);
+  resolvedCatIds.forEach((id) => {
+    tags.add(id.toLowerCase());
+    tags.add(getCategoryDef(id).label.toLowerCase());
+  });
+  extraCats.forEach((c) => {
+    const clean = c.toLowerCase().trim();
+    if (clean) tags.add(clean);
+  });
+  if (category) tags.add(category);
+
+  const hasCat = (...keys: string[]) =>
+    keys.some((k) => category === k || resolvedCatIds.includes(k));
+
   const title = (spot.title || '').toLowerCase();
   const desc = (spot.description || '').toLowerCase();
   const neighborhood = (spot.neighborhood || '').toLowerCase();
   const price = (spot.price || '').toLowerCase();
   const activity = (spot.activityType || '').toLowerCase();
   const equip = (spot.equipmentProvided || '').toLowerCase();
-  const combined = `${title} ${desc} ${neighborhood} ${price} ${activity} ${equip}`;
+  const combined = `${title} ${desc} ${neighborhood} ${price} ${activity} ${equip} ${extraCats.join(' ').toLowerCase()}`;
 
   if (
-    category === 'restaurants' ||
-    category === 'restaurants_dining' ||
-    category === 'cafes_bakeries' ||
-    category === 'hotels_luxury' ||
+    hasCat('restaurants', 'restaurants_dining', 'cafes_bakeries', 'hotels_stays', 'hotels_luxury', 'date_spots', 'rooftops') ||
     combined.includes('romantic') ||
     combined.includes('intimate') ||
     combined.includes('wine') ||
@@ -101,8 +114,7 @@ export function getSpotSearchTags(spot: Partial<SpotItem>): string[] {
   }
 
   if (
-    category === 'cafes_bakeries' ||
-    category === 'creative_leisure' ||
+    hasCat('cafes_bakeries', 'arts_culture', 'creative_leisure') ||
     combined.includes('coffee') ||
     combined.includes('wifi') ||
     combined.includes('wi-fi') ||
@@ -120,7 +132,7 @@ export function getSpotSearchTags(spot: Partial<SpotItem>): string[] {
   }
 
   if (
-    category === 'clubs_lounges' ||
+    hasCat('clubs_lounges', 'bars_chill', 'rooftops') ||
     combined.includes('bar') ||
     combined.includes('lounge') ||
     combined.includes('cocktail') ||
@@ -151,7 +163,7 @@ export function getSpotSearchTags(spot: Partial<SpotItem>): string[] {
   }
 
   if (
-    category === 'hotels_luxury' ||
+    hasCat('hotels_stays', 'hotels_luxury', 'getaways_resorts') ||
     combined.includes('luxury') ||
     combined.includes('upscale') ||
     combined.includes('fine dining') ||
@@ -164,9 +176,7 @@ export function getSpotSearchTags(spot: Partial<SpotItem>): string[] {
   }
 
   if (
-    category === 'nature' ||
-    category === 'connect_with_nature' ||
-    category === 'vacation_escapes' ||
+    hasCat('outdoors_nature', 'nature', 'connect_with_nature', 'getaways_resorts', 'vacation_escapes', 'garden_hangouts') ||
     combined.includes('nature') ||
     combined.includes('forest') ||
     combined.includes('trail') ||
@@ -182,8 +192,7 @@ export function getSpotSearchTags(spot: Partial<SpotItem>): string[] {
   }
 
   if (
-    category === 'action_sports' ||
-    category === 'tech_gaming' ||
+    hasCat('sports_adventure', 'action_sports', 'gaming_arcades', 'tech_gaming') ||
     combined.includes('bowling') ||
     combined.includes('arcade') ||
     combined.includes('gaming') ||
@@ -240,7 +249,9 @@ export function spotMatchesSearchWithTags(spot: SpotItem, searchQuery: string): 
   const exactLocationTag = (spot.exactLocationTag || '').toLowerCase();
   const landmark = (spot.landmark || '').toLowerCase();
   const desc = (spot.description || '').toLowerCase();
-  const cat = (spot.category || '').toLowerCase();
+  const extraCatText = parseExtraCategories((spot as any)?.extra_categories ?? (spot as any)?.extraCategories).join(' ').toLowerCase();
+  const resolvedLabelsText = getSpotCategoryIds(spot).map((id) => getCategoryDef(id).label.toLowerCase()).join(' ');
+  const cat = `${(spot.category || '').toLowerCase()} ${extraCatText} ${resolvedLabelsText}`.trim();
   const price = (spot.price || '').toLowerCase();
 
   const cuisineTypes = (spot.cuisineTypes || []).map(c => String(c).toLowerCase());

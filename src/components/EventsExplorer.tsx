@@ -4,10 +4,10 @@ import {
 } from 'lucide-react';
 import { EventItem, SavedItem } from '../types.ts';
 import {
-  EVENT_CATEGORY_FILTERS,
   EVENT_PRICE_FILTERS,
   eventMatchesCategory,
   eventMatchesSearch,
+  getEventCategoryLabels,
   getEventPriceLabel,
   isHappeningToday,
   isUpcoming,
@@ -15,6 +15,7 @@ import {
   nairobiDayNumber,
   sortEvents,
 } from '../utils/eventUtils.ts';
+import { fetchExternalEvents, useEventCategories } from '../lib/externalEvents.ts';
 import { featuredEventOrder, pinFeaturedEvents } from '../lib/featuredEvents.ts';
 import { SingleSlideCarousel } from './SingleSlideCarousel.tsx';
 import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
@@ -402,19 +403,43 @@ export const EventsExplorer: React.FC<EventsExplorerProps> = ({
   const [price, setPrice] = useState<string>('all');
   const [dateRange, setDateRange] = useState<DateRangeSelection>({ start: null, end: null });
   const [visible, setVisible] = useState(PAGE_SIZE);
+  const { categories: dbCategories, labelMap } = useEventCategories();
+  const [dbFilteredEvents, setDbFilteredEvents] = useState<EventItem[] | null>(null);
 
   useEffect(() => {
     setVisible(PAGE_SIZE);
   }, [query, category, price, dateRange]);
 
-  const categoryOptions = useMemo<DropdownOption[]>(
-    () =>
-      EVENT_CATEGORY_FILTERS.filter((c) => c.id !== 'online').map((c) => ({
-        id: c.id,
-        label: c.id === 'all' ? 'All categories' : c.label,
-      })),
-    [],
-  );
+  useEffect(() => {
+    if (!category || category === 'all') {
+      setDbFilteredEvents(null);
+      return;
+    }
+    let cancelled = false;
+    fetchExternalEvents({ categorySlug: category }).then((rows) => {
+      if (!cancelled) setDbFilteredEvents(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [category]);
+
+  const categoryOptions = useMemo<DropdownOption[]>(() => {
+    const items = dbCategories.map((c) => ({ id: c.slug, label: c.label }));
+    if (items.length === 0) {
+      const seen = new Map<string, string>();
+      for (const e of events) {
+        for (const slug of e.categories || []) {
+          const k = slug.toLowerCase();
+          if (!seen.has(k)) {
+            seen.set(k, getEventCategoryLabels({ categories: [slug] }, labelMap)[0] || slug);
+          }
+        }
+      }
+      for (const [slug, label] of seen) items.push({ id: slug, label });
+    }
+    return [{ id: 'all', label: 'All categories' }, ...items];
+  }, [dbCategories, events, labelMap]);
 
   const priceOptions = useMemo<DropdownOption[]>(
     () =>
@@ -424,6 +449,18 @@ export const EventsExplorer: React.FC<EventsExplorerProps> = ({
       })),
     [],
   );
+
+  const activeEventsPool = useMemo(() => {
+    if (category === 'all' || dbFilteredEvents === null) return events;
+    const seenIds = new Set(dbFilteredEvents.map((e) => String(e.id)));
+    const localMatching = events.filter(
+      (e) =>
+        !seenIds.has(String(e.id)) &&
+        (!e.source || e.isUserCreated) &&
+        eventMatchesCategory(e, category),
+    );
+    return [...dbFilteredEvents, ...localMatching];
+  }, [category, dbFilteredEvents, events]);
 
   // Featured Events: curated upcoming featured events respecting search query
   const featuredEvents = useMemo(() => {
@@ -437,7 +474,7 @@ export const EventsExplorer: React.FC<EventsExplorerProps> = ({
 
   // Upcoming Events: respects search, category dropdown, price dropdown, and calendar date range
   const results = useMemo(() => {
-    const filtered = events.filter(
+    const filtered = activeEventsPool.filter(
       (e) =>
         isUpcoming(e) &&
         eventMatchesCategory(e, category) &&
@@ -446,7 +483,7 @@ export const EventsExplorer: React.FC<EventsExplorerProps> = ({
         eventMatchesSearch(e, query),
     );
     return pinFeaturedEvents(sortEvents(filtered, 'smart'));
-  }, [events, query, category, price, dateRange]);
+  }, [activeEventsPool, query, category, price, dateRange]);
 
   const activeFilterCount =
     (category !== 'all' ? 1 : 0) + (price !== 'all' ? 1 : 0) + (dateRange.start ? 1 : 0);
@@ -512,7 +549,7 @@ export const EventsExplorer: React.FC<EventsExplorerProps> = ({
               const priceLabel = getEventPriceLabel(evt);
               const today = isHappeningToday(evt);
               const dateText = evt.time ? `${evt.date} · ${evt.time.split('–')[0].trim()}` : evt.date;
-              const tagLabel = evt.genre || evt.category || '';
+              const categoryChips = getEventCategoryLabels(evt, labelMap);
 
               return (
                 <article
@@ -583,16 +620,16 @@ export const EventsExplorer: React.FC<EventsExplorerProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800/80">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#E0533C]/10 text-[#E0533C] text-[10px] font-black tabular-nums shrink-0">
                           <Tag className="w-3 h-3" />
                           <span>{priceLabel}</span>
                         </span>
-                        {tagLabel && (
-                          <span className="px-2 py-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 truncate">
-                            {tagLabel}
+                        {categoryChips.map((chip) => (
+                          <span key={chip} className="px-2 py-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 truncate max-w-[120px]">
+                            {chip}
                           </span>
-                        )}
+                        ))}
                       </div>
 
                       <button
@@ -681,11 +718,11 @@ export const EventsExplorer: React.FC<EventsExplorerProps> = ({
                               Today
                             </span>
                           )}
-                          {(evt.genre || evt.category) && (
-                            <span className="bg-black/60 backdrop-blur-xs text-white/95 text-[9px] font-bold px-2 py-0.5 rounded-md truncate max-w-full">
-                              {evt.genre || evt.category}
+                          {getEventCategoryLabels(evt, labelMap).map((chip) => (
+                            <span key={chip} className="bg-black/60 backdrop-blur-xs text-white/95 text-[9px] font-bold px-2 py-0.5 rounded-md truncate max-w-full">
+                              {chip}
                             </span>
-                          )}
+                          ))}
                         </div>
                         <button
                           type="button"
