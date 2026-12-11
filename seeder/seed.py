@@ -17,7 +17,8 @@ Data sources (all free)
 Per run:
   1. kill switch check            (feature_switches.seeder_enabled)
   2. load institutions.csv        -> seed_anchors (idempotent)
-  3. resolve names to coordinates (Nominatim; unmatched = 'unresolved')
+  3. resolve names to coordinates (Nominatim; unmatched = 'unresolved'), then retry a few
+     unresolved ones (limited retries with cooldowns, tracked at the end of `note`)
   4. cluster anchors              (campuses inside a bigger area share its search)
   5. scrape + seed spots around pending anchors until TIME_BUDGET_MIN is used
   6. write chain=true/false to $GITHUB_OUTPUT; the workflow re-dispatches itself while
@@ -87,6 +88,13 @@ RESOLVE_PER_RUN = _env("RESOLVE_PER_RUN", 200, int)
 DAILY_PLACE_CAP = _env("DAILY_PLACE_CAP", 4000, int)    # places scraped, rolling 24h (keeps volume polite to Google)
 DAILY_PHOTO_CAP = _env("DAILY_PHOTO_CAP", 3000, int)    # photo downloads, rolling 24h
 MIN_PLACES_PER_SCRAPE = _env("MIN_PLACES_PER_SCRAPE", 200, int)  # daily quota needed to start one area scrape
+# Retry policy for unresolved anchors (see retry_unresolved)
+RETRY_PER_RUN = _env("RETRY_PER_RUN", 5, int)                    # unresolved anchors retried per run
+RETRY_MAX_EMPTY = _env("RETRY_MAX_EMPTY", 3, int)                # retries when the geocoder returned nothing
+RETRY_EMPTY_COOLDOWN_H = _env("RETRY_EMPTY_COOLDOWN_H", 24, float)
+RETRY_MAX_MISMATCH = _env("RETRY_MAX_MISMATCH", 1, int)          # retries when it returned the wrong place
+RETRY_MISMATCH_COOLDOWN_H = _env("RETRY_MISMATCH_COOLDOWN_H", 720, float)
+RETRY_TRANSIENT_COOLDOWN_H = _env("RETRY_TRANSIENT_COOLDOWN_H", 1, float)
 
 # Greater Nairobi / Kiambu / Thika / Juja / Kajiado / Machakos bounding box (sanity check for resolved anchors).
 # lat_min is -1.60 so Machakos Town (about -1.52) is inside.
@@ -732,15 +740,77 @@ def nominatim_search(q):
     return data
 
 
+RETRY_MARK_RE = re.compile(r"\s*\[retry n=(\d+) next=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\]\s*$")
+
+
+def parse_retry(note):
+    """note -> (base_note, retries_used, next_eligible or None)."""
+    m = RETRY_MARK_RE.search(note or "")
+    if not m:
+        return note or "", 0, None
+    due = datetime.strptime(m.group(2), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return note[:m.start()], int(m.group(1)), due
+
+
+def is_mismatch(base_note):
+    """True when the geocoder answered with a place that did not match. An empty answer, or any
+    note we do not recognise, is treated as possibly temporary."""
+    prefix = "no confident match (top result: "
+    return base_note.startswith(prefix) and not base_note.startswith(prefix + "no result")
+
+
+def retry_note(base_note, retries, cooldown_h):
+    due = ts_url(datetime.now(timezone.utc) + timedelta(hours=cooldown_h))
+    return f"{base_note[:150]} [retry n={retries} next={due}]"
+
+
+def no_match_note(results, retries):
+    top = (results[0].get("display_name") if results else None) or "no result"
+    base = f"no confident match (top result: {top[:90]})"
+    return retry_note(base, retries, RETRY_MISMATCH_COOLDOWN_H if results else RETRY_EMPTY_COOLDOWN_H)
+
+
+def retry_due(row, now):
+    base, retries, due = parse_retry(row.get("note"))
+    limit = RETRY_MAX_MISMATCH if is_mismatch(base) else RETRY_MAX_EMPTY
+    return retries < limit and (due is None or now >= due)
+
+
+def geocode_anchor(r):
+    place_hint = r.get("area") or r.get("county") or ""
+    results = nominatim_search(f"{r['institution']}, {place_hint}, Kenya".replace(" ,", ","))
+    if not results and place_hint:
+        results = nominatim_search(f"{r['institution']}, Kenya")
+    return results
+
+
+def resolved_patch(r, results):
+    """Patch fields for the first confident match, or None."""
+    for p in results:
+        try:
+            lat, lng = float(p["lat"]), float(p["lon"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if not in_bbox(lat, lng):
+            continue
+        if name_matches(r["institution"], p.get("display_name", ""), ""):
+            return {
+                "lat": lat,
+                "lng": lng,
+                "place_id": f"osm:{p.get('osm_type', '')}{p.get('osm_id', '')}",
+                "resolved_name": (p.get("display_name") or "")[:200],
+                "resolve_status": "resolved",
+                "updated_at": now_iso(),
+            }
+    return None
+
+
 def resolve_pending(limit):
     rows = sb("GET", f"seed_anchors?resolve_status=eq.pending&select=*&order=institution.asc&limit={limit}")
     ok = bad = transient_errors = 0
     for r in rows:
-        place_hint = r.get("area") or r.get("county") or ""
         try:
-            results = nominatim_search(f"{r['institution']}, {place_hint}, Kenya".replace(" ,", ","))
-            if not results and place_hint:
-                results = nominatim_search(f"{r['institution']}, Kenya")
+            results = geocode_anchor(r)
         except NominatimTransientError as e:
             transient_errors += 1
             log(f"resolve transient error for {r['institution']!r}: {e}")
@@ -760,40 +830,64 @@ def resolve_pending(limit):
                 break
             continue
 
-        pick = None
-        for p in results:
-            try:
-                lat, lng = float(p["lat"]), float(p["lon"])
-            except (KeyError, ValueError, TypeError):
-                continue
-            if not in_bbox(lat, lng):
-                continue
-            if name_matches(r["institution"], p.get("display_name", ""), ""):
-                pick = (p, lat, lng)
-                break
-        if pick:
-            p, lat, lng = pick
-            patch = {
-                "lat": lat,
-                "lng": lng,
-                "place_id": f"osm:{p.get('osm_type', '')}{p.get('osm_id', '')}",
-                "resolved_name": (p.get("display_name") or "")[:200],
-                "resolve_status": "resolved",
-                "seed_status": "pending",
-                "updated_at": now_iso(),
-            }
+        patch = resolved_patch(r, results)
+        if patch:
+            patch["seed_status"] = "pending"
             ok += 1
         else:
-            top = (results[0].get("display_name") if results else None) or "no result"
             patch = {
                 "resolve_status": "unresolved",
                 "seed_status": "pending",
-                "note": f"no confident match (top result: {top[:120]})",
+                "note": no_match_note(results, 0),
                 "updated_at": now_iso(),
             }
             bad += 1
         sb("PATCH", f"seed_anchors?id=eq.{r['id']}", json=patch, prefer="return=minimal")
     log(f"resolve: {ok} resolved, {bad} unresolved, {transient_errors} transient errors")
+
+
+def retry_unresolved(limit):
+    """Retry a few unresolved anchors whose cooldown has passed and retry allowance remains.
+    Scoped to RADAA_REGION when set. Never touches region, seed_status or spots_added."""
+    if limit <= 0:
+        return
+    region = os.environ.get("RADAA_REGION")
+    if region and region not in VALID_REGIONS:
+        raise Fatal(f"invalid RADAA_REGION {region!r}")
+    scope = f"&region=eq.{region}" if region else ""
+    rows = sb_all(f"seed_anchors?resolve_status=eq.unresolved&seed_status=eq.pending{scope}&select=*",
+                  "institution.asc,area.asc")
+    now = datetime.now(timezone.utc)
+    due = [r for r in rows if retry_due(r, now)]
+    due.sort(key=lambda r: parse_retry(r.get("note"))[1])  # least-tried first
+    ok = bad = transient_errors = 0
+    for r in due[:limit]:
+        if not time_ok():
+            break
+        base, retries, _ = parse_retry(r.get("note"))
+        # guard: only write if the row is still unresolved
+        path = f"seed_anchors?id=eq.{r['id']}&resolve_status=eq.unresolved"
+        try:
+            results = geocode_anchor(r)
+        except NominatimTransientError as e:
+            transient_errors += 1
+            log(f"retry transient error for {r['institution']!r}: {e}")
+            # does not use up a retry
+            sb("PATCH", path, json={"note": retry_note(base, retries, RETRY_TRANSIENT_COOLDOWN_H),
+                                    "updated_at": now_iso()}, prefer="return=minimal")
+            if "429" in str(e):
+                break
+            continue
+        patch = resolved_patch(r, results)
+        if patch:
+            patch["note"] = f"resolved on retry {retries + 1}"
+            ok += 1
+        else:
+            patch = {"note": no_match_note(results, retries + 1), "updated_at": now_iso()}
+            bad += 1
+        sb("PATCH", path, json=patch, prefer="return=minimal")
+    log(f"retry unresolved: {len(due)} due, {ok} resolved, {bad} still unresolved, "
+        f"{transient_errors} transient errors")
 
 
 def plan_clusters(centers, pending):
@@ -1165,6 +1259,7 @@ def main():
         reset_stale()
         _face_models()  # fail fast, before spending any money
         resolve_pending(RESOLVE_PER_RUN)
+        retry_unresolved(RETRY_PER_RUN)
         cluster()
         ex = load_existing()
         s3 = r2_client()

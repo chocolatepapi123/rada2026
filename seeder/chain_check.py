@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """One workflow-level continuation check after all five regional jobs finish."""
 import os
-import sys
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -13,14 +12,17 @@ if not base or not key:
 
 headers = {"apikey": key, "Authorization": f"Bearer {key}"}
 
+
 def get(path):
     response = requests.get(f"{base}/rest/v1/{path}", headers=headers, timeout=45)
     response.raise_for_status()
     return response.json()
 
+
 switch = get("feature_switches?key=eq.seeder_enabled&select=enabled")
 enabled = len(switch) == 1 and switch[0].get("enabled") is True
-pending = get("seed_anchors?seed_status=eq.pending&resolve_status=in.(pending,resolved)&select=id&limit=1")
+# Unresolved anchors wait for their retry cooldown and the next scheduled run.
+pending = get("seed_anchors?seed_status=eq.pending&resolve_status=eq.resolved&select=id&limit=1")
 since = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
 runs = get(f"seed_runs?started_at=gte.{since}&select=searches,photos_downloaded")
 places_used = sum(int(row.get("searches") or 0) for row in runs)

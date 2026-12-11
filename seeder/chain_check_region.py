@@ -14,8 +14,10 @@ def check_region(region, get_fn, env=None):
     env = env if env is not None else os.environ
     switch = get_fn("feature_switches?key=eq.seeder_enabled&select=enabled")
     enabled = len(switch) == 1 and switch[0].get("enabled") is True
+    # Only resolved anchors are immediately scrapeable. Unresolved anchors are
+    # retried by the next scheduled run after their stored cooldown expires.
     pending = get_fn(
-        f"seed_anchors?region=eq.{region}&seed_status=eq.pending&resolve_status=in.(pending,resolved)&select=id&limit=1"
+        f"seed_anchors?region=eq.{region}&seed_status=eq.pending&resolve_status=eq.resolved&select=id&limit=1"
     )
     anchors = get_fn(f"seed_anchors?region=eq.{region}&select=spots_added&limit=1000")
     spots_used = sum(int(x.get("spots_added") or 0) for x in anchors)
