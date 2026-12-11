@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 
-test('logged-out startup in App.tsx opens the public homepage instead of forcing AuthModal', () => {
+test('logged-out startup in App.tsx opens the Events-first app directly as guest without forcing AuthModal', () => {
   const appSrc = readFileSync('src/App.tsx', 'utf8');
 
   const getSessionStart = appSrc.indexOf('supabase.auth.getSession().then(');
@@ -23,27 +23,20 @@ test('logged-out startup in App.tsx opens the public homepage instead of forcing
   assert.match(appSrc, /if \(oauthUrlError\)\s*\{\s*setAuthModalError\(oauthUrlError\);\s*setIsAuthModalOpen\(true\);/);
   assert.match(appSrc, /const requireAuth =[\s\S]*setIsAuthModalOpen\(true\);/);
 
-  // HomeTab receives guest flag and onOpenAuth callback.
-  assert.match(appSrc, /<HomeTab[\s\S]*isGuest=\{!session\?\.user\?\.id \|\| isGuestMode\}/);
-  assert.match(appSrc, /<HomeTab[\s\S]*onOpenAuth=\{/);
-
-  // PWA install auto-prompt does not cover the public landing page for logged-out visitors.
-  assert.match(appSrc, /!session\?\.user\?\.id \|\| isGuestMode \|\| isConsentBlocked \|\| isAuthModalOpen\) return;\s*\n\s*if \(hasDismissedInstallThisSession\(\)\) return;/);
+  // PWA install prompt remains available to new visitors including guests.
+  assert.match(appSrc, /if \(showSplash \|\| authLoading \|\| isPwaInstalled \|\| suspensionReason\) return;\s*\n\s*if \(hasDismissedInstallThisSession\(\)\) return;/);
 });
 
-test('HomeTab renders public landing banner for logged-out visitors with branding, description, Sign Up / Sign In CTA, and legal links', () => {
+test('HomeTab preserves the original Events-first home experience without a separate landing page', () => {
   const homeSrc = readFileSync('src/components/HomeTab.tsx', 'utf8');
 
-  assert.equal(homeSrc.includes('isGuest?: boolean;'), true);
-  assert.equal(homeSrc.includes('onOpenAuth?: () => void;'), true);
-  assert.equal(homeSrc.includes('data-testid="public-landing-hero"'), true);
-  assert.equal(homeSrc.includes('BRAND_LOGO_TRANSPARENT'), true);
-  assert.match(homeSrc, /places, events, movies, outings and social plans/i);
-  assert.equal(homeSrc.includes('Sign Up / Sign In'), true);
-  assert.equal(homeSrc.includes('href="/privacy"'), true);
-  assert.equal(homeSrc.includes('href="/terms"'), true);
-  assert.equal(homeSrc.includes('Privacy Policy'), true);
-  assert.equal(homeSrc.includes('Terms of Use'), true);
+  assert.equal(homeSrc.includes('public-landing-hero'), false);
+  assert.equal(homeSrc.includes('Upcoming Events'), true);
+
+  const headerSrc = readFileSync('src/components/Header.tsx', 'utf8');
+  const navSrc = readFileSync('src/components/Navigation.tsx', 'utf8');
+  assert.equal(headerSrc.includes('Log In / Sign Up'), true);
+  assert.equal(navSrc.includes('Log In / Sign Up'), true);
 });
 
 test('legal pages exist publicly and _redirects has no conflicting /privacy or /terms rewrites', () => {

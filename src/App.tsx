@@ -3582,15 +3582,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Show the RADAA PWA install prompt automatically for signed-in users once splash & boot finish (when not installed).
+  // Show the RADAA PWA install prompt automatically once splash & boot finish (when not installed).
   useEffect(() => {
-    if (showSplash || authLoading || isPwaInstalled || suspensionReason || !session?.user?.id || isGuestMode || isConsentBlocked || isAuthModalOpen) return;
+    if (showSplash || authLoading || isPwaInstalled || suspensionReason) return;
     if (hasDismissedInstallThisSession()) return;
     const t = window.setTimeout(() => {
       setIsInstallPromptOpen(true);
     }, 320);
     return () => window.clearTimeout(t);
-  }, [showSplash, authLoading, isPwaInstalled, suspensionReason, session?.user?.id, isGuestMode, isConsentBlocked, isAuthModalOpen]);
+  }, [showSplash, authLoading, isPwaInstalled, suspensionReason]);
 
   return (
     <ToastProvider>
@@ -3769,12 +3769,6 @@ export default function App() {
                 businesses={businesses}
                 currentLocation={currentLocation}
                 isGpsActive={isGpsActive}
-                isGuest={!session?.user?.id || isGuestMode}
-                onOpenAuth={() => {
-                  setAuthModalMessage('');
-                  setAuthModalError('');
-                  setIsAuthModalOpen(true);
-                }}
               />
             )}
                 </Suspense>
