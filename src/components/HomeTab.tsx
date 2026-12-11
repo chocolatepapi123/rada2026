@@ -15,7 +15,7 @@ import { BRAND_LOGO_TRANSPARENT } from '../lib/brand.ts';
 import { CinemaMovieSheet } from './CinemaExplorer.tsx';
 import { SpotsExplorer } from './SpotsExplorer.tsx';
 import { cleanMovieTitle, formatCinemaShortDate } from '../lib/cinemaProviders.ts';
-import { dedupeCinemaMovies, fetchSeededCinema, useMovieGenres } from '../lib/cinemaDb.ts';
+import { dedupeCinemaMovies } from '../lib/cinemaDb.ts';
 import { fetchExternalEvents, useEventCategories } from '../lib/externalEvents.ts';
 import { localPosterFor } from '../lib/localPosters.ts';
 import { SpotCategoryTile, SpotCategoryBadges } from './SpotCategoryBadge.tsx';
@@ -150,7 +150,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedVibe] = useState('all');
   const [selectedGenre, setSelectedGenre] = useState('all');
-  const [selectedCinemaGenre, setSelectedCinemaGenre] = useState('All');
   const [selectedCinemaLoc, setSelectedCinemaLoc] = useState('all');
   const [sheetMovie, setSheetMovie] = useState<CinemaMovie | null>(null);
   const [sheetOffer, setSheetOffer] = useState<BusinessOffer | null>(null);
@@ -633,8 +632,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
   const { categories: dbEventCategories, labelMap: eventCategoryLabelMap } = useEventCategories();
   const [dbFilteredEvents, setDbFilteredEvents] = useState<EventItem[] | null>(null);
-  const { genres: dbMovieGenres } = useMovieGenres();
-  const [dbGenreMovies, setDbGenreMovies] = useState<CinemaMovie[] | null>(null);
 
   // Filter live events with real-time query, vibe, genre, price tier, date, category and Home filters
   const homeEventCategoryId = selectedEventCategory;
@@ -652,20 +649,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       cancelled = true;
     };
   }, [homeEventCategoryId]);
-
-  useEffect(() => {
-    if (!selectedCinemaGenre || selectedCinemaGenre === 'All') {
-      setDbGenreMovies(null);
-      return;
-    }
-    let cancelled = false;
-    fetchSeededCinema(false, selectedCinemaGenre).then((rows) => {
-      if (!cancelled) setDbGenreMovies(rows);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedCinemaGenre]);
 
   const activeEventsPool = useMemo(() => {
     if (homeEventCategoryId === 'all' || dbFilteredEvents === null) return events;
@@ -730,11 +713,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       return { lat: -1.2864, lng: 36.8172 };
     };
 
-    const sourceList = selectedCinemaGenre !== 'All' && dbGenreMovies !== null
-      ? dbGenreMovies
-      : cinemaMovies;
-
-    const res = sourceList.filter(m => {
+    const res = cinemaMovies.filter(m => {
       const matchesLoc = selectedCinemaLoc === 'all' || m.location === selectedCinemaLoc;
       const genresArr = Array.isArray(m.genres) && m.genres.length > 0
         ? m.genres
@@ -742,11 +721,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       const matchesHomeGenre = selectedGenre === 'all' ||
         genresArr.some(g => g.toLowerCase().includes(selectedGenre.toLowerCase())) ||
         (m.genre && m.genre.toLowerCase().includes(selectedGenre.toLowerCase()));
-      const matchesCinemaGenre = selectedCinemaGenre === 'All' ||
-        genresArr.some(g => g.toLowerCase() === selectedCinemaGenre.toLowerCase()) ||
-        (m.genre && m.genre.toLowerCase().includes(selectedCinemaGenre.toLowerCase()));
 
-      if (!matchesLoc || !matchesHomeGenre || !matchesCinemaGenre) return false;
+      if (!matchesLoc || !matchesHomeGenre) return false;
 
       // Home area filter
       if (selectedHomeArea !== 'all') {
@@ -773,7 +749,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     });
 
     return dedupeCinemaMovies(res);
-  }, [cinemaMovies, dbGenreMovies, selectedCinemaLoc, selectedCinemaGenre, selectedGenre, searchQuery, feedOrigin, selectedHomeArea]);
+  }, [cinemaMovies, selectedCinemaLoc, selectedGenre, searchQuery, feedOrigin, selectedHomeArea]);
 
   // Filter offers by active status (published & non-expired), category and search query
   const activePromos = useActivePromotions();
@@ -1895,8 +1871,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         </div>
       )}
 
-      {/* IN CINEMAS (DB movie_genres dropdown + normalized deduplication + genres chips) */}
-      {(selectedHomeSection === 'all' || selectedHomeSection === 'cinemas') && (selectedVibe === 'all' || selectedVibe === 'cinemas') && (filteredCinemaMovies.length > 0 || selectedCinemaGenre !== 'All') && (
+      {/* IN CINEMAS (normalized deduplication + genres chips) */}
+      {(selectedHomeSection === 'all' || selectedHomeSection === 'cinemas') && (selectedVibe === 'all' || selectedVibe === 'cinemas') && filteredCinemaMovies.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -1905,28 +1881,13 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 In Cinemas
               </h2>
             </div>
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="Filter movies by genre"
-                value={selectedCinemaGenre}
-                onChange={(e) => setSelectedCinemaGenre(e.target.value)}
-                className="h-7 px-2.5 rounded-full text-[11px] font-bold bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2D6A4F] cursor-pointer"
-              >
-                <option value="All">All</option>
-                {dbMovieGenres.map((g) => (
-                  <option key={g.label} value={g.label}>
-                    {g.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => onOpenDedicatedViewAll('In Cinemas', 'cinemas')}
-                className="text-[11px] font-bold text-[#E0533C] hover:underline cursor-pointer whitespace-nowrap"
-              >
-                All Movies
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => onOpenDedicatedViewAll('In Cinemas', 'cinemas')}
+              className="text-[11px] font-bold text-[#E0533C] hover:underline cursor-pointer whitespace-nowrap"
+            >
+              All Movies
+            </button>
           </div>
 
           {/* Mall Location Pills */}
@@ -1947,81 +1908,68 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </div>
 
           {/* Movies Carousel with Official Posters & Genres */}
-          {filteredCinemaMovies.length > 0 ? (
-            <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-3 lg:grid-cols-4 md:gap-3.5 md:overflow-visible">
-              {filteredCinemaMovies.slice(0, moviesShown).map((movie) => {
-                const movieGenres = Array.isArray(movie.genres) && movie.genres.length > 0
-                  ? movie.genres
-                  : (movie.genre ? movie.genre.split(/[,/·|]+/).map(s => s.trim()).filter(Boolean) : []);
-                return (
-                <div
-                  key={movie.id}
-                  onClick={() => setSheetMovie(movie)}
-                  className="cinema-card flex flex-col justify-between w-52 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-2.5 shrink-0 shadow-sm cursor-pointer hover:border-[#2D6A4F] transition group"
-                >
-                  <div>
-                    <div
-                      className="h-60 bg-slate-200 dark:bg-slate-800 rounded-2xl mb-2.5 bg-cover bg-center relative overflow-hidden shadow-xs"
-                      style={{ backgroundImage: [movie.img, localPosterFor(movie.title)].filter(Boolean).map(u => `url('${u}')`).join(', ') || undefined }}
-                    >
-                      <span className="absolute top-2 right-2 bg-[#2D6A4F] text-white text-[9px] font-black px-2 py-0.5 rounded-md shadow-xs">
-                        {movie.format}
-                      </span>
-                      {movieGenres.length > 0 && (
-                        <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1">
-                          {movieGenres.slice(0, 3).map((gLabel) => (
-                            <span key={gLabel} className="bg-black/75 text-white text-[9px] font-bold px-2 py-0.5 rounded-md">
-                              {gLabel}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    <h3 className="font-extrabold text-xs line-clamp-1 text-slate-900 dark:text-slate-100 group-hover:text-[#2D6A4F] transition">
-                      {cleanMovieTitle(movie.title)}
-                    </h3>
-                    {movie.locationName && (
-                      <p className="text-[11px] font-semibold text-[#E0533C] mt-0.5 flex items-center gap-1">
-                        <MapPin className="w-3 h-3 shrink-0" />
-                        <span className="truncate">{movie.locationName}</span>
-                      </p>
-                    )}
-                    {(movie.times || (movie.status === 'coming_soon' && movie.date)) && (
-                      <p className="text-[10px] text-[#475569] dark:text-slate-300 mt-0.5 flex items-center gap-1">
-                        <Clock className="w-3 h-3 shrink-0" />
-                        <span className="truncate">
-                          {movie.times || `Opens ${formatCinemaShortDate(movie.date)}`}
-                        </span>
-                      </p>
+          <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-3 lg:grid-cols-4 md:gap-3.5 md:overflow-visible">
+            {filteredCinemaMovies.slice(0, moviesShown).map((movie) => {
+              const movieGenres = Array.isArray(movie.genres) && movie.genres.length > 0
+                ? movie.genres
+                : (movie.genre ? movie.genre.split(/[,/·|]+/).map(s => s.trim()).filter(Boolean) : []);
+              return (
+              <div
+                key={movie.id}
+                onClick={() => setSheetMovie(movie)}
+                className="cinema-card flex flex-col justify-between w-52 md:w-full bg-white dark:bg-[#1C1A1E] border border-slate-200 dark:border-slate-800 rounded-3xl p-2.5 shrink-0 shadow-sm cursor-pointer hover:border-[#2D6A4F] transition group"
+              >
+                <div>
+                  <div
+                    className="h-60 bg-slate-200 dark:bg-slate-800 rounded-2xl mb-2.5 bg-cover bg-center relative overflow-hidden shadow-xs"
+                    style={{ backgroundImage: [movie.img, localPosterFor(movie.title)].filter(Boolean).map(u => `url('${u}')`).join(', ') || undefined }}
+                  >
+                    <span className="absolute top-2 right-2 bg-[#2D6A4F] text-white text-[9px] font-black px-2 py-0.5 rounded-md shadow-xs">
+                      {movie.format}
+                    </span>
+                    {movieGenres.length > 0 && (
+                      <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1">
+                        {movieGenres.slice(0, 3).map((gLabel) => (
+                          <span key={gLabel} className="bg-black/75 text-white text-[9px] font-bold px-2 py-0.5 rounded-md">
+                            {gLabel}
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
-
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSheetMovie(movie);
-                    }}
-                    className="mt-3 w-full py-2 bg-[#2D6A4F] hover:bg-emerald-800 text-white rounded-xl text-[11px] font-black transition shadow-xs flex items-center justify-center gap-1.5"
-                  >
-                    <Film className="w-3.5 h-3.5" />
-                    <span>Showtimes</span>
-                  </button>
+                  <h3 className="font-extrabold text-xs line-clamp-1 text-slate-900 dark:text-slate-100 group-hover:text-[#2D6A4F] transition">
+                    {cleanMovieTitle(movie.title)}
+                  </h3>
+                  {movie.locationName && (
+                    <p className="text-[11px] font-semibold text-[#E0533C] mt-0.5 flex items-center gap-1">
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{movie.locationName}</span>
+                    </p>
+                  )}
+                  {(movie.times || (movie.status === 'coming_soon' && movie.date)) && (
+                    <p className="text-[10px] text-[#475569] dark:text-slate-300 mt-0.5 flex items-center gap-1">
+                      <Clock className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        {movie.times || `Opens ${formatCinemaShortDate(movie.date)}`}
+                      </span>
+                    </p>
+                  )}
                 </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="bg-[#F8F8F6] dark:bg-[#1C1A1E] border border-dashed border-slate-300 dark:border-slate-800 rounded-3xl p-5 text-center space-y-2">
-              <p className="text-xs font-bold text-slate-700 dark:text-slate-200">No movies found in {selectedCinemaGenre}.</p>
-              <button
-                type="button"
-                onClick={() => setSelectedCinemaGenre('All')}
-                className="px-3.5 py-1.5 rounded-xl bg-[#2D6A4F] text-white text-[11px] font-black cursor-pointer"
-              >
-                Show All Genres
-              </button>
-            </div>
-          )}
+
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSheetMovie(movie);
+                  }}
+                  className="mt-3 w-full py-2 bg-[#2D6A4F] hover:bg-emerald-800 text-white rounded-xl text-[11px] font-black transition shadow-xs flex items-center justify-center gap-1.5"
+                >
+                  <Film className="w-3.5 h-3.5" />
+                  <span>Showtimes</span>
+                </button>
+              </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
