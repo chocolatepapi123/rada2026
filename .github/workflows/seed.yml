@@ -61,8 +61,6 @@ jobs:
           GMAPS_CONCURRENCY: ${{ vars.GMAPS_CONCURRENCY }}
           DAILY_PLACE_CAP: ${{ vars.DAILY_PLACE_CAP }}
           DAILY_PHOTO_CAP: ${{ vars.DAILY_PHOTO_CAP }}
-          MIN_RATING: ${{ vars.MIN_RATING }}
-          MIN_REVIEWS: ${{ vars.MIN_REVIEWS }}
         run: |
           ACTION="${{ inputs.action || 'continue' }}"
           case "$ACTION" in

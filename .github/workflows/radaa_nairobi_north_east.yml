@@ -45,8 +45,6 @@ jobs:
           GROUPS: ${{ vars.GROUPS }}
           GMAPS_DEPTH: ${{ vars.GMAPS_DEPTH }}
           GMAPS_CONCURRENCY: ${{ vars.GMAPS_CONCURRENCY }}
-          MIN_RATING: ${{ vars.MIN_RATING }}
-          MIN_REVIEWS: ${{ vars.MIN_REVIEWS }}
         run: |
           set -euo pipefail
           ACTION="${{ inputs.action || 'continue' }}"
@@ -61,6 +59,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TOTAL_SPOT_CAP: ${{ vars.TOTAL_SPOT_CAP }}
           DAILY_PLACE_CAP: ${{ vars.DAILY_PLACE_CAP }}
           DAILY_PHOTO_CAP: ${{ vars.DAILY_PHOTO_CAP }}
         run: python seeder/chain_check_region.py nairobi_north_east

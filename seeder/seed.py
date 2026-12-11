@@ -67,9 +67,8 @@ R2_BUCKET = _env("R2_BUCKET", "rada-media")
 # e.g. https://pub-xxxx.r2.dev  (swap for your custom domain at launch)
 R2_PUBLIC_BASE = (_env("R2_PUBLIC_BASE", "") or "").rstrip("/")
 
-MIN_RATING = _env("MIN_RATING", 0.0, float)         # 0 = no rating filter
-MIN_REVIEWS = _env("MIN_REVIEWS", 0, int)           # 0 = no review filter
 GROUPS = [g.strip() for g in (_env("GROUPS", "eat,cafes,nightlife,outdoors,fun,sports,stays") or "").split(",") if g.strip()]
+VALID_REGIONS = {"nairobi_west", "nairobi_north_east", "kiambu", "kajiado", "machakos"}
 GMAPS_IMAGE = _env("GMAPS_IMAGE", "gosom/google-maps-scraper:latest")
 GMAPS_DEPTH = _env("GMAPS_DEPTH", 2, int)           # scroll depth per search term (more = more places, slower)
 GMAPS_CONCURRENCY = _env("GMAPS_CONCURRENCY", 3, int)
@@ -395,19 +394,63 @@ def gmaps_scrape(queries, lat, lng, radius_m):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _first_present(*vals):
+    for v in vals:
+        if v is None:
+            continue
+        if isinstance(v, str) and not v.strip():
+            continue
+        return v
+    return None
+
+
+def _extract_place_id(raw):
+    pid = _first_present(raw.get("place_id"), raw.get("placeId"))
+    if isinstance(pid, str):
+        return pid.strip()
+    cid = raw.get("cid")
+    if cid is not None:
+        cid_s = str(cid).strip()
+        if cid_s and cid_s != "0":
+            return f"cid:{cid_s}"
+    did = _first_present(raw.get("data_id"), raw.get("dataId"))
+    if did is not None:
+        return str(did).strip()
+    link = _first_present(raw.get("link"), raw.get("url"))
+    if isinstance(link, str):
+        m = re.search(r"[?&]query_place_id=([^&]+)", link)
+        if m:
+            return m.group(1).strip()
+    return None
+
+
 def normalize(raw):
     """gosom place record -> the field names the rest of the seeder uses."""
-    gps = raw.get("gps_coordinates") or {}
-    lat = raw.get("latitude", gps.get("latitude"))
-    lng = raw.get("longitude", gps.get("longitude"))
+    gps = raw.get("gps_coordinates") if isinstance(raw.get("gps_coordinates"), dict) else {}
+    loc = raw.get("location") if isinstance(raw.get("location"), dict) else {}
+    lat = _first_present(
+        raw.get("latitude"), raw.get("lat"),
+        gps.get("latitude"), gps.get("lat"),
+        loc.get("lat"), loc.get("latitude"),
+    )
+    # Note: gosom/google-maps-scraper Entry uses json:"longtitude" (legacy spelling) in addition to "longitude".
+    lng = _first_present(
+        raw.get("longitude"), raw.get("longtitude"), raw.get("lng"), raw.get("lon"),
+        gps.get("longitude"), gps.get("longtitude"), gps.get("lng"), gps.get("lon"),
+        loc.get("lng"), loc.get("longitude"), loc.get("longtitude"), loc.get("lon"),
+    )
     imgs = []
-    for im in raw.get("images") or []:
-        u = im.get("image") if isinstance(im, dict) else im
-        if isinstance(u, str) and u.startswith("http") and u not in imgs:
-            imgs.append(u)
-    th = raw.get("thumbnail")
-    if isinstance(th, str) and th.startswith("http") and th not in imgs:
-        imgs.append(th)
+    for im in (raw.get("images") or raw.get("imageUrls") or []):
+        u = _first_present(im.get("image"), im.get("url")) if isinstance(im, dict) else im
+        if isinstance(u, str):
+            u = u.strip()
+            if u.startswith("http") and u not in imgs:
+                imgs.append(u)
+    for extra in (raw.get("thumbnail"), raw.get("imageUrl")):
+        if isinstance(extra, str):
+            extra = extra.strip()
+            if extra.startswith("http") and extra not in imgs:
+                imgs.append(extra)
     hours = []
     oh = raw.get("open_hours") or {}
     if isinstance(oh, dict):
@@ -415,7 +458,11 @@ def normalize(raw):
             hours.append({"day": day, "hours": ", ".join(v) if isinstance(v, list) else str(v)})
     status = str(raw.get("status") or "").lower()
     ca = raw.get("complete_address") or {}
-    pid = raw.get("place_id") or (f"cid:{raw['cid']}" if raw.get("cid") else None) or raw.get("data_id")
+    pid = _extract_place_id(raw)
+
+    cat_name = _first_present(raw.get("category"), raw.get("categoryName"))
+    if not cat_name and isinstance(raw.get("categories"), list):
+        cat_name = _first_present(*[c for c in raw["categories"] if isinstance(c, str)])
 
     def num(v):
         try:
@@ -423,15 +470,25 @@ def normalize(raw):
         except (TypeError, ValueError):
             return None
 
+    rating = num(_first_present(raw.get("review_rating"), raw.get("totalScore")))
+    reviews = int(num(_first_present(raw.get("review_count"), raw.get("reviewsCount"))) or 0)
+
     return {
-        "placeId": pid, "title": raw.get("title"),
+        "placeId": pid,
+        "title": _first_present(raw.get("title"), raw.get("name")),
         "location": {"lat": num(lat), "lng": num(lng)},
-        "categoryName": raw.get("category"),
-        "totalScore": num(raw.get("review_rating")), "reviewsCount": int(num(raw.get("review_count")) or 0),
-        "imageUrls": imgs, "address": raw.get("address"), "openingHours": hours,
-        "phone": raw.get("phone"), "website": raw.get("website"),
+        "categoryName": cat_name,
+        "categories": [c for c in (raw.get("categories") or []) if isinstance(c, str) and c.strip()],
+        "totalScore": rating,
+        "reviewsCount": reviews,
+        "imageUrls": imgs,
+        "address": raw.get("address"),
+        "openingHours": hours,
+        "phone": _first_present(raw.get("phone"), raw.get("phoneUnformatted")),
+        "website": _first_present(raw.get("web_site"), raw.get("website")),
         "neighborhood": (ca.get("borough") or None) if isinstance(ca, dict) else None,
-        "permanentlyClosed": "permanent" in status, "temporarilyClosed": "temporar" in status,
+        "permanentlyClosed": bool(raw.get("permanentlyClosed")) or "permanent" in status,
+        "temporarilyClosed": bool(raw.get("temporarilyClosed")) or "temporar" in status,
     }
 
 
@@ -576,24 +633,43 @@ def default_radius(kind, typ):
     return 2500 if typ.lower() in ("university", "university college") else 1500
 
 
-def load_institutions():
+def read_institutions_csv(region=None):
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "institutions.csv")
     with open(path, encoding="utf-8", newline="") as f:
         rows = [r for r in csv.DictReader(f) if (r.get("institution") or "").strip()]
     payload = []
+    region_map = {}
     for r in rows:
+        institution = r["institution"].strip()
+        area = (r.get("area") or "").strip()
+        row_region = (r.get("region") or "").strip()
+        if row_region not in VALID_REGIONS:
+            raise Fatal(f"institutions.csv row ({institution!r}, {area!r}) has invalid region {row_region!r}")
+        region_map[(institution, area)] = row_region
+        if region is not None and row_region != region:
+            continue
         kind = (r.get("kind") or "institution").strip() or "institution"
         typ = (r.get("type") or "").strip()
         radius = int(float(r["radius_m"])) if (r.get("radius_m") or "").strip() else default_radius(kind, typ)
         payload.append({
-            "institution": r["institution"].strip(),
-            "area": (r.get("area") or "").strip(),
+            "institution": institution,
+            "area": area,
             "county": (r.get("county") or "").strip(),
-            "inst_type": typ, "kind": kind, "radius_m": radius,
+            "inst_type": typ,
+            "kind": kind,
+            "radius_m": radius,
+            "region": row_region,
         })
-    sb("POST", "seed_anchors?on_conflict=institution,area", json=payload,
-       prefer="resolution=ignore-duplicates,return=minimal")
-    log(f"institutions.csv: {len(payload)} rows synced")
+    return payload, region_map
+
+
+def load_institutions(region=None):
+    payload, _ = read_institutions_csv(region=region)
+    if payload:
+        sb("POST", "seed_anchors?on_conflict=institution,area", json=payload,
+           prefer="resolution=merge-duplicates,return=minimal")
+    scope = region or "all"
+    log(f"institutions.csv ({scope}): {len(payload)} rows synced")
 
 
 def reset_stale():
@@ -692,11 +768,11 @@ def plan_clusters(centers, pending):
 
 def cluster():
     done = sb("GET", "seed_anchors?resolve_status=eq.resolved&seed_status=in.(done,running)"
-                     "&spots_added=gt.0&select=lat,lng,institution,radius_m")
+                     "&spots_added=gt.0&select=lat,lng,institution,area,radius_m")
     centers = [(d["lat"], d["lng"], d["institution"], d.get("radius_m") or 1500)
                for d in done if d.get("lat") is not None]
     pending = sb("GET", "seed_anchors?resolve_status=eq.resolved&seed_status=eq.pending"
-                        "&spots_added=eq.0&select=id,lat,lng,institution,radius_m"
+                        "&spots_added=eq.0&select=id,lat,lng,institution,area,radius_m"
                         "&order=radius_m.desc,institution.asc")
     covered = plan_clusters(centers, pending)
     for aid, label in covered:
@@ -736,39 +812,63 @@ def hours_list(item):
     return out
 
 
-def evaluate(item, a, ex):
-    """Normalized scraped place -> candidate dict, or None if it does not qualify."""
+REJECTION_KEYS = (
+    "missing_place_id",
+    "existing_place_id",
+    "skipped_place_id",
+    "closed_business",
+    "missing_coords",
+    "outside_radius",
+    "missing_name",
+    "unsupported_category",
+    "duplicate_nearby_name",
+    "insufficient_image_urls",
+)
+
+
+def new_rejection_counts():
+    return {k: 0 for k in REJECTION_KEYS}
+
+
+def evaluate(item, a, ex, rejects=None):
+    """Normalized scraped place -> candidate dict, or None if it does not qualify.
+    Note: External Google ratings and review counts are never used to disqualify places."""
+    def reject(reason):
+        if rejects is not None:
+            rejects[reason] = rejects.get(reason, 0) + 1
+        return None
+
     pid = item.get("placeId")
-    if not pid or pid in ex["pids"] or pid in ex["skipped"]:
-        return None
+    if not pid:
+        return reject("missing_place_id")
+    if pid in ex["pids"]:
+        return reject("existing_place_id")
+    if pid in ex["skipped"]:
+        return reject("skipped_place_id")
     if item.get("permanentlyClosed") or item.get("temporarilyClosed"):
-        return None
+        return reject("closed_business")
     loc = item.get("location") or {}
     lat, lng = loc.get("lat"), loc.get("lng")
-    if lat is None or lng is None:
-        return None
+    if lat is None or lng is None or (lat == 0 and lng == 0):
+        return reject("missing_coords")
     # a little slack: the scraper's search circle is approximate
     if haversine(a["lat"], a["lng"], lat, lng) > float(a.get("radius_m") or 1500) * 1.1:
-        return None
-    rating = item.get("totalScore") or 0.0
-    reviews = item.get("reviewsCount") or 0
-    if rating < MIN_RATING or reviews < MIN_REVIEWS:
-        return None
+        return reject("outside_radius")
     name = (item.get("title") or "").strip()
     if not name:
-        return None
+        return reject("missing_name")
     cats = categorize(name, item.get("categoryName"))
     if not cats or CATEGORY_GROUP.get(cats[0]) not in GROUPS:
-        return None
+        return reject("unsupported_category")
     nk = norm(name)
     for k, la, ln in ex["names"]:
         if k == nk and haversine(la, ln, lat, lng) < 150:
-            return None
+            return reject("duplicate_nearby_name")
     imgs = [u for u in (item.get("imageUrls") or []) if isinstance(u, str) and u.startswith("http")]
     if len(imgs) < MIN_CLEAN_PHOTOS:
-        return None
+        return reject("insufficient_image_urls")
     return {"item": item, "pid": pid, "name": name, "lat": lat, "lng": lng, "cats": cats,
-            "images": imgs, "score": len(imgs) + rating}
+            "images": imgs, "score": len(imgs)}
 
 
 def r2_client():
@@ -782,6 +882,8 @@ def r2_client():
 
 def add_spot(c, a, ex, s3):
     p, pid = c["item"], c["pid"]
+    if pid in ex["pids"] or pid in ex["skipped"]:
+        return False
     kept, kept_hashes = [], []
     candidates = c["images"][:MAX_PHOTO_CANDIDATES]
     tried = 0
@@ -868,10 +970,18 @@ def seed_anchor(a, ex, s3):
     if not places_ok() or not time_ok():
         return 0, False, 0
     items = scrape_area(a)
-    ranked = [e for e in (evaluate(i, a, ex) for i in items) if e]
-    ranked.sort(key=lambda e: e["score"], reverse=True)
-    ranked = interleave_by_category(ranked)
-    log(f"  radius {int(a.get('radius_m') or 0)} m: scraped {len(items)} places, {len(ranked)} new candidates")
+    rejects = new_rejection_counts()
+    candidates = [e for e in (evaluate(i, a, ex, rejects=rejects) for i in items) if e]
+    candidates.sort(key=lambda e: e["score"], reverse=True)
+    deduped, seen_pids = [], set()
+    for c in candidates:
+        if c["pid"] in seen_pids:
+            continue
+        seen_pids.add(c["pid"])
+        deduped.append(c)
+    ranked = interleave_by_category(deduped)
+    rej_summary = ", ".join(f"{k}={v}" for k, v in rejects.items() if v) or "none"
+    log(f"  radius {int(a.get('radius_m') or 0)} m: scraped {len(items)} places, {len(ranked)} new candidates (rejected: {rej_summary})")
     added = 0
     for c in ranked:
         if added >= MAX_SPOTS_PER_ANCHOR or total_cap_reached():
@@ -935,6 +1045,9 @@ def main():
         write_output(False)
         return 1
 
+    if os.environ.get("MIN_RATING") or os.environ.get("MIN_REVIEWS"):
+        log("note: MIN_RATING/MIN_REVIEWS env vars are ignored; Radaa manages ratings/reviews internally")
+
     if args.enable:
         set_switch(True)
     if not switch_enabled():
@@ -957,6 +1070,13 @@ def main():
         log(f"seeded so far: {SEEDED_BASE['n']} / {TOTAL_SPOT_CAP}")
         if total_cap_reached():
             set_switch(False)
+            if os.environ.get("RADAA_REGION"):
+                note = f"regional spot cap {TOTAL_SPOT_CAP} already reached for {os.environ['RADAA_REGION']}"
+                log(note)
+                sb("PATCH", f"seed_runs?id=eq.{run['id']}", json={"finished_at": now_iso(), "note": note[:300]},
+                   prefer="return=minimal")
+                write_output(False)
+                return 0
             raise Fatal(f"total spot cap {TOTAL_SPOT_CAP} already reached; raise TOTAL_SPOT_CAP to continue")
         load_institutions()
         reset_stale()
