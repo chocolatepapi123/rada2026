@@ -154,7 +154,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           username: match.username,
           name: user.name || `@${match.username}`,
           handle: `@${match.username}`,
-          avatar: user.avatar || match.avatar_url || '',
+          avatar: match.avatar_url || user.avatar || '',
           bio: user.bio || match.bio || '',
         });
       })

@@ -2004,6 +2004,68 @@ export async function fetchSavedPlans(uid: string): Promise<{
 // OUTINGS & PUBLIC PLANS SYNC (SUPABASE)
 // =====================================================================
 const OUTINGS_LOCAL_KEY = 'rada_outings_cache';
+const OUTING_HOST_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Updates hostAvatar in-place (immutably) only for outings hosted by `hostId`. */
+export function patchHostAvatarInOutings(
+  list: OutingPlan[],
+  hostId: string,
+  avatarUrl: string
+): { updated: OutingPlan[]; changed: boolean } {
+  if (!hostId || !Array.isArray(list) || list.length === 0) {
+    return { updated: list, changed: false };
+  }
+  let changed = false;
+  const updated = list.map((o) => {
+    if (o.hostId !== hostId || o.hostAvatar === avatarUrl) return o;
+    changed = true;
+    return { ...o, hostAvatar: avatarUrl };
+  });
+  return { updated: changed ? updated : list, changed };
+}
+
+/**
+ * Replaces snapshotted `hostAvatar` values with each creator's current `profiles.avatar_url`.
+ * Falls back gracefully to the existing snapshot when the lookup is empty or unavailable.
+ */
+export async function hydrateOutingHostAvatars(
+  outings: OutingPlan[],
+  fetchProfiles?: (ids: string[]) => Promise<{ data: Array<{ id?: string | null; avatar_url?: string | null }> | null; error?: any }>
+): Promise<OutingPlan[]> {
+  if (!Array.isArray(outings) || outings.length === 0) return outings;
+  const hostIds = Array.from(
+    new Set(
+      outings
+        .map((o) => String(o.hostId || '').trim())
+        .filter((id) => OUTING_HOST_UUID_RE.test(id))
+    )
+  );
+  if (hostIds.length === 0) return outings;
+
+  try {
+    const res = fetchProfiles
+      ? await fetchProfiles(hostIds)
+      : await supabase.from('profiles').select('id, avatar_url').in('id', hostIds);
+    if (res?.error || !Array.isArray(res?.data) || res.data.length === 0) {
+      return outings;
+    }
+    const avatarByHost = new Map<string, string>();
+    for (const p of res.data) {
+      const id = p?.id ? String(p.id) : '';
+      const avatar = cleanAvatarUrl(p?.avatar_url);
+      if (id && avatar) {
+        avatarByHost.set(id, avatar);
+      }
+    }
+    if (avatarByHost.size === 0) return outings;
+    return outings.map((o) => {
+      const liveAvatar = avatarByHost.get(String(o.hostId || '').trim());
+      return liveAvatar && liveAvatar !== o.hostAvatar ? { ...o, hostAvatar: liveAvatar } : o;
+    });
+  } catch {
+    return outings;
+  }
+}
 
 export async function fetchOutings(): Promise<OutingPlan[] | null> {
   if (!isSupabaseConfigured) {
@@ -2052,7 +2114,7 @@ export async function fetchOutings(): Promise<OutingPlan[] | null> {
         });
       }
 
-      const formatted: OutingPlan[] = outingsData.map((row: any) => {
+      const formattedRaw: OutingPlan[] = outingsData.map((row: any) => {
         const d = row.data && typeof row.data === 'object' ? row.data : {};
         const attList: OutingAttendee[] = (attendeesMap[row.id] || d.attendees || []).map((a: any) => {
           const ah = toHandle(a.userHandle || a.user_handle);
@@ -2085,6 +2147,7 @@ export async function fetchOutings(): Promise<OutingPlan[] | null> {
         } as OutingPlan;
       });
 
+      const formatted = await hydrateOutingHostAvatars(formattedRaw);
       localStorage.setItem(OUTINGS_LOCAL_KEY, JSON.stringify(formatted));
       return formatted;
     }

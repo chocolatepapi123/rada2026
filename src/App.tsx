@@ -3360,6 +3360,16 @@ export default function App() {
     }
   };
 
+  const syncOwnOutingHostAvatar = (uid: string, avatarUrl: string) => {
+    setOutings(prev => {
+      const { updated, changed } = cloud.patchHostAvatarInOutings(prev, uid, avatarUrl);
+      if (changed) {
+        writeJSON('rada_outings_cache', updated);
+      }
+      return updated;
+    });
+  };
+
   // Applies identity changes (username, display name, bio, avatar, pro flag) coming from the
   // account/profile screens. Keeps `handle` ("@username") in sync and caches the result locally.
   const handleOwnProfileChange = (patch: Partial<UserProfile>) => {
@@ -3371,6 +3381,7 @@ export default function App() {
     if (session?.user?.id && !isGuestMode) {
       if (patch.avatar !== undefined) {
         updateAccountLook(session.user.id, { avatar: patch.avatar });
+        syncOwnOutingHostAvatar(session.user.id, patch.avatar);
       }
       if (patch.username !== undefined) {
         void syncSavedAccountFromProfile(session.user.id);
@@ -3384,6 +3395,7 @@ export default function App() {
     if (session?.user?.id && !isGuestMode) {
       if (updates.avatar !== undefined) {
         updateAccountLook(session.user.id, { avatar: updates.avatar });
+        syncOwnOutingHostAvatar(session.user.id, updates.avatar);
       }
       if (updates.username !== undefined) {
         void syncSavedAccountFromProfile(session.user.id);
