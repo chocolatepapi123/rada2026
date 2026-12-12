@@ -10,12 +10,17 @@ import {
   computeAutoEventRankings,
   computeAutoMovieRankings,
   computeAutoSpotRankings,
+  formatJoinCoverageLabel,
   formatNairobiWeekLabel,
   moveRankingEntry,
   nairobiWeekEnd,
   nairobiWeekStart,
   normalizeDraftEntries,
+  parseEventGoingJoinCoverage,
+  parseEventGoingMap,
+  parseSpotReviewsWeek,
   resolveHybridTopTen,
+  resolveWeeklyEventRsvps,
   shiftNairobiWeek,
   type RankingWeekRecord,
 } from '../src/lib/topTenRankings.ts';
@@ -102,8 +107,8 @@ test('computeAutoSpotRankings scores overall and per-category using genuine view
   const signals = {
     spot_views: { 'sp-popular': 25 },
     spot_visits: { 'sp-popular': 4 },
-    spot_reviews: {
-      'sp-popular': { count: 80, avg: 4.7 },
+    spot_reviews_week: {
+      'sp-popular': { count: 6, avg: 4.8 },
       'sp-one-rev': { count: 1, avg: 5.0 },
     },
   };
@@ -116,10 +121,13 @@ test('computeAutoSpotRankings scores overall and per-category using genuine view
   assert.equal(restaurants[0].auto_rank, 1);
   assert.ok(restaurants[0].reason.includes('25 views'));
   assert.ok(restaurants[0].reason.includes('4 visits this wk'));
+  assert.ok(restaurants[0].reason.includes('6 reviews this wk'));
 
-  // Rooftops category returns only rooftop spots
+  // Rooftops category returns only rooftop spots and keeps lifetime rating label when no weekly reviews exist
   const rooftops = computeAutoSpotRankings(spots, 'rooftops', signals);
   assert.deepEqual(rooftops.map((r) => r.item_id), ['sp-rooftop']);
+  assert.equal(rooftops[0].metrics.weeklyReviews, 0);
+  assert.ok(rooftops[0].reason.includes('4.8★ rating'));
 });
 
 test('computeAutoMovieRankings scores by weekly showtimes, cinema reach, and IMAX/3D while excluding coming-soon duplicates', () => {
@@ -171,7 +179,7 @@ test('computeAutoMovieRankings scores by weekly showtimes, cinema reach, and IMA
   assert.ok(ranked[0].reason.includes('IMAX'));
 });
 
-test('computeAutoEventRankings scores by real goingCount, target week timing, trending flag, and drops past events', () => {
+test('computeAutoEventRankings scores strictly from weekly RSVP signals, target week timing, and drops past events', () => {
   const now = new Date('2026-12-14T09:00:00+03:00');
   const events = [
     makeEvent({
@@ -186,7 +194,7 @@ test('computeAutoEventRankings scores by real goingCount, target week timing, tr
       id: 'e-later',
       title: 'February Gala',
       startAt: '2027-02-15T18:00:00+03:00',
-      goingCount: 2,
+      goingCount: 99,
     }),
     makeEvent({
       id: 'e-past',
@@ -196,13 +204,91 @@ test('computeAutoEventRankings scores by real goingCount, target week timing, tr
     }),
   ];
 
-  const ranked = computeAutoEventRankings(events, '2026-12-14', { event_going: { 'e-hot': 25 } }, now);
+  // Provide old lifetime keys to ensure they are ignored
+  const signals = {
+    event_going_week: { 'e-hot': 12 },
+    event_going_for_week_events: { 'e-hot': 18 },
+    event_going_join_coverage: parseEventGoingJoinCoverage({ matched: 18, total: 24 }),
+    event_going: { 'e-later': 500 },
+  } as any;
+
+  const ranked = computeAutoEventRankings(events, '2026-12-14', signals, now);
   assert.deepEqual(
     ranked.map((r) => r.item_id),
     ['e-hot', 'e-later'],
   );
-  assert.ok(ranked[0].reason.includes('25 going'));
+  assert.equal(ranked[0].metrics.weeklyGoing, 18);
+  assert.equal(ranked[0].metrics.weekRsvps, 12);
+  assert.equal(ranked[0].metrics.forWeekEventRsvps, 18);
+  assert.equal(ranked[0].metrics.coveragePartial, true);
+  assert.ok(ranked[0].reason.includes('18 RSVPs (wk event)'));
   assert.ok(ranked[0].reason.includes('This week'));
+
+  // Lifetime goingCount and legacy `event_going` must NOT leak into weekly score
+  assert.equal(ranked[1].metrics.weeklyGoing, 0);
+  assert.equal(ranked[1].metrics.rsvpMapped, false);
+});
+
+test('weekly signal parsers handle partial RSVP join coverage, unmapped counts, and missing data safely', () => {
+  // Ratio, percentage, matched/total, empty, and null cases
+  assert.equal(parseEventGoingJoinCoverage(null), null);
+
+  const partial = parseEventGoingJoinCoverage({ matched: 3, total: 10 });
+  assert.ok(partial);
+  assert.equal(partial.matched, 3);
+  assert.equal(partial.total, 10);
+  assert.equal(partial.unmapped, 7);
+  assert.equal(partial.pct, 30);
+  assert.equal(partial.isPartial, true);
+  assert.equal(partial.isEmpty, false);
+  assert.equal(
+    formatJoinCoverageLabel(partial),
+    '3/10 RSVPs mapped to external events (30%) · 7 unmapped',
+  );
+
+  const pctOnly = parseEventGoingJoinCoverage({ pct: 65 });
+  assert.ok(pctOnly);
+  assert.equal(pctOnly.isPartial, true);
+  assert.equal(formatJoinCoverageLabel(pctOnly), '65% of RSVPs mapped to external events');
+
+  const emptyCov = parseEventGoingJoinCoverage({ matched: 0, total: 0 });
+  assert.ok(emptyCov);
+  assert.equal(emptyCov.isEmpty, true);
+  assert.equal(emptyCov.isPartial, false);
+  assert.equal(formatJoinCoverageLabel(emptyCov), 'No weekly event RSVPs recorded yet');
+
+  // Event RSVP map shapes (array, scalar total, object summary, record map)
+  const arr = parseEventGoingMap([{ event_id: 'ev-1', count: 5 }, { id: 'ev-2', going_count: 2 }]);
+  assert.deepEqual(arr.map, { 'ev-1': 5, 'ev-2': 2 });
+  assert.equal(arr.totalCount, 7);
+
+  const scalar = parseEventGoingMap(14);
+  assert.deepEqual(scalar.map, {});
+  assert.equal(scalar.totalCount, 14);
+
+  const summary = parseEventGoingMap({ total: 10, matched: 4, unmapped: 6 });
+  assert.deepEqual(summary.map, {});
+  assert.equal(summary.totalCount, 10);
+
+  // Spot weekly reviews parser ignores invalid/zero rows
+  const spotRev = parseSpotReviewsWeek({
+    'sp-1': { count: 3, avg: 4.66 },
+    'sp-zero': { count: 0, avg: 5 },
+    'sp-bad': null,
+  });
+  assert.deepEqual(spotRev, { 'sp-1': { count: 3, avg: 4.7 } });
+
+  // resolveWeeklyEventRsvps never invents counts for unmapped events
+  const unmapped = resolveWeeklyEventRsvps('ev-missing', {
+    event_going_week: { 'ev-other': 8 },
+    event_going_for_week_events: {},
+  });
+  assert.deepEqual(unmapped, {
+    weekRsvps: 0,
+    forWeekEventRsvps: 0,
+    effectiveRsvps: 0,
+    hasWeeklySignal: false,
+  });
 });
 
 test('hybrid editorial controls handle pinning, reordering, duplicates, exclusions, drafts, publishing, and unpublishing fallback', () => {
@@ -302,4 +388,19 @@ test('migration SQL and UI integrations enforce admin-only writes, uniqueness, R
   assert.ok(read('src/components/CinemaExplorer.tsx').includes("usePublishedTop10('movies', 'all', weekStart)"));
   assert.ok(read('src/components/EventsExplorer.tsx').includes("usePublishedTop10('events', 'all', weekStart)"));
   assert.ok(read('src/components/HomeTab.tsx').includes('usePublishedTop10Map()'));
+
+  // Weekly-only signal contract and published-lock UI invariants
+  const engineSrc = read('src/lib/topTenRankings.ts');
+  assert.ok(engineSrc.includes('d.spot_reviews_week'));
+  assert.ok(engineSrc.includes('d.event_going_week'));
+  assert.ok(engineSrc.includes('d.event_going_for_week_events'));
+  assert.ok(engineSrc.includes('d.event_going_join_coverage'));
+  assert.ok(!/d\.spot_reviews\b(?!_week)/.test(engineSrc), 'Must not read lifetime d.spot_reviews');
+  assert.ok(!/d\.event_going\b(?!_week|_for_week_events|_join_coverage)/.test(engineSrc), 'Must not read lifetime d.event_going');
+
+  const panelSrc = read('src/components/AdminTopTenPanel.tsx');
+  assert.ok(panelSrc.includes('Unpublish to edit'));
+  assert.ok(panelSrc.includes('Published &amp; Locked'));
+  assert.ok(panelSrc.includes('formatJoinCoverageLabel'));
+  assert.ok(!panelSrc.includes('Update Live'), 'Published rankings must not show direct Update Live editing');
 });

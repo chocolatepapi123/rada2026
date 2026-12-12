@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Trophy, Pin, PinOff, ArrowUp, ArrowDown, Trash2, Plus, RotateCcw,
   Eye, Save, CheckCircle2, XCircle, Search, Calendar, Sparkles,
-  AlertCircle, History, X, Ban, RefreshCw,
+  AlertCircle, History, X, Ban, RefreshCw, Lock, Loader2,
 } from 'lucide-react';
 import type { CinemaMovie, EventItem, SpotItem } from '../types.ts';
 import type { ToastOptions } from './Toast.tsx';
@@ -20,6 +20,7 @@ import {
   computeAutoMovieRankings,
   computeAutoSpotRankings,
   fetchTop10AutoSignals,
+  formatJoinCoverageLabel,
   formatNairobiWeekLabel,
   getSelectableWeeks,
   moveRankingEntry,
@@ -161,18 +162,21 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
   }, [serverRecord, autoPool, dirty]);
 
   const markChanged = (nextEntries: RankingEntry[], nextExcluded = excludedIds) => {
+    if (isPublished) return;
     setEntries(nextEntries);
     setExcludedIds(nextExcluded);
     setDirty(true);
   };
 
   const handleMove = (idx: number, dir: -1 | 1) => {
+    if (isPublished) return;
     const target = idx + dir;
     if (target < 0 || target >= entries.length) return;
     markChanged(moveRankingEntry(entries, idx, target));
   };
 
   const handlePinToggle = (idx: number) => {
+    if (isPublished) return;
     const item = entries[idx];
     if (!item) return;
     const nextPinned = !item.is_pinned;
@@ -189,6 +193,7 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
   };
 
   const handleMoveToPosition = (idx: number, newPos: number) => {
+    if (isPublished) return;
     const clamped = Math.max(1, Math.min(TOP10_MAX, newPos));
     const item = entries[idx];
     if (!item) return;
@@ -204,6 +209,7 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
   };
 
   const handleRemove = (idx: number) => {
+    if (isPublished) return;
     const target = entries[idx];
     if (!target) return;
     const next = entries
@@ -213,6 +219,7 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
   };
 
   const handleExclude = (itemId: string) => {
+    if (isPublished) return;
     if (excludedIds.includes(itemId)) return;
     const nextExcluded = [...excludedIds, itemId];
     const nextEntries = entries
@@ -223,12 +230,14 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
   };
 
   const handleUnexclude = (itemId: string) => {
+    if (isPublished) return;
     const nextExcluded = excludedIds.filter((id) => id !== itemId);
     setExcludedIds(nextExcluded);
     setDirty(true);
   };
 
   const handleAddItem = (item: AutoRankedItem) => {
+    if (isPublished) return;
     if (entries.some((e) => e.item_id === item.item_id)) {
       toast('Already in this Top 10 list.', { type: 'info' });
       return;
@@ -249,6 +258,7 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
   };
 
   const handleAutoFill = () => {
+    if (isPublished) return;
     const excludedSet = new Set(excludedIds);
     const existing = new Set(entries.map((e) => e.item_id));
     const additions = autoPool
@@ -264,12 +274,17 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
   };
 
   const handleRestoreAuto = () => {
+    if (isPublished) return;
     const fresh = autoTop10.map((a, i) => autoItemToEntry(a, i + 1));
     markChanged(fresh, []);
     toast('Restored automatic Top 10 ordering. Save or publish to apply.', { type: 'info' });
   };
 
   const handleSaveDraft = async () => {
+    if (isPublished) {
+      toast('Unpublish this week first to make edits.', { type: 'info' });
+      return false;
+    }
     if (entries.length === 0) {
       toast('Add at least one item before saving a draft.', { type: 'error' });
       return false;
@@ -301,6 +316,7 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
   };
 
   const handlePublish = async () => {
+    if (isPublished) return;
     setPublishing(true);
     try {
       if (dirty || !serverRecord) {
@@ -326,10 +342,11 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
     try {
       const rec = await adminTop10UnpublishWeek(scope.scopeType, scope.scopeKey, weekStart);
       setServerRecord(rec);
+      setDirty(false);
       emitTop10Updated();
       const hist = await adminTop10ListWeeks(scope.scopeType, scope.scopeKey, 20);
       setHistoryRows(hist);
-      toast('Unpublished. Public views now fall back to automatic rankings.', { type: 'info' });
+      toast('Unpublished to draft. You can now edit and republish.', { type: 'info' });
     } catch (e: any) {
       toast(e?.message || 'Failed to unpublish ranking.', { type: 'error' });
     } finally {
@@ -381,8 +398,58 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
     return { pinned, manual, auto };
   }, [entries]);
 
+  const weeklySignalSummary = useMemo(() => {
+    if (!signals) return null;
+    if (scope.scopeType === 'events') {
+      const weekEventEntries = Object.values(signals.event_going_week || {});
+      const weekRsvpEvents = weekEventEntries.filter((n) => Number(n) > 0).length;
+      const weekRsvpTotal = weekEventEntries.reduce((sum, n) => sum + Math.max(0, Number(n) || 0), 0);
+      const forWeekEntries = Object.values(signals.event_going_for_week_events || {});
+      const forWeekEvents = forWeekEntries.filter((n) => Number(n) > 0).length;
+      const forWeekTotal = signals.event_going_for_week_total ?? forWeekEntries.reduce((sum, n) => sum + Math.max(0, Number(n) || 0), 0);
+      const coverage = signals.event_going_join_coverage;
+      return {
+        type: 'events' as const,
+        weekRsvpEvents,
+        weekRsvpTotal,
+        forWeekEvents,
+        forWeekTotal,
+        coverage,
+        coverageLabel: formatJoinCoverageLabel(coverage),
+      };
+    }
+    if (scope.scopeType === 'spots') {
+      const viewsCount = Object.values(signals.spot_views || {}).filter((n) => Number(n) > 0).length;
+      const visitsCount = Object.values(signals.spot_visits || {}).filter((n) => Number(n) > 0).length;
+      const reviewsWeekCount = Object.values(signals.spot_reviews_week || {}).reduce(
+        (sum, r) => sum + Math.max(0, Number(r?.count) || 0),
+        0,
+      );
+      const reviewsWeekSpots = Object.values(signals.spot_reviews_week || {}).filter((r) => Number(r?.count) > 0).length;
+      return {
+        type: 'spots' as const,
+        viewsCount,
+        visitsCount,
+        reviewsWeekCount,
+        reviewsWeekSpots,
+      };
+    }
+    const showtimeMovies = Object.values(signals.movie_showtimes || {}).filter((n) => Number(n) > 0).length;
+    const totalShowtimes = Object.values(signals.movie_showtimes || {}).reduce((sum, n) => sum + Math.max(0, Number(n) || 0), 0);
+    return {
+      type: 'movies' as const,
+      showtimeMovies,
+      totalShowtimes,
+    };
+  }, [signals, scope.scopeType]);
+
+  // Close add modal automatically if switching to a published/locked week
+  useEffect(() => {
+    if (isPublished && addModalOpen) setAddModalOpen(false);
+  }, [isPublished, addModalOpen]);
+
   return (
-    <div className="p-4 space-y-4">
+    <div className="p-3 sm:p-4 space-y-4">
       {/* Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D0D0F] p-3.5 shadow-xs">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -433,46 +500,37 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
             <Eye className="w-3.5 h-3.5 text-[#FD550A]" />
             <span>Preview</span>
           </button>
-          <button
-            type="button"
-            onClick={() => void handleSaveDraft()}
-            disabled={saving || publishing || entries.length === 0 || Boolean(backendError)}
-            className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-900 disabled:opacity-50 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Save className="w-3.5 h-3.5" />
-            <span>{saving ? 'Saving…' : 'Save Draft'}</span>
-          </button>
           {isPublished ? (
+            <button
+              type="button"
+              onClick={() => void handleUnpublish()}
+              disabled={publishing || Boolean(backendError)}
+              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>{publishing ? 'Unpublishing…' : 'Unpublish to edit'}</span>
+            </button>
+          ) : (
             <>
               <button
                 type="button"
-                onClick={() => void handlePublish()}
-                disabled={publishing || saving || !dirty || Boolean(backendError)}
-                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                onClick={() => void handleSaveDraft()}
+                disabled={saving || publishing || entries.length === 0 || Boolean(backendError)}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-900 disabled:opacity-50 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Update Live</span>
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? 'Saving…' : 'Save Draft'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => void handleUnpublish()}
-                disabled={publishing || Boolean(backendError)}
-                className="px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                onClick={() => void handlePublish()}
+                disabled={publishing || saving || entries.length === 0 || Boolean(backendError)}
+                className="px-3.5 py-1.5 rounded-xl bg-[#FD550A] hover:bg-[#e14b06] disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
-                <XCircle className="w-3.5 h-3.5" />
-                <span>Unpublish</span>
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{publishing ? 'Publishing…' : 'Publish'}</span>
               </button>
             </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void handlePublish()}
-              disabled={publishing || saving || entries.length === 0 || Boolean(backendError)}
-              className="px-3.5 py-1.5 rounded-xl bg-[#FD550A] hover:bg-[#e14b06] disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{publishing ? 'Publishing…' : 'Publish'}</span>
-            </button>
           )}
         </div>
       </div>
@@ -536,7 +594,7 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
             <select
               value={weekStart}
               onChange={(e) => { setWeekStart(e.target.value); setDirty(false); }}
-              className="flex-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-xs sm:text-sm font-bold outline-none focus:ring-2 focus:ring-[#FD550A]"
+              className="flex-1 min-w-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-xs sm:text-sm font-bold outline-none focus:ring-2 focus:ring-[#FD550A]"
             >
               {weekOptions.map((wk) => (
                 <option key={wk} value={wk}>
@@ -563,9 +621,98 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
         </div>
       </div>
 
+      {/* Published & Locked Banner */}
+      {isPublished && (
+        <div className="rounded-2xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/90 dark:bg-emerald-950/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Lock className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-xs font-black text-emerald-900 dark:text-emerald-200">
+                Published &amp; Locked
+              </p>
+              <p className="text-[11px] text-emerald-800 dark:text-emerald-300/90">
+                Published rankings cannot be edited directly. Unpublish to move this week back to draft, edit, and republish.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleUnpublish()}
+            disabled={publishing || Boolean(backendError)}
+            className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-black flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <XCircle className="w-3.5 h-3.5" />
+            <span>{publishing ? 'Unpublishing…' : 'Unpublish to edit'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Weekly Signals Summary */}
+      {!loading && weeklySignalSummary && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D0D0F] p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+              Weekly Signals · {formatNairobiWeekLabel(weekStart)}
+            </span>
+            {weeklySignalSummary.type === 'events' && weeklySignalSummary.coverage?.isPartial && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                Partial RSVP match
+              </span>
+            )}
+          </div>
+          {weeklySignalSummary.type === 'events' && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 tabular-nums">
+                  {weeklySignalSummary.weekRsvpTotal} weekly RSVP{weeklySignalSummary.weekRsvpTotal === 1 ? '' : 's'} ({weeklySignalSummary.weekRsvpEvents} event{weeklySignalSummary.weekRsvpEvents === 1 ? '' : 's'})
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 tabular-nums">
+                  {weeklySignalSummary.forWeekTotal} for target-week events ({weeklySignalSummary.forWeekEvents} matched)
+                </span>
+              </div>
+              {weeklySignalSummary.coverageLabel && (
+                <p
+                  className={`text-[11px] ${
+                    weeklySignalSummary.coverage?.isPartial
+                      ? 'text-amber-700 dark:text-amber-300 font-semibold'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {weeklySignalSummary.coverageLabel}
+                  {weeklySignalSummary.coverage?.isPartial
+                    ? ' — unmapped RSVPs are not assumed to belong to external events.'
+                    : ''}
+                </p>
+              )}
+            </div>
+          )}
+          {weeklySignalSummary.type === 'spots' && (
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 tabular-nums">
+                {weeklySignalSummary.viewsCount} spots w/ views
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 tabular-nums">
+                {weeklySignalSummary.visitsCount} spots w/ visits this wk
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 tabular-nums">
+                {weeklySignalSummary.reviewsWeekCount} weekly review{weeklySignalSummary.reviewsWeekCount === 1 ? '' : 's'} ({weeklySignalSummary.reviewsWeekSpots} spots)
+              </span>
+            </div>
+          )}
+          {weeklySignalSummary.type === 'movies' && (
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 tabular-nums">
+                {weeklySignalSummary.totalShowtimes} weekly showtime{weeklySignalSummary.totalShowtimes === 1 ? '' : 's'} ({weeklySignalSummary.showtimeMovies} titles)
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Mode Switch + Actions Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl">
+        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl overflow-x-auto max-w-full">
           {([
             ['editor', `Working Top 10 (${entries.length})`, Trophy],
             ['auto', `Auto Baseline (${autoPool.length})`, Sparkles],
@@ -575,7 +722,7 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
               key={id}
               type="button"
               onClick={() => setViewMode(id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition ${
                 viewMode === id
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -592,7 +739,7 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
             <button
               type="button"
               onClick={() => setAddModalOpen(true)}
-              disabled={entries.length >= TOP10_MAX}
+              disabled={isPublished || entries.length >= TOP10_MAX}
               className="px-2.5 py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 disabled:opacity-40 text-xs font-bold flex items-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -602,7 +749,8 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
               <button
                 type="button"
                 onClick={handleAutoFill}
-                className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-bold flex items-center gap-1 hover:border-[#FD550A] cursor-pointer"
+                disabled={isPublished}
+                className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 disabled:opacity-40 text-xs font-bold flex items-center gap-1 hover:border-[#FD550A] cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#FD550A]" />
                 <span>Auto-Fill</span>
@@ -611,7 +759,8 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
             <button
               type="button"
               onClick={handleRestoreAuto}
-              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-bold flex items-center gap-1 hover:border-purple-500 cursor-pointer"
+              disabled={isPublished}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 disabled:opacity-40 text-xs font-bold flex items-center gap-1 hover:border-purple-500 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Restore Auto</span>
@@ -620,7 +769,8 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
               <button
                 type="button"
                 onClick={() => void handleDeleteDraft()}
-                className="px-2.5 py-1.5 rounded-xl border border-red-200 dark:border-red-900 text-red-600 text-xs font-bold flex items-center gap-1 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                disabled={saving}
+                className="px-2.5 py-1.5 rounded-xl border border-red-200 dark:border-red-900 text-red-600 disabled:opacity-40 text-xs font-bold flex items-center gap-1 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Clear Draft</span>
@@ -653,7 +803,19 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
       {/* EDITOR VIEW */}
       {viewMode === 'editor' && (
         <div className="space-y-2.5">
-          {entries.length === 0 ? (
+          {loading ? (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-6 space-y-3">
+              <div className="flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin text-[#FD550A]" />
+                <span>Loading weekly rankings &amp; signals…</span>
+              </div>
+              <div className="space-y-2">
+                {[0, 1, 2].map((k) => (
+                  <div key={k} className="h-14 rounded-xl bg-slate-100 dark:bg-slate-900 animate-pulse" />
+                ))}
+              </div>
+            </div>
+          ) : entries.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center space-y-2">
               <Trophy className="w-8 h-8 mx-auto text-slate-400" />
               <p className="text-sm font-bold">No eligible items for this ranking yet.</p>
@@ -737,8 +899,9 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
                     <select
                       aria-label={`Pin ${entry.item_snapshot.title} to position`}
                       value={idx + 1}
+                      disabled={isPublished}
                       onChange={(e) => handleMoveToPosition(idx, Number(e.target.value))}
-                      className="h-8 px-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold cursor-pointer"
+                      className="h-8 px-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 disabled:opacity-40 text-[11px] font-bold cursor-pointer disabled:cursor-not-allowed"
                     >
                       {Array.from({ length: TOP10_MAX }, (_, n) => (
                         <option key={n + 1} value={n + 1}>
@@ -749,8 +912,9 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
                     <button
                       type="button"
                       onClick={() => handlePinToggle(idx)}
-                      title={entry.is_pinned ? 'Unpin' : 'Pin to this rank'}
-                      className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer transition ${
+                      disabled={isPublished}
+                      title={isPublished ? 'Unpublish to edit' : entry.is_pinned ? 'Unpin' : 'Pin to this rank'}
+                      className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition ${
                         entry.is_pinned
                           ? 'bg-purple-600 border-purple-600 text-white'
                           : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-purple-500'
@@ -761,34 +925,36 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
                     <button
                       type="button"
                       onClick={() => handleMove(idx, -1)}
-                      disabled={idx === 0}
-                      title="Move up"
-                      className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-center disabled:opacity-30 hover:border-[#FD550A] cursor-pointer"
+                      disabled={isPublished || idx === 0}
+                      title={isPublished ? 'Unpublish to edit' : 'Move up'}
+                      className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed hover:border-[#FD550A] cursor-pointer"
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => handleMove(idx, 1)}
-                      disabled={idx === entries.length - 1}
-                      title="Move down"
-                      className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-center disabled:opacity-30 hover:border-[#FD550A] cursor-pointer"
+                      disabled={isPublished || idx === entries.length - 1}
+                      title={isPublished ? 'Unpublish to edit' : 'Move down'}
+                      className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed hover:border-[#FD550A] cursor-pointer"
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => handleExclude(entry.item_id)}
-                      title="Exclude from this week"
-                      className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-800 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 flex items-center justify-center cursor-pointer"
+                      disabled={isPublished}
+                      title={isPublished ? 'Unpublish to edit' : 'Exclude from this week'}
+                      className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-800 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
                     >
                       <Ban className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => handleRemove(idx)}
-                      title="Remove from list"
-                      className="w-8 h-8 rounded-lg border border-red-200 dark:border-red-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center cursor-pointer"
+                      disabled={isPublished}
+                      title={isPublished ? 'Unpublish to edit' : 'Remove from list'}
+                      className="w-8 h-8 rounded-lg border border-red-200 dark:border-red-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -816,7 +982,8 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
                       <button
                         type="button"
                         onClick={() => handleUnexclude(id)}
-                        className="text-[#FD550A] hover:underline text-[10px] font-black cursor-pointer"
+                        disabled={isPublished}
+                        className="text-[#FD550A] hover:underline disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed text-[10px] font-black cursor-pointer"
                       >
                         Restore
                       </button>
@@ -834,10 +1001,12 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
             </label>
             <textarea
               value={notes}
-              onChange={(e) => { setNotes(e.target.value); setDirty(true); }}
+              onChange={(e) => { if (isPublished) return; setNotes(e.target.value); setDirty(true); }}
+              disabled={isPublished}
+              readOnly={isPublished}
               rows={2}
-              placeholder="Optional note on why items were pinned or excluded this week..."
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-[#FD550A]"
+              placeholder={isPublished ? 'Unpublish to edit admin notes...' : 'Optional note on why items were pinned or excluded this week...'}
+              className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 disabled:opacity-60 px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-[#FD550A]"
             />
           </div>
         </div>
@@ -851,7 +1020,16 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
             <strong className="text-slate-800 dark:text-slate-200">{formatNairobiWeekLabel(weekStart)}</strong>.
             Manual changes never overwrite this baseline.
           </div>
-          {autoPool.slice(0, 20).map((item) => {
+          {loading ? (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-6 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin text-[#FD550A]" />
+              <span>Loading automatic baseline…</span>
+            </div>
+          ) : autoPool.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-xs text-slate-500">
+              No eligible items scored for {scope.label} yet.
+            </div>
+          ) : autoPool.slice(0, 20).map((item) => {
             const inEditor = entries.some((e) => e.item_id === item.item_id);
             const isExcluded = excludedIds.includes(item.item_id);
             return (
@@ -881,7 +1059,8 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
                   <button
                     type="button"
                     onClick={() => handleUnexclude(item.item_id)}
-                    className="text-[10px] font-bold px-2 py-1 rounded-full border border-amber-300 text-amber-700 cursor-pointer shrink-0"
+                    disabled={isPublished}
+                    className="text-[10px] font-bold px-2 py-1 rounded-full border border-amber-300 text-amber-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
                   >
                     Excluded · Undo
                   </button>
@@ -889,8 +1068,8 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
                   <button
                     type="button"
                     onClick={() => handleAddItem(item)}
-                    disabled={entries.length >= TOP10_MAX}
-                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 disabled:opacity-40 cursor-pointer shrink-0"
+                    disabled={isPublished || entries.length >= TOP10_MAX}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
                   >
                     Add
                   </button>
@@ -904,7 +1083,12 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
       {/* HISTORY VIEW */}
       {viewMode === 'history' && (
         <div className="space-y-2">
-          {historyRows.length === 0 ? (
+          {loading ? (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-6 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin text-[#FD550A]" />
+              <span>Loading ranking history…</span>
+            </div>
+          ) : historyRows.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-xs text-slate-500">
               No saved or published weekly rankings recorded yet for {scope.label}.
             </div>

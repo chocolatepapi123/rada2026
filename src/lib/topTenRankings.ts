@@ -38,7 +38,7 @@ export const RANKING_SCOPES: RankingScopeOption[] = [
     scopeKey: 'all',
     label: 'Events',
     group: 'Core',
-    description: 'Upcoming events scored by real Going counts, Nairobi-week timing, trending/featured status & ticketing readiness.',
+    description: 'Upcoming events scored by weekly RSVPs, Nairobi-week timing, trending/featured status & ticketing readiness.',
   },
   {
     scopeType: 'spots',
@@ -123,14 +123,223 @@ export interface RankingWeekSummary {
   updated_at: string;
 }
 
+export interface EventGoingJoinCoverage {
+  matched: number | null;
+  total: number | null;
+  unmapped: number | null;
+  ratio: number | null;
+  pct: number | null;
+  isPartial: boolean;
+  isEmpty: boolean;
+}
+
 export interface Top10AutoSignals {
   week_start: string;
   week_end: string;
   spot_views: Record<string, number>;
   spot_visits: Record<string, number>;
-  spot_reviews: Record<string, { count: number; avg: number }>;
-  event_going: Record<string, number>;
+  /** Weekly spot reviews ONLY (never lifetime `spot_reviews`). */
+  spot_reviews_week: Record<string, { count: number; avg: number }>;
+  /** Weekly event RSVPs keyed by event_id ONLY (never lifetime `event_going`). */
+  event_going_week: Record<string, number>;
+  /** RSVPs linked to events occurring within the target Nairobi week. */
+  event_going_for_week_events: Record<string, number>;
+  event_going_for_week_total: number | null;
+  /** How completely `rada_going.event_id` joined to `external_events.id`. */
+  event_going_join_coverage: EventGoingJoinCoverage | null;
   movie_showtimes: Record<string, number>;
+}
+
+/**
+ * Safely parses `event_going_week` / `event_going_for_week_events` without assuming
+ * every RSVP maps to an external event or enforcing a single RPC payload shape.
+ */
+export function parseEventGoingMap(raw: unknown): { map: Record<string, number>; totalCount: number | null } {
+  const map: Record<string, number> = {};
+  if (raw == null) return { map, totalCount: null };
+
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return { map, totalCount: Math.max(0, Math.round(raw)) };
+  }
+
+  if (Array.isArray(raw)) {
+    let total = 0;
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String((item as any).event_id ?? (item as any).id ?? '').trim();
+      const cnt = Number((item as any).count ?? (item as any).going_count ?? (item as any).rsvps ?? 0);
+      if (id && Number.isFinite(cnt) && cnt > 0) {
+        map[id] = Math.round(cnt);
+        total += Math.round(cnt);
+      }
+    }
+    return { map, totalCount: total > 0 ? total : 0 };
+  }
+
+  if (typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    let sum = 0;
+    let foundEntries = false;
+    let explicitTotal: number | null = null;
+
+    if (typeof obj.total === 'number' && Number.isFinite(obj.total) && Object.keys(obj).length <= 3 && ('matched' in obj || 'external_events' in obj || 'count' in obj)) {
+      explicitTotal = Math.max(0, Math.round(obj.total));
+    }
+
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        if (explicitTotal !== null && (k === 'total' || k === 'matched' || k === 'unmapped')) continue;
+        const cleanKey = k.trim();
+        if (!cleanKey) continue;
+        map[cleanKey] = Math.round(v);
+        sum += Math.round(v);
+        foundEntries = true;
+      }
+    }
+
+    return {
+      map,
+      totalCount: explicitTotal !== null ? explicitTotal : foundEntries ? sum : 0,
+    };
+  }
+
+  return { map, totalCount: null };
+}
+
+/**
+ * Safely parses `event_going_join_coverage` returned by `get_top10_auto_signals`.
+ * Never fabricates coverage when the backend omits it.
+ */
+export function parseEventGoingJoinCoverage(raw: unknown): EventGoingJoinCoverage | null {
+  if (raw == null) return null;
+
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const ratio = raw > 1 ? Math.min(1, Math.max(0, raw / 100)) : Math.min(1, Math.max(0, raw));
+    const pct = Math.round(ratio * 100);
+    return {
+      matched: null,
+      total: null,
+      unmapped: null,
+      ratio,
+      pct,
+      isPartial: ratio < 1,
+      isEmpty: false,
+    };
+  }
+
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+
+  const numOrNull = (...keys: string[]): number | null => {
+    for (const k of keys) {
+      const val = o[k];
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
+      if (typeof val === 'string' && val.trim() !== '' && Number.isFinite(Number(val))) return Number(val);
+    }
+    return null;
+  };
+
+  const matched = numOrNull('matched', 'matched_events', 'matched_rsvps', 'external_matched', 'joined', 'mapped', 'matched_rows');
+  const total = numOrNull('total', 'total_rsvps', 'total_going', 'rsvp_total', 'total_rows', 'total_events');
+  const rawUnmapped = numOrNull('unmapped', 'unmatched', 'unmapped_rsvps', 'orphan_rows');
+  const unmapped = rawUnmapped != null
+    ? Math.max(0, Math.round(rawUnmapped))
+    : matched != null && total != null
+      ? Math.max(0, Math.round(total - matched))
+      : null;
+
+  const rawRatio = numOrNull('ratio', 'coverage_ratio', 'coverage', 'join_rate', 'match_rate');
+  const rawPct = numOrNull('pct', 'percent', 'percentage', 'coverage_pct');
+
+  let ratio: number | null = null;
+  if (rawRatio != null) {
+    ratio = rawRatio > 1 ? Math.min(1, Math.max(0, rawRatio / 100)) : Math.min(1, Math.max(0, rawRatio));
+  } else if (rawPct != null) {
+    ratio = Math.min(1, Math.max(0, rawPct / 100));
+  } else if (matched != null && total != null && total > 0) {
+    ratio = Math.min(1, Math.max(0, matched / total));
+  }
+
+  const pct = ratio != null ? Math.round(ratio * 100) : null;
+  const isEmpty = total === 0 && (matched == null || matched === 0);
+  const isPartial = !isEmpty && (
+    (ratio != null && ratio < 1) ||
+    (unmapped != null && unmapped > 0) ||
+    (matched != null && total != null && total > 0 && matched < total)
+  );
+
+  if (matched == null && total == null && unmapped == null && ratio == null) {
+    return null;
+  }
+
+  return {
+    matched: matched != null ? Math.round(matched) : null,
+    total: total != null ? Math.round(total) : null,
+    unmapped,
+    ratio,
+    pct,
+    isPartial,
+    isEmpty,
+  };
+}
+
+export function formatJoinCoverageLabel(cov: EventGoingJoinCoverage | null | undefined): string | null {
+  if (!cov) return null;
+  if (cov.isEmpty) return 'No weekly event RSVPs recorded yet';
+  if (cov.matched != null && cov.total != null) {
+    const base = `${cov.matched}/${cov.total} RSVPs mapped to external events`;
+    const pctPart = cov.pct != null ? ` (${cov.pct}%)` : '';
+    const unmappedPart = cov.unmapped && cov.unmapped > 0 ? ` · ${cov.unmapped} unmapped` : '';
+    return `${base}${pctPart}${unmappedPart}`;
+  }
+  if (cov.pct != null) {
+    return `${cov.pct}% of RSVPs mapped to external events`;
+  }
+  return null;
+}
+
+/**
+ * Resolves strictly weekly RSVP counts for a single event from `event_going_week`
+ * and `event_going_for_week_events` without assuming unmapped RSVPs apply to external events.
+ */
+export function resolveWeeklyEventRsvps(
+  eventId: string,
+  signals?: Partial<Top10AutoSignals> | null,
+): { weekRsvps: number; forWeekEventRsvps: number; effectiveRsvps: number; hasWeeklySignal: boolean } {
+  const id = String(eventId || '').trim();
+  const hasWeekKey = Boolean(id && signals?.event_going_week && Object.prototype.hasOwnProperty.call(signals.event_going_week, id));
+  const hasForWeekKey = Boolean(id && signals?.event_going_for_week_events && Object.prototype.hasOwnProperty.call(signals.event_going_for_week_events, id));
+
+  const weekRsvps = hasWeekKey ? Math.max(0, Number(signals!.event_going_week![id]) || 0) : 0;
+  const forWeekEventRsvps = hasForWeekKey ? Math.max(0, Number(signals!.event_going_for_week_events![id]) || 0) : 0;
+
+  return {
+    weekRsvps,
+    forWeekEventRsvps,
+    effectiveRsvps: Math.max(weekRsvps, forWeekEventRsvps),
+    hasWeeklySignal: hasWeekKey || hasForWeekKey,
+  };
+}
+
+/**
+ * Safely parses `spot_reviews_week` entries (`{ count, avg }` per spot_id).
+ * Never reads or falls back to lifetime `spot_reviews`.
+ */
+export function parseSpotReviewsWeek(raw: unknown): Record<string, { count: number; avg: number }> {
+  const out: Record<string, { count: number; avg: number }> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const sid = cleanSpotKey(key);
+    if (!sid || !val || typeof val !== 'object') continue;
+    const count = Number((val as any).count ?? (val as any).reviews_count ?? 0);
+    const avg = Number((val as any).avg ?? (val as any).avg_rating ?? (val as any).rating ?? 0);
+    if (!Number.isFinite(count) || count <= 0) continue;
+    out[sid] = {
+      count: Math.round(count),
+      avg: Number.isFinite(avg) && avg > 0 ? round1(avg) : 0,
+    };
+  }
+  return out;
 }
 
 export interface HybridResolution {
@@ -264,13 +473,16 @@ export function computeAutoSpotRankings(
 
     const views = Number(signals?.spot_views?.[id] ?? (sp as any).views ?? (sp as any).taps ?? 0) || 0;
     const visits = Number(signals?.spot_visits?.[id] ?? 0) || 0;
-    const sigRev = signals?.spot_reviews?.[id];
-    const reviewsCount = Math.max(
-      Number(sigRev?.count ?? 0) || 0,
+    // Weekly review activity strictly uses `spot_reviews_week` (never lifetime `spot_reviews`).
+    const sigRevWeek = signals?.spot_reviews_week?.[id];
+    const weeklyReviewsCount = Math.max(0, Number(sigRevWeek?.count ?? 0) || 0);
+    const weeklyAvgRating = Number(sigRevWeek?.avg ?? 0) || 0;
+    const lifetimeReviewsCount = Math.max(
+      0,
       Number((sp as any).reviewCount ?? (sp as any).reviewsCount ?? sp.reviews?.length ?? 0) || 0,
     );
-    const rawRating = Number(sigRev?.avg ?? (sp as any).baseRating ?? sp.rating ?? 0) || 0;
-    const hasRating = rawRating > 0 && reviewsCount > 0;
+    const lifetimeRating = Number((sp as any).baseRating ?? sp.rating ?? 0) || 0;
+    const hasLifetimeRating = lifetimeRating > 0 && lifetimeReviewsCount > 0;
 
     const photoSet = new Set<string>();
     if (isRealImage(sp.img)) photoSet.add(sp.img);
@@ -286,22 +498,32 @@ export function computeAutoSpotRankings(
     );
     const hasOffer = Boolean(Array.isArray((sp as any).specialOffers) && (sp as any).specialOffers.length > 0);
 
-    // Bayes-weighted rating (prior 3.8 across 5 pseudo-reviews) avoids 1-review spikes
-    const ratingScore = hasRating
-      ? ((rawRating * reviewsCount + 3.8 * 5) / (reviewsCount + 5)) * 10
-      : 0;
+    // Weekly engagement signals weighted primary; lifetime rating used strictly as Bayes baseline quality tiebreaker
     const viewScore = Math.min(views, 100) * 3;
     const visitScore = Math.min(visits, 5) * 12;
-    const reviewVolumeScore = Math.min(Math.log10(1 + reviewsCount) * 18, 40);
+    const weeklyReviewScore = weeklyReviewsCount > 0
+      ? Math.min(Math.log10(1 + weeklyReviewsCount) * 24, 48) +
+        (weeklyAvgRating > 0 ? ((weeklyAvgRating * weeklyReviewsCount + 3.8 * 2) / (weeklyReviewsCount + 2)) * 6 : 0)
+      : 0;
+    const baselineRatingScore = hasLifetimeRating
+      ? ((lifetimeRating * lifetimeReviewsCount + 3.8 * 5) / (lifetimeReviewsCount + 5)) * 7
+      : 0;
     const qualityScore = (verified ? 10 : 0) + Math.min(photoSet.size, 6) * 2 + (hasOffer ? 4 : 0);
 
-    const score = round1(viewScore + visitScore + ratingScore + reviewVolumeScore + qualityScore);
+    const score = round1(viewScore + visitScore + weeklyReviewScore + baselineRatingScore + qualityScore);
 
     const reasons: string[] = [];
     if (views > 0) reasons.push(`${views} view${views === 1 ? '' : 's'}`);
     if (visits > 0) reasons.push(`${visits} visit${visits === 1 ? '' : 's'} this wk`);
-    if (hasRating) reasons.push(`${rawRating.toFixed(1)}★ (${reviewsCount})`);
-    else if (reviewsCount > 0) reasons.push(`${reviewsCount} review${reviewsCount === 1 ? '' : 's'}`);
+    if (weeklyReviewsCount > 0) {
+      reasons.push(
+        weeklyAvgRating > 0
+          ? `${weeklyReviewsCount} review${weeklyReviewsCount === 1 ? '' : 's'} this wk (${weeklyAvgRating.toFixed(1)}★)`
+          : `${weeklyReviewsCount} review${weeklyReviewsCount === 1 ? '' : 's'} this wk`,
+      );
+    } else if (hasLifetimeRating) {
+      reasons.push(`${lifetimeRating.toFixed(1)}★ rating`);
+    }
     if (verified) reasons.push('Verified');
     if (reasons.length === 0) reasons.push(photoSet.size >= 3 ? `${photoSet.size} real photos` : 'Eligible listing');
 
@@ -316,9 +538,22 @@ export function computeAutoSpotRankings(
           image: (sp.images && sp.images.find(isRealImage)) || (isRealImage(sp.img) ? sp.img : ''),
           subtitle: [sp.neighborhood, sp.address?.split(',')[0]].filter(Boolean).join(' · ') || 'Nairobi',
           category: String(sp.category || 'Spot'),
-          ...(hasRating ? { meta: `${rawRating.toFixed(1)}★` } : {}),
+          ...(weeklyReviewsCount > 0
+            ? { meta: `${weeklyReviewsCount} rev this wk` }
+            : hasLifetimeRating
+              ? { meta: `${lifetimeRating.toFixed(1)}★` }
+              : {}),
         },
-        metrics: { views, visits, reviews: reviewsCount, rating: hasRating ? rawRating : 0, verified, photos: photoSet.size },
+        metrics: {
+          views,
+          visits,
+          weeklyReviews: weeklyReviewsCount,
+          weeklyAvgRating,
+          lifetimeReviews: lifetimeReviewsCount,
+          rating: hasLifetimeRating ? lifetimeRating : 0,
+          verified,
+          photos: photoSet.size,
+        },
       },
     });
   }
@@ -469,10 +704,11 @@ export function computeAutoEventRankings(
     if (!isUpcoming(e, now)) continue;
     seen.add(id);
 
-    const goingCount = Math.max(
-      Number(signals?.event_going?.[id] ?? 0) || 0,
-      Number(e.goingCount ?? 0) || 0,
-    );
+    // Strictly weekly RSVP signals (`event_going_week` / `event_going_for_week_events`).
+    // Never fall back to lifetime `event_going` or assume unmapped RSVPs belong to external events.
+    const rsvp = resolveWeeklyEventRsvps(id, signals);
+    const weeklyGoing = rsvp.effectiveRsvps;
+    const coveragePartial = Boolean(signals?.event_going_join_coverage?.isPartial);
     const startIso = e.startAt ? nairobiTodayIso(new Date(e.startAt)) : '';
     const inTargetWeek = Boolean(startIso && startIso >= weekStart && startIso <= weekEnd);
     const daysAway = startIso && ISO_DATE_RE.test(startIso) ? dayDiffFromIso(startIso, nairobiTodayIso(now)) : 999;
@@ -484,7 +720,7 @@ export function computeAutoEventRankings(
     const hasImage = isRealImage(e.img);
     const hasDesc = Boolean(e.description && e.description.trim().length > 25);
 
-    const engagementScore = Math.min(goingCount * 8, 80);
+    const engagementScore = Math.min(weeklyGoing * 8, 80);
     const timingScore = inTargetWeek ? 28 : daysAway >= 0 && daysAway <= 14 ? 16 : daysAway >= 0 && daysAway <= 30 ? 8 : 0;
     const authorityScore = (isTrending ? 20 : 0) + (isFeatured ? 15 : 0) + (isBigVenue ? 10 : 0);
     const qualityScore = (hasImage ? 10 : 0) + (hasTickets ? 8 : 0) + (hasDesc ? 3 : 0);
@@ -492,7 +728,13 @@ export function computeAutoEventRankings(
     const score = round1(engagementScore + timingScore + authorityScore + qualityScore);
 
     const reasons: string[] = [];
-    if (goingCount > 0) reasons.push(`${goingCount} going`);
+    if (weeklyGoing > 0) {
+      reasons.push(
+        rsvp.forWeekEventRsvps > 0 && inTargetWeek
+          ? `${weeklyGoing} RSVP${weeklyGoing === 1 ? '' : 's'} (wk event)`
+          : `${weeklyGoing} going this wk`,
+      );
+    }
     if (inTargetWeek) reasons.push('This week');
     else if (daysAway === 0) reasons.push('Today');
     else if (daysAway > 0 && daysAway <= 7) reasons.push(`In ${daysAway}d`);
@@ -511,9 +753,20 @@ export function computeAutoEventRankings(
           image: hasImage ? e.img : '',
           subtitle: [e.date, e.location].filter(Boolean).join(' · ') || 'Nairobi',
           category: String(e.category || 'Events'),
-          ...(goingCount > 0 ? { meta: `${goingCount} going` } : {}),
+          ...(weeklyGoing > 0 ? { meta: `${weeklyGoing} going wk` } : {}),
         },
-        metrics: { goingCount, inTargetWeek, daysAway, isTrending, isFeatured, hasTickets },
+        metrics: {
+          weeklyGoing,
+          weekRsvps: rsvp.weekRsvps,
+          forWeekEventRsvps: rsvp.forWeekEventRsvps,
+          rsvpMapped: rsvp.hasWeeklySignal,
+          coveragePartial,
+          inTargetWeek,
+          daysAway,
+          isTrending,
+          isFeatured,
+          hasTickets,
+        },
       },
     });
   }
@@ -818,7 +1071,7 @@ export async function fetchAllPublishedTop10ForWeek(
   }
 }
 
-/** Public-safe aggregated engagement signals for automatic scoring. */
+/** Public-safe aggregated engagement signals for automatic weekly scoring. */
 export async function fetchTop10AutoSignals(weekStart?: string): Promise<Top10AutoSignals> {
   const wk = weekStart || nairobiWeekStart();
   const base: Top10AutoSignals = {
@@ -826,8 +1079,11 @@ export async function fetchTop10AutoSignals(weekStart?: string): Promise<Top10Au
     week_end: nairobiWeekEnd(wk),
     spot_views: {},
     spot_visits: {},
-    spot_reviews: {},
-    event_going: {},
+    spot_reviews_week: {},
+    event_going_week: {},
+    event_going_for_week_events: {},
+    event_going_for_week_total: null,
+    event_going_join_coverage: null,
     movie_showtimes: {},
   };
   if (!isSupabaseConfigured || !supabase) return base;
@@ -841,8 +1097,13 @@ export async function fetchTop10AutoSignals(weekStart?: string): Promise<Top10Au
     if (!sigRes.error && sigRes.data && typeof sigRes.data === 'object') {
       const d = sigRes.data as any;
       base.spot_visits = d.spot_visits && typeof d.spot_visits === 'object' ? d.spot_visits : {};
-      base.spot_reviews = d.spot_reviews && typeof d.spot_reviews === 'object' ? d.spot_reviews : {};
-      base.event_going = d.event_going && typeof d.event_going === 'object' ? d.event_going : {};
+      // Strictly weekly signals only — never read lifetime `spot_reviews` or `event_going` here.
+      base.spot_reviews_week = parseSpotReviewsWeek(d.spot_reviews_week);
+      base.event_going_week = parseEventGoingMap(d.event_going_week).map;
+      const weekEvParsed = parseEventGoingMap(d.event_going_for_week_events);
+      base.event_going_for_week_events = weekEvParsed.map;
+      base.event_going_for_week_total = weekEvParsed.totalCount;
+      base.event_going_join_coverage = parseEventGoingJoinCoverage(d.event_going_join_coverage);
       base.movie_showtimes = d.movie_showtimes && typeof d.movie_showtimes === 'object' ? d.movie_showtimes : {};
     }
 
