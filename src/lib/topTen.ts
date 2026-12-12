@@ -1,3 +1,5 @@
+import { formatNairobiWeekLabel, nairobiWeekStart } from './topTenRankings.ts';
+
 const memorySeeds = new Map<string, Record<string, number>>();
 
 function readSeedMap(sessionKey: string): Record<string, number> {
@@ -64,21 +66,8 @@ export function pickSessionTopTen<T>(
 }
 
 /**
- * Returns the current week's Monday–Sunday label (e.g. "23 Nov – 29 Nov 2026").
+ * Returns the current week's Monday–Sunday label in Africa/Nairobi time (e.g. "23 Nov – 29 Nov 2026").
  */
 export function getCurrentWeekRangeLabel(now: Date = new Date()): string {
-  const local = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const day = local.getDay(); // 0 = Sun, 1 = Mon ...
-  const diffToMon = day === 0 ? -6 : 1 - day;
-
-  const start = new Date(local);
-  start.setDate(local.getDate() + diffToMon);
-
-  const end = new Date(start);
-  end.setDate(start.getDate() + 6);
-
-  const fmtDayMonth = (d: Date) =>
-    d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-
-  return `${fmtDayMonth(start)} – ${fmtDayMonth(end)} ${end.getFullYear()}`;
+  return formatNairobiWeekLabel(nairobiWeekStart(now));
 }

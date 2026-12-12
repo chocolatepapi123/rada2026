@@ -4364,6 +4364,9 @@ export default function App() {
                   onApproveClaim={handleApproveClaim}
                   onRejectClaim={handleRejectClaim}
                   spotsCount={spots.length}
+                  spots={allMergedSpots}
+                  events={events}
+                  cinemaMovies={cinemaMovies}
                   currentUserEmail={session?.user?.email || currentUserProfile?.email}
                   currentUserId={session?.user?.id || currentUserProfile?.id}
                   currentUserRole={userRole}

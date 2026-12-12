@@ -9,7 +9,13 @@ import { AREAS, areaOf, cleanMovieTitle, providerOf, titleKey, PROVIDERS } from 
 import { fetchSeededCinema, useMovieGenres } from '../lib/cinemaDb.ts';
 import { isSupabaseConfigured } from '../lib/supabase.ts';
 import { LOCAL_POSTERS } from '../lib/localPosters.ts';
-import { pickSessionTopTen, getCurrentWeekRangeLabel } from '../lib/topTen.ts';
+import { getCurrentWeekRangeLabel } from '../lib/topTen.ts';
+import {
+  applyPublishedRankingToItems,
+  computeAutoMovieRankings,
+  nairobiWeekStart,
+} from '../lib/topTenRankings.ts';
+import { usePublishedTop10, useTop10AutoSignals } from '../lib/usePublishedTop10.ts';
 import { SingleSlideCarousel } from './SingleSlideCarousel.tsx';
 import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
 
@@ -611,12 +617,28 @@ export const CinemaExplorer: React.FC<CinemaExplorerProps> = ({ movies, onBookMo
     [query, selectedArea, selectedGenre],
   );
 
+  const weekStart = useMemo(() => nairobiWeekStart(), []);
   const weekLabel = useMemo(() => getCurrentWeekRangeLabel(), []);
+  const publishedMoviesTop10 = usePublishedTop10('movies', 'all', weekStart);
+  const autoSignals = useTop10AutoSignals(weekStart);
+
   const topTenMovies = useMemo(() => {
     const pool = groups.filter((g) => !g.comingSoon && matchesFilters(g));
-    const fallbackPool = pool.length > 0 ? pool : groups.filter(matchesFilters);
-    return pickSessionTopTen('cinemas-nairobi-top10', fallbackPool, (g) => g.key, 10);
-  }, [groups, matchesFilters]);
+    const eligibleGroups = pool.length > 0 ? pool : groups.filter(matchesFilters);
+    if (eligibleGroups.length === 0) return [];
+    const { ranked, usingPublished } = applyPublishedRankingToItems(
+      eligibleGroups,
+      publishedMoviesTop10,
+      (g) => g.key,
+      10,
+    );
+    if (usingPublished) return ranked;
+    const autoList = computeAutoMovieRankings(activeMovies, weekStart, autoSignals, 25);
+    const groupByKey = new Map(eligibleGroups.map((g) => [g.key, g]));
+    const autoGroups = autoList.map((a) => groupByKey.get(a.item_id)).filter((g): g is MovieGroup => Boolean(g));
+    if (autoGroups.length > 0) return autoGroups.slice(0, 10);
+    return eligibleGroups.slice(0, 10);
+  }, [groups, matchesFilters, publishedMoviesTop10, activeMovies, weekStart, autoSignals]);
 
   const filtered = useMemo(() => {
     const result = groups.filter(g => !g.comingSoon && matchesFilters(g));

@@ -3,11 +3,12 @@ import {
   X, Search, ShieldCheck, Clock, XCircle, RefreshCw, LayoutDashboard, MapPinPlus, Users,
   BadgeCheck, Crown, Trash2, Ban, UserX, Store, Calendar, ImagePlus, CircleDollarSign,
   Film, Flag, ExternalLink, FileText, CheckCircle2, AlertCircle, MapPin, Phone, Mail, Globe, Image as ImageIcon, Compass,
-  AlertTriangle, Tag,
+  AlertTriangle, Tag, Trophy,
 } from 'lucide-react';
 import type {
   BusinessAccount, SpotCategory, SpotItem, AdminUserRecord, PlatformStats,
-  SubscriptionStatus, UnclaimedSpotInput, SpotClaimRequest, AdminPermissions
+  SubscriptionStatus, UnclaimedSpotInput, SpotClaimRequest, AdminPermissions,
+  EventItem, CinemaMovie
 } from '../types';
 import { isOfficialAdmin, DEFAULT_DELEGATED_PERMISSIONS, SUPER_ADMIN_PERMISSIONS } from '../types';
 import { fetchBusinesses,
@@ -26,6 +27,7 @@ import { AdminHealthPanel } from './AdminHealthPanel';
 import { AdminPromotionsPanel } from './AdminPromotionsPanel';
 import { AdminManualPayments } from './AdminManualPayments';
 import { AdminYourNextMovePanel } from './AdminYourNextMovePanel.tsx';
+import { AdminTopTenPanel } from './AdminTopTenPanel.tsx';
 import { AdminSpotReviewPanel, SpotCategoryEditorModal, type EditableSpotTarget } from './AdminSpotReviewPanel.tsx';
 import { supabase } from '../lib/supabase';
 import { initialBusinesses } from '../data/initialData.ts';
@@ -35,7 +37,7 @@ import { SPOT_CATEGORIES as CANONICAL_SPOT_CATEGORIES, parseExtraCategories } fr
 import { SpotCategoryTile, SpotCategoryBadges } from './SpotCategoryBadge.tsx';
 
 type VerificationStatus = 'pending' | 'approved' | 'rejected';
-type TabId = 'overview' | 'ynm' | 'pending_spots' | 'spot_review' | 'claims' | 'verification' | 'spots' | 'cinema' | 'users' | 'subscriptions' | 'promotions' | 'payments' | 'reports' | 'health' | 'launch';
+type TabId = 'overview' | 'top10' | 'ynm' | 'pending_spots' | 'spot_review' | 'claims' | 'verification' | 'spots' | 'cinema' | 'users' | 'subscriptions' | 'promotions' | 'payments' | 'reports' | 'health' | 'launch';
 
 export interface AdminDashboardProps {
   businesses: BusinessAccount[];
@@ -58,6 +60,10 @@ export interface AdminDashboardProps {
   currentUserId?: string;
   currentUserRole?: string;
   onContentModerated?: (event: { action: 'takedown' | 'restore'; kind: ModeratedContentKind; id: string }) => void;
+  /** Live content pools for hybrid weekly Top 10 ranking management. */
+  spots?: SpotItem[];
+  events?: EventItem[];
+  cinemaMovies?: CinemaMovie[];
 }
 
 const SPOT_CATEGORIES: { id: SpotCategory; label: string }[] = CANONICAL_SPOT_CATEGORIES.map(c => ({
@@ -82,7 +88,8 @@ export function AdminDashboardModal({
   businesses: businessesProp, onClose, onRefresh, showToast, onUpdateBusiness,
   onSpotPublished, onSpotDeleted, spotsCount, eventsCount,
   spotClaims = [], onApproveClaim, onRejectClaim,
-  currentUserEmail, currentUserId, currentUserRole, onContentModerated
+  currentUserEmail, currentUserId, currentUserRole, onContentModerated,
+  spots: spotsProp = [], events: eventsProp = [], cinemaMovies: cinemaMoviesProp = [],
 }: AdminDashboardProps) {
   const toast = useCallback((m: string, options?: ToastOptions) => showToast?.(m, options), [showToast]);
 
@@ -553,6 +560,7 @@ export function AdminDashboardModal({
 
   const allTabs: { id: TabId; label: string; icon: React.ReactNode; badge?: number; enabled: boolean }[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" />, enabled: true },
+    { id: 'top10', label: 'Top 10 Rankings', icon: <Trophy className="w-4 h-4" />, enabled: isOfficial || currentUserRole === 'admin' || myPermissions.canManageSpots || myPermissions.canManageCinema },
     { id: 'ynm', label: 'Your Next Move', icon: <Compass className="w-4 h-4" />, enabled: isOfficial || currentUserRole === 'admin' || myPermissions.canManageSpots },
     { id: 'pending_spots', label: 'Pending Spots', icon: <MapPin className="w-4 h-4" />, badge: pendingSpots.length, enabled: myPermissions.canManageSpots },
     { id: 'spot_review', label: 'Spot Review', icon: <AlertTriangle className="w-4 h-4" />, enabled: myPermissions.canManageSpots },
@@ -1382,6 +1390,15 @@ export function AdminDashboardModal({
                   void fetchPlatformStats().then(setStats);
                 }}
                 categorySyncToken={spotReviewSyncToken}
+              />
+            )}
+
+            {tab === 'top10' && (
+              <AdminTopTenPanel
+                spots={spotsProp}
+                events={eventsProp}
+                movies={cinemaMoviesProp}
+                showToast={toast}
               />
             )}
 

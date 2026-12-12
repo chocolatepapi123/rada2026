@@ -11,6 +11,8 @@ import { NearYouControl } from './NearYouControl.tsx';
 import { isHomeSpot } from '../lib/trendingSpots.ts';
 import { fetchTrendingSpotsRpc, type TrendingSpotsResponse, type TrendingSpotItem } from '../lib/trendingRpc.ts';
 import { fetchYourNextMoveRpc, type YnmResponse, type YnmCollection, type YnmSpotSummary } from '../lib/yourNextMove.ts';
+import { usePublishedTop10Map } from '../lib/usePublishedTop10.ts';
+import { scopeIdOf, cleanSpotKey } from '../lib/topTenRankings.ts';
 import { BRAND_LOGO_TRANSPARENT } from '../lib/brand.ts';
 import { CinemaMovieSheet } from './CinemaExplorer.tsx';
 import { SpotsExplorer } from './SpotsExplorer.tsx';
@@ -463,6 +465,9 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   const [ynmLoading, setYnmLoading] = useState<boolean>(true);
   const [activeYnmCollection, setActiveYnmCollection] = useState<YnmCollection | null>(null);
   const [homeRpcRefreshTick, setHomeRpcRefreshTick] = useState(0);
+  const { map: publishedTop10Map } = usePublishedTop10Map();
+  const publishedHomeSpots = publishedTop10Map.get(scopeIdOf('spots', 'all')) ?? null;
+  const publishedHomeEvents = publishedTop10Map.get(scopeIdOf('events', 'all')) ?? null;
 
   useEffect(() => {
     let cancelled = false;
@@ -688,16 +693,65 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     });
   }, [activeEventsPool, selectedVibe, selectedGenre, selectedEventPriceTier, selectedEventDateRange, homeEventCategoryId, searchQuery, selectedHomeDate, selectedHomeBudget, selectedHomeArea, selectedHomeCategory]);
 
-  // Events Suite: soonest first (or cheapest when asked); capped for the home carousel
+  // Events Suite: published Top 10 events lead smart order; remaining follow existing smart/featured sort
   const sortedEvents = useMemo(() => {
-    if (eventSortBy === 'smart') return pinFeaturedEvents(sortEvents(filteredEvents, 'smart'));
+    if (eventSortBy === 'smart') {
+      const base = pinFeaturedEvents(sortEvents(filteredEvents, 'smart'));
+      if (!publishedHomeEvents || publishedHomeEvents.status !== 'published' || !publishedHomeEvents.entries.length) {
+        return base;
+      }
+      const excluded = new Set(publishedHomeEvents.excluded_ids || []);
+      const byId = new Map(base.map((e) => [String(e.id), e]));
+      const pinned: EventItem[] = [];
+      const seen = new Set<string>();
+      for (const entry of [...publishedHomeEvents.entries].sort((a, b) => a.position - b.position)) {
+        const hit = byId.get(entry.item_id);
+        if (hit && !excluded.has(entry.item_id) && !seen.has(entry.item_id)) {
+          pinned.push(hit);
+          seen.add(entry.item_id);
+        }
+      }
+      if (pinned.length === 0) return base;
+      return [...pinned, ...base.filter((e) => !seen.has(String(e.id)) && !excluded.has(String(e.id)))];
+    }
     return [...filteredEvents].sort((a, b) => {
       if (eventSortBy === 'popular') {
         return (b.goingCount || 0) - (a.goingCount || 0) || compareByStart(a, b);
       }
       return compareByStart(a, b);
     });
-  }, [filteredEvents, eventSortBy]);
+  }, [filteredEvents, eventSortBy, publishedHomeEvents]);
+
+  const effectiveTrendingSpots: TrendingSpotItem[] = useMemo(() => {
+    if (publishedHomeSpots && publishedHomeSpots.status === 'published' && publishedHomeSpots.entries.length > 0) {
+      const byId = new Map<string, SpotItem>();
+      for (const sp of displaySpots) {
+        const k = cleanSpotKey(sp.id);
+        if (k && !byId.has(k)) byId.set(k, sp);
+      }
+      const mapped = [...publishedHomeSpots.entries]
+        .sort((a, b) => a.position - b.position)
+        .map((entry, idx) => {
+          const live = byId.get(cleanSpotKey(entry.item_id));
+          return {
+            rank: idx + 1,
+            spot_id: entry.item_id,
+            name: live?.title || entry.item_snapshot.title || 'Spot',
+            category: String(live?.category || entry.item_snapshot.category || 'Spot'),
+            extra_categories: live ? parseExtraCategories((live as any).extra_categories) : [],
+            neighborhood: live?.neighborhood || entry.item_snapshot.subtitle || '',
+            address: live?.address || '',
+            thumbnail: (live?.images && live.images[0]) || live?.img || entry.item_snapshot.image || '',
+            rating: live?.rating ? Number(live.rating) || null : null,
+            reviews_count: Number((live as any)?.reviewCount ?? (live as any)?.reviewsCount ?? live?.reviews?.length ?? 0) || 0,
+            views: 0,
+          } as TrendingSpotItem;
+        })
+        .slice(0, 10);
+      if (mapped.length > 0) return mapped;
+    }
+    return trendingData?.spots?.slice(0, 10) || [];
+  }, [publishedHomeSpots, displaySpots, trendingData]);
 
   // Filter, deduplicate by normalized title, and sort cinema movies
   const filteredCinemaMovies = useMemo(() => {
@@ -1979,8 +2033,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           4. TRENDING ON RADAA (get_trending_spots() — yesterday's views, up to 10)
           ======================================================== */}
       {(selectedHomeSection === 'all' || selectedHomeSection === 'spots') &&
-        trendingData &&
-        trendingData.spots.length > 0 && (
+        effectiveTrendingSpots.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-end justify-between gap-2">
             <h2 className="text-sm font-black tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
@@ -1997,7 +2050,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </div>
 
           <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-2 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:overflow-visible">
-            {trendingData.spots.slice(0, 10).map((tSpot: TrendingSpotItem) => {
+            {effectiveTrendingSpots.map((tSpot: TrendingSpotItem) => {
               const spotItem = resolveRpcSpotToItem({
                 spot_id: tSpot.spot_id,
                 name: tSpot.name,

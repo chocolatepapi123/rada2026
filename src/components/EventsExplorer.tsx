@@ -19,6 +19,12 @@ import { fetchExternalEvents, useEventCategories } from '../lib/externalEvents.t
 import { featuredEventOrder, pinFeaturedEvents } from '../lib/featuredEvents.ts';
 import { SingleSlideCarousel } from './SingleSlideCarousel.tsx';
 import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
+import {
+  applyPublishedRankingToItems,
+  computeAutoEventRankings,
+  nairobiWeekStart,
+} from '../lib/topTenRankings.ts';
+import { usePublishedTop10, useTop10AutoSignals } from '../lib/usePublishedTop10.ts';
 
 interface EventsExplorerProps {
   events: EventItem[];
@@ -462,15 +468,31 @@ export const EventsExplorer: React.FC<EventsExplorerProps> = ({
     return [...dbFilteredEvents, ...localMatching];
   }, [category, dbFilteredEvents, events]);
 
-  // Featured Events: curated upcoming featured events respecting search query
+  const weekStart = useMemo(() => nairobiWeekStart(), []);
+  const publishedEventsTop10 = usePublishedTop10('events', 'all', weekStart);
+  const autoSignals = useTop10AutoSignals(weekStart);
+
+  // Top 10 / Featured Events: published admin ranking takes priority; falls back to auto scoring / curated featured
   const featuredEvents = useMemo(() => {
     const upcoming = events.filter((e) => isUpcoming(e) && eventMatchesSearch(e, query));
+    if (upcoming.length === 0) return [];
+    const { ranked, usingPublished } = applyPublishedRankingToItems(
+      upcoming,
+      publishedEventsTop10,
+      (e) => String(e.id),
+      10,
+    );
+    if (usingPublished) return ranked;
+    const autoList = computeAutoEventRankings(upcoming, weekStart, autoSignals, new Date(), 10);
+    const byId = new Map(upcoming.map((e) => [String(e.id), e]));
+    const autoEvents = autoList.map((a) => byId.get(a.item_id)).filter((e): e is EventItem => Boolean(e));
+    if (autoEvents.length > 0) return autoEvents;
     const curated = upcoming.filter(
       (e) => e.tags?.includes('rada-featured') || featuredEventOrder(e) < 1000,
     );
     const pool = curated.length > 0 ? curated : sortEvents(upcoming, 'smart');
     return pinFeaturedEvents(pool).slice(0, 10);
-  }, [events, query]);
+  }, [events, query, publishedEventsTop10, weekStart, autoSignals]);
 
   // Upcoming Events: respects search, category dropdown, price dropdown, and calendar date range
   const results = useMemo(() => {

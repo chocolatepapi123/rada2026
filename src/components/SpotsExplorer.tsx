@@ -12,7 +12,14 @@ import type { LatLng } from '../lib/geo.ts';
 import { spotMatchesSearchWithTags } from '../utils/spotTags.ts';
 import { useActivePromotions, sortSpotsByCategoryPromotion } from '../lib/promotions.ts';
 import { isStockSpotImage, formatOpeningHours } from '../lib/spotsFeed.ts';
-import { pickSessionTopTen, getCurrentWeekRangeLabel } from '../lib/topTen.ts';
+import { getCurrentWeekRangeLabel } from '../lib/topTen.ts';
+import {
+  applyPublishedRankingToItems,
+  cleanSpotKey,
+  computeAutoSpotRankings,
+  nairobiWeekStart,
+} from '../lib/topTenRankings.ts';
+import { usePublishedTop10, useTop10AutoSignals } from '../lib/usePublishedTop10.ts';
 import { SingleSlideCarousel } from './SingleSlideCarousel.tsx';
 import { SpotCategoryBadges, SpotCategoryTile } from './SpotCategoryBadge.tsx';
 import { BRAND_LOGO_TRANSPARENT, BRAND_NAME } from '../lib/brand.ts';
@@ -218,12 +225,30 @@ export const SpotsExplorer: React.FC<SpotsExplorerProps> = ({
     return extras.length > 0 ? [...filteredSpots, ...extras] : filteredSpots;
   }, [filteredSpots, dbExtraSpots, effectiveCat, selectedBudget]);
 
+  const weekStart = useMemo(() => nairobiWeekStart(), []);
   const weekLabel = useMemo(() => getCurrentWeekRangeLabel(), []);
+  const top10ScopeKey = effectiveCat && !isAllKey(effectiveCat) ? (resolveSpotCategory(effectiveCat) || effectiveCat) : 'all';
+  const publishedTop10 = usePublishedTop10('spots', top10ScopeKey, weekStart);
+  const autoSignals = useTop10AutoSignals(weekStart);
+
   const topTenSpots = useMemo(() => {
     if (forDate || preserveOrder || categoryMatchedSpots.length === 0) return [];
-    const scopeKey = effectiveCat && !isAllKey(effectiveCat) ? effectiveCat : 'all';
-    return pickSessionTopTen(`spots-cat-${scopeKey}`, categoryMatchedSpots, (s) => String(s.id), 10);
-  }, [forDate, preserveOrder, effectiveCat, categoryMatchedSpots]);
+    const autoList = computeAutoSpotRankings(categoryMatchedSpots, top10ScopeKey, autoSignals, 10);
+    const byId = new Map<string, SpotItem>();
+    for (const sp of categoryMatchedSpots) {
+      const key = cleanSpotKey(sp.id);
+      if (key && !byId.has(key)) byId.set(key, sp);
+    }
+    const autoSpots = autoList.map((a) => byId.get(a.item_id)).filter((s): s is SpotItem => Boolean(s));
+    const fallback = autoSpots.length > 0 ? autoSpots : categoryMatchedSpots.slice(0, 10);
+    const { ranked, usingPublished } = applyPublishedRankingToItems(
+      categoryMatchedSpots,
+      publishedTop10,
+      (s) => cleanSpotKey(s.id),
+      10,
+    );
+    return usingPublished ? ranked : fallback;
+  }, [forDate, preserveOrder, categoryMatchedSpots, top10ScopeKey, autoSignals, publishedTop10]);
 
   return (
     <div className="space-y-4">
