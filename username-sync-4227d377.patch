@@ -1,0 +1,1443 @@
+diff --git a/src/App.tsx b/src/App.tsx
+index 5d55f17..d4f727b 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -3360,46 +3360,69 @@ export default function App() {
+     }
+   };
+ 
+-  const syncOwnOutingHostAvatar = (uid: string, avatarUrl: string) => {
++  const syncOwnIdentityAcrossCaches = (uid: string, patch: { handle?: string; avatar?: string }) => {
+     setOutings(prev => {
+-      const { updated, changed } = cloud.patchHostAvatarInOutings(prev, uid, avatarUrl);
++      const { updated, changed } = cloud.patchIdentityInOutings(prev, uid, patch);
+       if (changed) {
+         writeJSON('rada_outings_cache', updated);
+       }
+       return updated;
+     });
++    setStatuses(prev => {
++      const { updated, changed } = cloud.patchIdentityInStatuses(prev, uid, patch);
++      if (changed) {
++        writeJSON('rada_statuses', updated.filter(s => !isDemoId(s.id) && !String(s.id).startsWith('demo-st-')));
++      }
++      return updated;
++    });
+   };
+ 
+   // Applies identity changes (username, display name, bio, avatar, pro flag) coming from the
+   // account/profile screens. Keeps `handle` ("@username") in sync and caches the result locally.
+   const handleOwnProfileChange = (patch: Partial<UserProfile>) => {
++    const nextHandle = patch.username !== undefined ? cloud.toHandle(patch.username) : undefined;
+     setCurrentUserProfile(prev => {
+       const merged: UserProfile = { ...prev, ...patch };
+-      if (patch.username !== undefined) merged.handle = cloud.toHandle(patch.username);
++      if (nextHandle !== undefined) merged.handle = nextHandle;
+       return merged;
+     });
+     if (session?.user?.id && !isGuestMode) {
++      const identityPatch: { handle?: string; avatar?: string } = {};
+       if (patch.avatar !== undefined) {
+         updateAccountLook(session.user.id, { avatar: patch.avatar });
+-        syncOwnOutingHostAvatar(session.user.id, patch.avatar);
++        identityPatch.avatar = patch.avatar;
+       }
+-      if (patch.username !== undefined) {
++      if (nextHandle !== undefined) {
++        identityPatch.handle = nextHandle;
+         void syncSavedAccountFromProfile(session.user.id);
+       }
++      if (identityPatch.avatar !== undefined || identityPatch.handle !== undefined) {
++        syncOwnIdentityAcrossCaches(session.user.id, identityPatch);
++      }
+     }
+   };
+ 
+   // Update current user profile
+   const handleUpdateCurrentUserProfile = (updates: Partial<UserProfile>) => {
+-    setCurrentUserProfile(prev => ({ ...prev, ...updates }));
++    const nextHandle = updates.username !== undefined ? cloud.toHandle(updates.username) : undefined;
++    setCurrentUserProfile(prev => ({
++      ...prev,
++      ...updates,
++      ...(nextHandle !== undefined ? { handle: nextHandle } : {}),
++    }));
+     if (session?.user?.id && !isGuestMode) {
++      const identityPatch: { handle?: string; avatar?: string } = {};
+       if (updates.avatar !== undefined) {
+         updateAccountLook(session.user.id, { avatar: updates.avatar });
+-        syncOwnOutingHostAvatar(session.user.id, updates.avatar);
++        identityPatch.avatar = updates.avatar;
+       }
+-      if (updates.username !== undefined) {
++      if (nextHandle !== undefined) {
++        identityPatch.handle = nextHandle;
+         void syncSavedAccountFromProfile(session.user.id);
+       }
++      if (identityPatch.avatar !== undefined || identityPatch.handle !== undefined) {
++        syncOwnIdentityAcrossCaches(session.user.id, identityPatch);
++      }
+     }
+     showToast('Profile updated!', { category: 'profile' });
+   };
+diff --git a/src/components/HomeTab.tsx b/src/components/HomeTab.tsx
+index 0c316d9..9619141 100644
+--- a/src/components/HomeTab.tsx
++++ b/src/components/HomeTab.tsx
+@@ -23,6 +23,7 @@ import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
+ import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
+ import { OfferPoster } from './OfferPoster.tsx';
+ import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl } from '../lib/offers.ts';
++import { hydrateReviewIdentities } from '../lib/cloudSync.ts';
+ import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+ import { getStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
+ import { supabase } from '../lib/supabase';
+@@ -356,7 +357,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
+           }
+         }
+ 
+-        setLiveReviews(revMap);
++        const hydratedRevMap = await hydrateReviewIdentities(revMap);
++        setLiveReviews(hydratedRevMap);
+       } catch (err) {
+         console.warn('Error connecting to Supabase spots/reviews for Home feed:', err);
+       }
+diff --git a/src/components/SpotsTab.tsx b/src/components/SpotsTab.tsx
+index 33cce4e..4546010 100644
+--- a/src/components/SpotsTab.tsx
++++ b/src/components/SpotsTab.tsx
+@@ -19,6 +19,7 @@ import {
+ import { SpotItem, SavedItem, Review } from '../types.ts';
+ import { BusinessBadge } from './BusinessBadge.tsx';
+ import { supabase } from '../lib/supabase.ts';
++import { hydrateReviewIdentities } from '../lib/cloudSync.ts';
+ import { deduplicateAndLimitPhotos, readFilesAsDataUrls } from '../utils/mediaUtils.ts';
+ import type { ToastOptions } from './Toast.tsx';
+ import { resolveSpotBudget, budgetBadge } from '../lib/spotBudget.ts';
+@@ -318,7 +319,8 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
+           }
+         }
+ 
+-        setLiveReviews(revMap);
++        const hydratedRevMap = await hydrateReviewIdentities(revMap);
++        setLiveReviews(hydratedRevMap);
+       } catch (err) {
+         console.warn('Error connecting to Supabase spots/reviews:', err);
+       }
+diff --git a/src/components/UserProfileModal.tsx b/src/components/UserProfileModal.tsx
+index 6e84076..776e678 100644
+--- a/src/components/UserProfileModal.tsx
++++ b/src/components/UserProfileModal.tsx
+@@ -14,6 +14,7 @@ import {
+ import { ReportUserModal } from './ReportUserModal';
+ import { UserProfile, SpotItem, EventItem } from '../types';
+ import { toHandle } from '../lib/cloudSync';
++import { fetchLiveProfilesByIds, isProfileUuid } from '../lib/profileDirectory';
+ import { fetchProfileLook, themeColor, DEFAULT_THEME, type ProfileLook } from '../lib/profileLook';
+ import {
+   AvatarHero,
+@@ -139,26 +140,64 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
+     setResolvedUser(null);
+     if (isOwnProfile || !user) return;
+     const rawHandle = String(user.handle || user.username || user.name || '').replace(/^@+/, '').trim();
+-    if (!rawHandle || (user.id && user.bio && user.avatar)) return;
+-    searchProfiles(rawHandle, 8)
+-      .then((hits) => {
+-        if (off || !Array.isArray(hits) || hits.length === 0) return;
+-        const match =
+-          (user.id ? hits.find((h) => h.id === user.id) : undefined) ||
+-          hits.find((h) => h.username.toLowerCase() === rawHandle.toLowerCase()) ||
+-          hits[0];
+-        if (!match) return;
+-        setResolvedUser({
+-          ...user,
+-          id: user.id || match.id,
+-          username: match.username,
+-          name: user.name || `@${match.username}`,
+-          handle: `@${match.username}`,
+-          avatar: match.avatar_url || user.avatar || '',
+-          bio: user.bio || match.bio || '',
++    const resolveFallbackByHandle = () => {
++      if (!rawHandle) return;
++      searchProfiles(rawHandle, 8)
++        .then((hits) => {
++          if (off || !Array.isArray(hits) || hits.length === 0) return;
++          const match =
++            (user.id ? hits.find((h) => h.id === user.id) : undefined) ||
++            hits.find((h) => h.username.toLowerCase() === rawHandle.toLowerCase()) ||
++            hits[0];
++          if (!match) return;
++          const prevWasHandle =
++            !user.name ||
++            user.name.trim().replace(/^@+/, '').toLowerCase() === rawHandle.toLowerCase();
++          setResolvedUser({
++            ...user,
++            id: user.id || match.id,
++            username: match.username,
++            name: prevWasHandle ? `@${match.username}` : user.name,
++            handle: `@${match.username}`,
++            avatar: match.avatar_url || user.avatar || '',
++            bio: match.bio ?? user.bio ?? '',
++          });
++        })
++        .catch(() => {});
++    };
++
++    if (isProfileUuid(user.id)) {
++      const targetId = user.id;
++      fetchLiveProfilesByIds([targetId])
++        .then((map) => {
++          if (off) return;
++          const live = map.get(targetId);
++          if (!live) {
++            resolveFallbackByHandle();
++            return;
++          }
++          const nextUsername = live.username || user.username || rawHandle;
++          const nextHandle = live.handle || (nextUsername ? `@${nextUsername}` : user.handle);
++          const prevWasHandle =
++            !user.name ||
++            user.name.trim().replace(/^@+/, '').toLowerCase() === rawHandle.toLowerCase();
++          setResolvedUser({
++            ...user,
++            id: live.id,
++            username: nextUsername,
++            name: prevWasHandle && nextHandle ? nextHandle : user.name,
++            handle: nextHandle,
++            avatar: live.avatarUrl || user.avatar || '',
++            bio: live.bio ?? user.bio ?? '',
++          });
++        })
++        .catch(() => {
++          if (!off) resolveFallbackByHandle();
+         });
+-      })
+-      .catch(() => {});
++      return () => { off = true; };
++    }
++
++    resolveFallbackByHandle();
+     return () => { off = true; };
+   }, [isOwnProfile, user]);
+ 
+diff --git a/src/lib/asks.ts b/src/lib/asks.ts
+index 7f5365a..3966b0f 100644
+--- a/src/lib/asks.ts
++++ b/src/lib/asks.ts
+@@ -5,6 +5,7 @@ import { readVideoSeconds } from './hostVideos';
+ import { isDemoMode } from './demoMode';
+ import { demoAcceptReply, demoCloseAsk, demoCreateAsk, demoDeclineReply, demoFetchAsks, demoFetchReplies, demoPassAsk, demoReplyToAsk, demoSearchPlans } from '../data/demoAsks';
+ import { isSupportedImageFile, isSupportedVideoFile } from '../utils/mediaUtils';
++import { fetchLiveProfilesByIds, type LiveProfileFetcher } from './profileDirectory';
+ 
+ import type { PlaceSelection } from './photon';
+ 
+@@ -247,6 +248,24 @@ export async function uploadAskMedia(
+   return { url: publicUrl, type: mediaType };
+ }
+ 
++/** Replaces snapshotted ask author handle (bare, no @) and avatar with live `public.profiles` data. */
++export async function hydrateAskIdentities<T extends { user_id?: string | null; handle?: string | null; avatar?: string | null }>(
++  items: T[],
++  fetchProfiles?: LiveProfileFetcher
++): Promise<T[]> {
++  if (!Array.isArray(items) || items.length === 0) return items;
++  const profiles = await fetchLiveProfilesByIds(items.map((x) => x.user_id), fetchProfiles);
++  if (profiles.size === 0) return items;
++  return items.map((item) => {
++    const live = profiles.get(String(item.user_id || '').trim());
++    if (!live) return item;
++    const nextHandle = live.username || item.handle;
++    const nextAvatar = live.avatarUrl || item.avatar;
++    if (nextHandle === item.handle && nextAvatar === item.avatar) return item;
++    return { ...item, handle: nextHandle, avatar: nextAvatar };
++  });
++}
++
+ /** Returns null when the request was cancelled or failed, so callers can keep what is already on screen. */
+ export async function fetchAsks(area: string, signal?: AbortSignal): Promise<Ask[] | null> {
+   if (isDemoMode()) return demoFetchAsks(area);
+@@ -259,7 +278,7 @@ export async function fetchAsks(area: string, signal?: AbortSignal): Promise<Ask
+     logAskStage('feed:fetch_error', { code: error.code ?? null, message: error.message }, 'warn');
+     return null;
+   }
+-  return (data as Ask[]) || [];
++  return hydrateAskIdentities((data as Ask[]) || []);
+ }
+ 
+ export interface CreateAskDeps {
+@@ -411,7 +430,7 @@ export async function replyToAsk(id: string, message: string): Promise<string |
+ export async function fetchReplies(id: string): Promise<AskReply[]> {
+   if (isDemoMode()) return demoFetchReplies(id);
+   const { data } = await supabase.rpc('ask_replies_for', { p_ask: id });
+-  return (data as AskReply[]) || [];
++  return hydrateAskIdentities((data as AskReply[]) || []);
+ }
+ export async function acceptReply(replyId: string): Promise<{ chatId: string | null; error: string | null }> {
+   if (isDemoMode()) return demoAcceptReply(replyId);
+diff --git a/src/lib/cloudSync.ts b/src/lib/cloudSync.ts
+index c99015a..9e246e0 100644
+--- a/src/lib/cloudSync.ts
++++ b/src/lib/cloudSync.ts
+@@ -20,6 +20,11 @@ import {
+   restoreOutingsCache,
+   writeOptimisticOutingsCache,
+ } from './outingBlocking';
++import {
++  fetchLiveProfilesByIds,
++  rememberLiveProfile,
++  type LiveProfileFetcher,
++} from './profileDirectory';
+ 
+ 
+ export type ListingKind = 'spot' | 'event' | 'offer';
+@@ -632,6 +637,43 @@ export async function deleteListing(kind: ListingKind, id: string | number): Pro
+ // =====================================================================
+ // REVIEWS
+ // =====================================================================
++/** Replaces snapshotted review author handles/avatars with live `public.profiles` data. */
++export async function hydrateReviewIdentities(
++  reviewsBySpot: Record<string, any[]>,
++  fetchProfiles?: LiveProfileFetcher
++): Promise<Record<string, any[]>> {
++  const userIds: string[] = [];
++  for (const list of Object.values(reviewsBySpot || {})) {
++    for (const r of list || []) {
++      const uid = r?.userId || r?.user_id;
++      if (uid) userIds.push(String(uid));
++    }
++  }
++  const profiles = await fetchLiveProfilesByIds(userIds, fetchProfiles);
++  if (profiles.size === 0) return reviewsBySpot;
++
++  const out: Record<string, any[]> = {};
++  for (const [spotId, list] of Object.entries(reviewsBySpot || {})) {
++    out[spotId] = (list || []).map((r) => {
++      const uid = String(r?.userId || r?.user_id || '').trim();
++      const live = profiles.get(uid);
++      if (!live) return r;
++      const nextHandle = live.handle || r.userHandle;
++      const nextAvatar = live.avatarUrl || r.userAvatar;
++      if (nextHandle === r.userHandle && nextHandle === r.userName && nextAvatar === r.userAvatar) {
++        return r;
++      }
++      return {
++        ...r,
++        userHandle: nextHandle,
++        userName: nextHandle,
++        ...(nextAvatar !== undefined ? { userAvatar: nextAvatar } : {}),
++      };
++    });
++  }
++  return out;
++}
++
+ async function fetchReviewsImpl(): Promise<Record<string, any[]> | null> {
+   if (!isSupabaseConfigured) return null;
+   const out: Record<string, any[]> = {};
+@@ -667,7 +709,7 @@ async function fetchReviewsImpl(): Promise<Record<string, any[]> | null> {
+     console.warn('fetchReviews from rada_reviews failed:', err);
+   }
+ 
+-  return out;
++  return hydrateReviewIdentities(out);
+ }
+ export const fetchReviews = shareInFlight(fetchReviewsImpl);
+ 
+@@ -748,6 +790,127 @@ function toIsoOrUndefined(value: unknown): string | undefined {
+   return Number.isNaN(t) ? undefined : new Date(t).toISOString();
+ }
+ 
++/** Replaces snapshotted author handles/avatars on status posts and replies with live `public.profiles` data. */
++export async function hydrateStatusIdentities(
++  statuses: any[],
++  fetchProfiles?: LiveProfileFetcher
++): Promise<any[]> {
++  if (!Array.isArray(statuses) || statuses.length === 0) return statuses;
++  const userIds: string[] = [];
++  for (const s of statuses) {
++    if (s?.userId) userIds.push(String(s.userId));
++    for (const r of s?.replies || []) {
++      if (r?.userId) userIds.push(String(r.userId));
++    }
++  }
++  const profiles = await fetchLiveProfilesByIds(userIds, fetchProfiles);
++  if (profiles.size === 0) return statuses;
++
++  return statuses.map((s) => {
++    const live = profiles.get(String(s?.userId || '').trim());
++    const nextHandle = live?.handle || s.handle;
++    const nextAvatar = live?.avatarUrl || s.avatar;
++    const nextReplies = Array.isArray(s.replies)
++      ? s.replies.map((r: any) => {
++          const rLive = profiles.get(String(r?.userId || '').trim());
++          if (!rLive) return r;
++          const rHandle = rLive.handle || r.handle;
++          const rAvatar = rLive.avatarUrl || r.avatar;
++          if (rHandle === r.handle && rHandle === r.author && rAvatar === r.avatar) return r;
++          return {
++            ...r,
++            handle: rHandle,
++            author: rHandle,
++            ...(rAvatar !== undefined ? { avatar: rAvatar } : {}),
++          };
++        })
++      : s.replies;
++
++    if (
++      nextHandle === s.handle &&
++      nextHandle === s.author &&
++      nextAvatar === s.avatar &&
++      nextReplies === s.replies
++    ) {
++      return s;
++    }
++    return {
++      ...s,
++      handle: nextHandle,
++      author: nextHandle,
++      ...(nextAvatar !== undefined ? { avatar: nextAvatar } : {}),
++      replies: nextReplies,
++    };
++  });
++}
++
++/** Updates handle/author/avatar locally on statuses and replies authored by `userId`. */
++export function patchIdentityInStatuses(
++  statuses: any[],
++  userId: string,
++  patch: { handle?: string; avatar?: string }
++): { updated: any[]; changed: boolean } {
++  if (!userId || !Array.isArray(statuses) || statuses.length === 0) {
++    return { updated: statuses, changed: false };
++  }
++  const normalizedHandle = patch.handle !== undefined ? toHandle(patch.handle) : undefined;
++  let changed = false;
++  const updated = statuses.map((s) => {
++    let itemChanged = false;
++    let nextHandle = s.handle;
++    let nextAuthor = s.author;
++    let nextAvatar = s.avatar;
++    if (s.userId === userId) {
++      if (normalizedHandle && (s.handle !== normalizedHandle || s.author !== normalizedHandle)) {
++        nextHandle = normalizedHandle;
++        nextAuthor = normalizedHandle;
++        itemChanged = true;
++      }
++      if (patch.avatar !== undefined && s.avatar !== patch.avatar) {
++        nextAvatar = patch.avatar;
++        itemChanged = true;
++      }
++    }
++    let nextReplies = s.replies;
++    if (Array.isArray(s.replies) && s.replies.length > 0) {
++      let repliesChanged = false;
++      const mapped = s.replies.map((r: any) => {
++        if (r.userId !== userId) return r;
++        let rc = false;
++        let rh = r.handle;
++        let ra = r.author;
++        let rav = r.avatar;
++        if (normalizedHandle && (r.handle !== normalizedHandle || r.author !== normalizedHandle)) {
++          rh = normalizedHandle;
++          ra = normalizedHandle;
++          rc = true;
++        }
++        if (patch.avatar !== undefined && r.avatar !== patch.avatar) {
++          rav = patch.avatar;
++          rc = true;
++        }
++        if (!rc) return r;
++        repliesChanged = true;
++        return { ...r, handle: rh, author: ra, ...(rav !== undefined ? { avatar: rav } : {}) };
++      });
++      if (repliesChanged) {
++        nextReplies = mapped;
++        itemChanged = true;
++      }
++    }
++    if (!itemChanged) return s;
++    changed = true;
++    return {
++      ...s,
++      handle: nextHandle,
++      author: nextAuthor,
++      ...(nextAvatar !== undefined ? { avatar: nextAvatar } : {}),
++      replies: nextReplies,
++    };
++  });
++  return { updated: changed ? updated : statuses, changed };
++}
++
+ export async function fetchStatuses(): Promise<any[] | null> {
+   if (!isSupabaseConfigured) return null;
+   // Statuses live for 12 hours, so only ask for rows newer than that
+@@ -780,13 +943,14 @@ export async function fetchStatuses(): Promise<any[] | null> {
+       author: rh,
+       handle: rh,
+       id: row.id,
++      userId: row.user_id ? String(row.user_id) : row.data?.userId,
+       timeAgo: timeAgo(row.created_at),
+     });
+   }
+ 
+   // created_at and user_id come from the table columns (server time, not the phone clock)
+   // so the 12-hour expiry and "is this my status" checks in utils/statusLifecycle.ts work.
+-  return (st.data || [])
++  const rawStatuses = (st.data || [])
+     .filter((row: any) => !row?.hidden_at && !row?.data?.hiddenAt)
+     .map((row: any) => {
+     const createdAt = toIsoOrUndefined(row.created_at) || toIsoOrUndefined(row.data?.createdAt);
+@@ -802,6 +966,7 @@ export async function fetchStatuses(): Promise<any[] | null> {
+       replies: repliesByStatus[row.id] || [],
+     };
+   });
++  return hydrateStatusIdentities(rawStatuses);
+ }
+ 
+ export async function insertStatus(post: any, userId: string): Promise<string | null> {
+@@ -1485,6 +1650,7 @@ export async function saveUnifiedProfile(
+   const storedUsername = savedRow?.username ? normalizeUsername(String(savedRow.username)) : username;
+ 
+   cacheIdentity(uid, { name: storedName, username: storedUsername, ...(bio !== undefined && bioSaved ? { bio } : {}) });
++  rememberLiveProfile(uid, { username: storedUsername, ...(bio !== undefined && bioSaved ? { bio } : {}) });
+   updateAccountLook(uid, { username: storedUsername });
+   return { error: null, name: storedName, username: storedUsername, bio, bioSaved };
+ }
+@@ -1674,6 +1840,7 @@ export async function uploadAvatar(uid: string, file: File): Promise<{ url?: str
+     if (stale.length) await supabase.storage.from(AVATAR_BUCKET).remove(stale);
+   } catch {}
+ 
++  rememberLiveProfile(uid, { avatarUrl: url });
+   return { url, error: null };
+ }
+ 
+@@ -2006,6 +2173,73 @@ export async function fetchSavedPlans(uid: string): Promise<{
+ const OUTINGS_LOCAL_KEY = 'rada_outings_cache';
+ const OUTING_HOST_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ 
++/** Updates host and attendee handle/avatar immutably for `userId`. */
++export function patchIdentityInOutings(
++  list: OutingPlan[],
++  userId: string,
++  patch: { handle?: string; avatar?: string }
++): { updated: OutingPlan[]; changed: boolean } {
++  if (!userId || !Array.isArray(list) || list.length === 0) {
++    return { updated: list, changed: false };
++  }
++  const normalizedHandle = patch.handle !== undefined ? toHandle(patch.handle) : undefined;
++  let changed = false;
++  const updated = list.map((o) => {
++    let outingChanged = false;
++    let nextHostAvatar = o.hostAvatar;
++    let nextHostHandle = o.hostHandle;
++    let nextHostName = o.hostName;
++    if (o.hostId === userId) {
++      if (patch.avatar !== undefined && o.hostAvatar !== patch.avatar) {
++        nextHostAvatar = patch.avatar;
++        outingChanged = true;
++      }
++      if (normalizedHandle && (o.hostHandle !== normalizedHandle || o.hostName !== normalizedHandle)) {
++        nextHostHandle = normalizedHandle;
++        nextHostName = normalizedHandle;
++        outingChanged = true;
++      }
++    }
++    let nextAttendees = o.attendees;
++    if (Array.isArray(o.attendees) && o.attendees.length > 0) {
++      let attendeesChanged = false;
++      const mapped = o.attendees.map((a) => {
++        if (a.userId !== userId) return a;
++        let ac = false;
++        let nextAvatar = a.userAvatar;
++        let nextHandle = a.userHandle;
++        let nextName = a.userName;
++        if (patch.avatar !== undefined && a.userAvatar !== patch.avatar) {
++          nextAvatar = patch.avatar;
++          ac = true;
++        }
++        if (normalizedHandle && (a.userHandle !== normalizedHandle || a.userName !== normalizedHandle)) {
++          nextHandle = normalizedHandle;
++          nextName = normalizedHandle;
++          ac = true;
++        }
++        if (!ac) return a;
++        attendeesChanged = true;
++        return { ...a, userAvatar: nextAvatar, userHandle: nextHandle, userName: nextName };
++      });
++      if (attendeesChanged) {
++        nextAttendees = mapped;
++        outingChanged = true;
++      }
++    }
++    if (!outingChanged) return o;
++    changed = true;
++    return {
++      ...o,
++      hostAvatar: nextHostAvatar,
++      hostHandle: nextHostHandle,
++      hostName: nextHostName,
++      attendees: nextAttendees,
++    };
++  });
++  return { updated: changed ? updated : list, changed };
++}
++
+ /** Updates hostAvatar in-place (immutably) only for outings hosted by `hostId`. */
+ export function patchHostAvatarInOutings(
+   list: OutingPlan[],
+@@ -2024,6 +2258,74 @@ export function patchHostAvatarInOutings(
+   return { updated: changed ? updated : list, changed };
+ }
+ 
++/**
++ * Replaces snapshotted host and attendee usernames/avatars with each user's live
++ * `profiles.username` and `profiles.avatar_url`.
++ * Falls back gracefully to the existing snapshot when the lookup is empty or unavailable.
++ */
++export async function hydrateOutingIdentities(
++  outings: OutingPlan[],
++  fetchProfiles?: LiveProfileFetcher
++): Promise<OutingPlan[]> {
++  if (!Array.isArray(outings) || outings.length === 0) return outings;
++  const userIds: string[] = [];
++  for (const o of outings) {
++    if (o.hostId) userIds.push(o.hostId);
++    for (const a of o.attendees || []) {
++      if (a.userId) userIds.push(a.userId);
++    }
++  }
++  const profiles = await fetchLiveProfilesByIds(userIds, fetchProfiles);
++  if (profiles.size === 0) return outings;
++
++  return outings.map((o) => {
++    let outingChanged = false;
++    let nextHostAvatar = o.hostAvatar;
++    let nextHostHandle = o.hostHandle;
++    let nextHostName = o.hostName;
++    const hostLive = profiles.get(String(o.hostId || '').trim());
++    if (hostLive) {
++      if (hostLive.avatarUrl && hostLive.avatarUrl !== o.hostAvatar) {
++        nextHostAvatar = hostLive.avatarUrl;
++        outingChanged = true;
++      }
++      if (hostLive.handle && (hostLive.handle !== o.hostHandle || hostLive.handle !== o.hostName)) {
++        nextHostHandle = hostLive.handle;
++        nextHostName = hostLive.handle;
++        outingChanged = true;
++      }
++    }
++
++    let nextAttendees = o.attendees;
++    if (Array.isArray(o.attendees) && o.attendees.length > 0) {
++      let attChanged = false;
++      const mapped = o.attendees.map((a) => {
++        const attLive = profiles.get(String(a.userId || '').trim());
++        if (!attLive) return a;
++        const na = attLive.avatarUrl || a.userAvatar;
++        const nh = attLive.handle || a.userHandle;
++        const nn = attLive.handle || a.userName;
++        if (na === a.userAvatar && nh === a.userHandle && nn === a.userName) return a;
++        attChanged = true;
++        return { ...a, userAvatar: na, userHandle: nh, userName: nn };
++      });
++      if (attChanged) {
++        nextAttendees = mapped;
++        outingChanged = true;
++      }
++    }
++
++    if (!outingChanged) return o;
++    return {
++      ...o,
++      hostAvatar: nextHostAvatar,
++      hostHandle: nextHostHandle,
++      hostName: nextHostName,
++      attendees: nextAttendees,
++    };
++  });
++}
++
+ /**
+  * Replaces snapshotted `hostAvatar` values with each creator's current `profiles.avatar_url`.
+  * Falls back gracefully to the existing snapshot when the lookup is empty or unavailable.
+@@ -2147,7 +2449,7 @@ export async function fetchOutings(): Promise<OutingPlan[] | null> {
+         } as OutingPlan;
+       });
+ 
+-      const formatted = await hydrateOutingHostAvatars(formattedRaw);
++      const formatted = await hydrateOutingIdentities(formattedRaw);
+       localStorage.setItem(OUTINGS_LOCAL_KEY, JSON.stringify(formatted));
+       return formatted;
+     }
+@@ -2451,6 +2753,7 @@ export function subscribeOutings(onChange: () => void): () => void {
+       .channel('rada-outings-sync')
+       .on('postgres_changes', { event: '*', schema: 'public', table: 'outings' }, scheduleNotify)
+       .on('postgres_changes', { event: '*', schema: 'public', table: 'outing_attendees' }, scheduleNotify)
++      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, scheduleNotify)
+       .subscribe();
+   };
+ 
+diff --git a/src/lib/profileDirectory.ts b/src/lib/profileDirectory.ts
+new file mode 100644
+index 0000000..abc1ca7
+--- /dev/null
++++ b/src/lib/profileDirectory.ts
+@@ -0,0 +1,158 @@
++/**
++ * Shared live profile identity reader backed by `public.profiles`.
++ * Keeps `profiles.username` and `profiles.avatar_url` as the single source of truth
++ * across outings, chats, reviews, statuses, asks, and profile modals.
++ */
++import { supabase, isSupabaseConfigured } from './supabase';
++
++export interface LiveProfileRow {
++  id?: string | null;
++  username?: string | null;
++  avatar_url?: string | null;
++  bio?: string | null;
++}
++
++export interface LiveProfileIdentity {
++  id: string;
++  /** Bare username without leading "@". */
++  username: string | null;
++  /** Display handle formatted as "@username". */
++  handle: string | null;
++  avatarUrl: string | null;
++  bio: string | null;
++}
++
++export type LiveProfileFetcher = (
++  ids: string[]
++) => Promise<{ data: LiveProfileRow[] | null; error?: any }>;
++
++const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++
++/** In-memory mirror updated only from live DB reads or confirmed saves of the signed-in user. */
++const knownProfiles = new Map<string, LiveProfileIdentity>();
++
++export function isProfileUuid(id: unknown): id is string {
++  return typeof id === 'string' && UUID_RE.test(id.trim());
++}
++
++export function normalizeBareUsername(value?: unknown): string {
++  return String(value ?? '')
++    .trim()
++    .replace(/^@+/, '')
++    .trim();
++}
++
++export function normalizeHandle(value?: unknown): string {
++  const bare = normalizeBareUsername(value);
++  return bare ? `@${bare}` : '';
++}
++
++export function cleanProfileAvatar(value?: unknown): string {
++  if (typeof value !== 'string') return '';
++  const v = value.trim();
++  if (!v) return '';
++  if (/^(https?:\/\/|data:image\/|blob:)/i.test(v)) return v;
++  return '';
++}
++
++export function normalizeLiveProfileRow(row: LiveProfileRow | null | undefined): LiveProfileIdentity | null {
++  const id = row?.id ? String(row.id).trim() : '';
++  if (!id) return null;
++  const username = normalizeBareUsername(row?.username) || null;
++  const avatarUrl = cleanProfileAvatar(row?.avatar_url) || null;
++  const bio = typeof row?.bio === 'string' ? row.bio : null;
++  return {
++    id,
++    username,
++    handle: username ? `@${username}` : null,
++    avatarUrl,
++    bio,
++  };
++}
++
++/** Updates the in-memory live mirror immediately after a confirmed profile save or avatar upload. */
++export function rememberLiveProfile(
++  id: string,
++  patch: { username?: string | null; avatarUrl?: string | null; bio?: string | null }
++): void {
++  const key = String(id || '').trim();
++  if (!key) return;
++  const prev = knownProfiles.get(key) || {
++    id: key,
++    username: null,
++    handle: null,
++    avatarUrl: null,
++    bio: null,
++  };
++  const nextUsername =
++    patch.username !== undefined ? normalizeBareUsername(patch.username) || null : prev.username;
++  const nextAvatar =
++    patch.avatarUrl !== undefined ? cleanProfileAvatar(patch.avatarUrl) || null : prev.avatarUrl;
++  const nextBio = patch.bio !== undefined ? (typeof patch.bio === 'string' ? patch.bio : null) : prev.bio;
++  knownProfiles.set(key, {
++    id: key,
++    username: nextUsername,
++    handle: nextUsername ? `@${nextUsername}` : null,
++    avatarUrl: nextAvatar,
++    bio: nextBio,
++  });
++}
++
++export function getKnownLiveProfile(id: unknown): LiveProfileIdentity | undefined {
++  if (typeof id !== 'string') return undefined;
++  return knownProfiles.get(id.trim());
++}
++
++export function clearKnownLiveProfilesForTests(): void {
++  knownProfiles.clear();
++}
++
++/** Deduplicates and keeps only valid UUID strings so `.in('id', ids)` never raises 22P02. */
++export function collectProfileUuids(ids: Array<unknown>): string[] {
++  const out = new Set<string>();
++  for (const raw of ids) {
++    if (typeof raw !== 'string') continue;
++    const trimmed = raw.trim();
++    if (UUID_RE.test(trimmed)) out.add(trimmed);
++  }
++  return Array.from(out);
++}
++
++/**
++ * Always queries `public.profiles` for fresh `username`, `avatar_url`, and `bio`.
++ * Fails soft (returns empty Map) on unconfigured client, network errors, or RLS restrictions
++ * so callers preserve fallback snapshots without crashing.
++ */
++export async function fetchLiveProfilesByIds(
++  ids: Array<unknown>,
++  fetchProfiles?: LiveProfileFetcher
++): Promise<Map<string, LiveProfileIdentity>> {
++  const result = new Map<string, LiveProfileIdentity>();
++  const validIds = collectProfileUuids(ids);
++  if (validIds.length === 0) return result;
++  if (!fetchProfiles && (!isSupabaseConfigured || !supabase)) return result;
++
++  try {
++    let res: { data: LiveProfileRow[] | null; error?: any };
++    if (fetchProfiles) {
++      res = await fetchProfiles(validIds);
++    } else {
++      res = await supabase.from('profiles').select('id, username, avatar_url, bio').in('id', validIds);
++      if (res?.error && /column .*bio|42703/i.test(`${res.error?.code || ''} ${res.error?.message || ''}`)) {
++        res = await supabase.from('profiles').select('id, username, avatar_url').in('id', validIds);
++      }
++    }
++    if (res?.error || !Array.isArray(res?.data) || res.data.length === 0) {
++      return result;
++    }
++    for (const row of res.data) {
++      const normalized = normalizeLiveProfileRow(row);
++      if (!normalized) continue;
++      result.set(normalized.id, normalized);
++      knownProfiles.set(normalized.id, normalized);
++    }
++  } catch {
++    return result;
++  }
++  return result;
++}
+diff --git a/src/lib/socialsCloud.ts b/src/lib/socialsCloud.ts
+index 41500ed..9ed539e 100644
+--- a/src/lib/socialsCloud.ts
++++ b/src/lib/socialsCloud.ts
+@@ -8,6 +8,10 @@ import {
+   extractMediaPayloadRefs,
+   flagLegacyExternalMediaRef,
+ } from './chatMedia';
++import {
++  fetchLiveProfilesByIds,
++  type LiveProfileIdentity,
++} from './profileDirectory';
+ 
+ /**
+  * Real, shared Socials backend (chats, match requests, search, group chats).
+@@ -137,6 +141,89 @@ function previewFor(row: any): string {
+   return row.content || '';
+ }
+ 
++/** Applies live `profiles` handles onto chat messages so old sender_handle snapshots never win. */
++export function applyLiveHandlesToMessages(
++  messages: ChatMessage[],
++  profiles: Map<string, LiveProfileIdentity>,
++  myId: string
++): ChatMessage[] {
++  if (profiles.size === 0 || messages.length === 0) return messages;
++  return messages.map((m) => {
++    const senderId = String((m as any).senderId || '').trim();
++    if (!senderId || senderId === myId) return m;
++    const live = profiles.get(senderId);
++    if (!live?.handle || (m as any).senderHandle === live.handle) return m;
++    return { ...(m as any), senderHandle: live.handle };
++  });
++}
++
++/** Applies live `profiles` usernames/avatars to conversations, members, messages, and match requests. */
++export function applyLiveIdentitiesToSnapshot(
++  memRows: any[],
++  convRows: any[],
++  msgRows: any[],
++  reqRows: any[],
++  profiles: Map<string, LiveProfileIdentity>,
++  myId: string
++): CloudSnapshot {
++  const conversations: ChatConversation[] = convRows.map(c => {
++    const members: CloudMember[] = memRows
++      .filter(m => m.conversation_id === c.id)
++      .map(m => {
++        const live = profiles.get(String(m.user_id || '').trim());
++        return {
++          userId: m.user_id,
++          handle: live?.handle || cleanHandle(m.user_handle),
++          avatar: live?.avatarUrl || m.user_avatar || PLACEHOLDER_AVATAR,
++        };
++      });
++    const others = members.filter(m => m.userId !== myId);
++    const other = others[0];
++    const isDirect = c.type === 'direct';
++    const rawMsgs = msgRows.filter(m => m.conversation_id === c.id).map(m => rowToMessage(m, myId));
++    const msgs = applyLiveHandlesToMessages(rawMsgs, profiles, myId);
++    const lastRow = [...msgRows].reverse().find(m => m.conversation_id === c.id);
++    const conv: ChatConversation = {
++      id: c.id,
++      name: isDirect ? other?.handle || 'Member' : c.name || 'Group chat',
++      avatar: isDirect ? other?.avatar || PLACEHOLDER_AVATAR : c.avatar || PLACEHOLDER_AVATAR,
++      type: isDirect ? 'direct' : 'group',
++      lastMessage: lastRow ? previewFor(lastRow) : c.last_message || '',
++      theme: c.theme || undefined,
++      members: isDirect ? undefined : members.map(m => m.handle).filter(Boolean),
++      messages: msgs,
++      outingId: c.outing_id || undefined,
++      outingTitle: c.outing_title || undefined,
++      isTemporary: Boolean(c.is_temporary),
++      requestStatus: c.request_status ?? null,
++      requestFrom: c.request_from ?? null,
++    };
++    (conv as any).lastMessageAt = c.last_message_at;
++    (conv as any).otherUserId = other?.userId;
++    (conv as any).memberProfiles = members;
++    return conv;
++  });
++
++  const requests: CloudRequest[] = reqRows.map((r: any) => {
++    const fromLive = profiles.get(String(r.from_user || '').trim());
++    const toLive = profiles.get(String(r.to_user || '').trim());
++    return {
++      id: r.id,
++      fromUser: r.from_user,
++      toUser: r.to_user,
++      fromHandle: fromLive?.handle || cleanHandle(r.from_handle),
++      fromAvatar: fromLive?.avatarUrl || r.from_avatar || PLACEHOLDER_AVATAR,
++      toHandle: toLive?.handle || cleanHandle(r.to_handle),
++      toAvatar: toLive?.avatarUrl || r.to_avatar || PLACEHOLDER_AVATAR,
++      status: r.status,
++      conversationId: r.conversation_id,
++      createdAt: r.created_at,
++    };
++  });
++
++  return { conversations, requests };
++}
++
+ /** Load every conversation I belong to, with members and recent messages, plus my match requests. */
+ export async function fetchSnapshot(myId: string): Promise<CloudSnapshot> {
+   if (!isCloudReady() || !myId) return { conversations: [], requests: [] };
+@@ -151,6 +238,7 @@ export async function fetchSnapshot(myId: string): Promise<CloudSnapshot> {
+   if (memRes.error) throw new Error(memRes.error.message);
+   const convRows: any[] = convRes.data || [];
+   const memRows: any[] = memRes.data || [];
++  const reqRows: any[] = reqRes.data || [];
+ 
+   const ids = convRows.map(c => c.id);
+   let msgRows: any[] = [];
+@@ -166,49 +254,16 @@ export async function fetchSnapshot(myId: string): Promise<CloudSnapshot> {
+     msgRows = (data || []).slice().reverse();
+   }
+ 
+-  const conversations: ChatConversation[] = convRows.map(c => {
+-    const members: CloudMember[] = memRows
+-      .filter(m => m.conversation_id === c.id)
+-      .map(m => ({ userId: m.user_id, handle: cleanHandle(m.user_handle), avatar: m.user_avatar || PLACEHOLDER_AVATAR }));
+-    const others = members.filter(m => m.userId !== myId);
+-    const other = others[0];
+-    const isDirect = c.type === 'direct';
+-    const msgs = msgRows.filter(m => m.conversation_id === c.id).map(m => rowToMessage(m, myId));
+-    const lastRow = [...msgRows].reverse().find(m => m.conversation_id === c.id);
+-    const conv: ChatConversation = {
+-      id: c.id,
+-      name: isDirect ? other?.handle || 'Member' : c.name || 'Group chat',
+-      avatar: isDirect ? other?.avatar || PLACEHOLDER_AVATAR : c.avatar || PLACEHOLDER_AVATAR,
+-      type: isDirect ? 'direct' : 'group',
+-      lastMessage: lastRow ? previewFor(lastRow) : c.last_message || '',
+-      theme: c.theme || undefined,
+-      members: isDirect ? undefined : members.map(m => m.handle).filter(Boolean),
+-      messages: msgs,
+-      outingId: c.outing_id || undefined,
+-      outingTitle: c.outing_title || undefined,
+-      isTemporary: Boolean(c.is_temporary),
+-      requestStatus: c.request_status ?? null,
+-      requestFrom: c.request_from ?? null,
+-    };
+-    (conv as any).lastMessageAt = c.last_message_at;
+-    (conv as any).otherUserId = other?.userId;
+-    return conv;
++  const profileIds: unknown[] = [];
++  memRows.forEach(m => profileIds.push(m.user_id));
++  msgRows.forEach(m => profileIds.push(m.sender_id));
++  reqRows.forEach(r => {
++    profileIds.push(r.from_user);
++    profileIds.push(r.to_user);
+   });
++  const liveProfiles = await fetchLiveProfilesByIds(profileIds);
+ 
+-  const requests: CloudRequest[] = (reqRes.data || []).map((r: any) => ({
+-    id: r.id,
+-    fromUser: r.from_user,
+-    toUser: r.to_user,
+-    fromHandle: cleanHandle(r.from_handle),
+-    fromAvatar: r.from_avatar || PLACEHOLDER_AVATAR,
+-    toHandle: cleanHandle(r.to_handle),
+-    toAvatar: r.to_avatar || PLACEHOLDER_AVATAR,
+-    status: r.status,
+-    conversationId: r.conversation_id,
+-    createdAt: r.created_at,
+-  }));
+-
+-  return { conversations, requests };
++  return applyLiveIdentitiesToSnapshot(memRows, convRows, msgRows, reqRows, liveProfiles, myId);
+ }
+ 
+ /** Full history for one chat (used when it is opened). */
+@@ -221,7 +276,11 @@ export async function fetchMessages(conversationId: string, myId: string): Promi
+     .order('created_at', { ascending: true })
+     .limit(500);
+   if (error) throw new Error(error.message);
+-  return (data || []).map(r => rowToMessage(r, myId));
++  const rows = data || [];
++  const msgs = rows.map(r => rowToMessage(r, myId));
++  const senderIds = rows.map(r => r.sender_id).filter(id => id && id !== myId);
++  const liveProfiles = await fetchLiveProfilesByIds(senderIds);
++  return applyLiveHandlesToMessages(msgs, liveProfiles, myId);
+ }
+ 
+ export interface OutgoingMessage {
+@@ -571,6 +630,7 @@ export function subscribeSocials(
+         handlers.onStructure()
+       )
+       .on('postgres_changes', { event: '*', schema: 'public', table: 'match_requests' }, () => handlers.onStructure())
++      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, () => handlers.onStructure())
+       .subscribe();
+   };
+   const close = () => {
+diff --git a/src/lib/useSocialsCloud.ts b/src/lib/useSocialsCloud.ts
+index 26d88ad..1e58e55 100644
+--- a/src/lib/useSocialsCloud.ts
++++ b/src/lib/useSocialsCloud.ts
+@@ -23,6 +23,7 @@ import {
+ import { DECLINED_DM_MESSAGE, type DirectChatRequestStatus } from './chatRequests';
+ import { canDeleteAllForEveryone, canEditMessage } from './chatActions';
+ import { chatMediaResolver } from './chatMedia';
++import { getKnownLiveProfile } from './profileDirectory';
+ import { isDemoMode } from './demoMode';
+ import { syncUnreadChats } from './unreadChats';
+ import { fetchBlockedIds, getCachedBlockedIds, onBlockedChanged } from './safety';
+@@ -269,6 +270,12 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
+             m => m.id === row.id || ((m as any).clientId && (m as any).clientId === row.client_id)
+           );
+           const mapped = rowToMessage(row, myId);
++          if (row.sender_id && row.sender_id !== myId) {
++            const knownLive = getKnownLiveProfile(row.sender_id);
++            const memberMatch = ((conv as any).memberProfiles || []).find((mp: any) => mp.userId === row.sender_id);
++            const liveHandle = knownLive?.handle || memberMatch?.handle;
++            if (liveHandle) (mapped as any).senderHandle = liveHandle;
++          }
+           const nextMsgs =
+             dupIdx >= 0 ? conv.messages.map((m, i) => (i === dupIdx ? mapped : m)) : [...conv.messages, mapped];
+           const updated: ChatConversation = {
+@@ -293,6 +300,12 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
+           prev.map(conv => {
+             if (conv.id !== row.conversation_id) return conv;
+             const mapped = rowToMessage(row, myId);
++            if (row.sender_id && row.sender_id !== myId) {
++              const knownLive = getKnownLiveProfile(row.sender_id);
++              const memberMatch = ((conv as any).memberProfiles || []).find((mp: any) => mp.userId === row.sender_id);
++              const liveHandle = knownLive?.handle || memberMatch?.handle;
++              if (liveHandle) (mapped as any).senderHandle = liveHandle;
++            }
+             const nextMsgs = conv.messages.map(m => (m.id === row.id ? mapped : m));
+             const last = nextMsgs[nextMsgs.length - 1];
+             return {
+diff --git a/tests/outingHostAvatar.test.ts b/tests/outingHostAvatar.test.ts
+index f34da75..e08c204 100644
+--- a/tests/outingHostAvatar.test.ts
++++ b/tests/outingHostAvatar.test.ts
+@@ -118,14 +118,14 @@ test('source invariants connect live avatar hydration across Outings, App, and U
+   const fetchStart = cloudSyncSrc.indexOf('export async function fetchOutings()');
+   const fetchEnd = cloudSyncSrc.indexOf('export class OutingLimitError');
+   const fetchBlock = cloudSyncSrc.slice(fetchStart, fetchEnd);
+-  assert.ok(fetchBlock.includes('hydrateOutingHostAvatars(formattedRaw)'));
++  assert.ok(fetchBlock.includes('hydrateOutingIdentities(formattedRaw)'));
+   assert.ok(
+-    fetchBlock.indexOf('hydrateOutingHostAvatars(formattedRaw)') <
++    fetchBlock.indexOf('hydrateOutingIdentities(formattedRaw)') <
+       fetchBlock.indexOf('localStorage.setItem(OUTINGS_LOCAL_KEY, JSON.stringify(formatted))')
+   );
+ 
+-  assert.ok(appSrc.includes('cloud.patchHostAvatarInOutings(prev, uid, avatarUrl)'));
+-  assert.ok(appSrc.includes('syncOwnOutingHostAvatar(session.user.id, patch.avatar)'));
+-  assert.ok(appSrc.includes('syncOwnOutingHostAvatar(session.user.id, updates.avatar)'));
+-  assert.ok(profileModalSrc.includes('avatar: match.avatar_url || user.avatar || \'\''));
++  assert.ok(appSrc.includes('cloud.patchIdentityInOutings(prev, uid, patch)'));
++  assert.ok(appSrc.includes('syncOwnIdentityAcrossCaches(session.user.id, identityPatch)'));
++  assert.ok(profileModalSrc.includes("avatar: live.avatarUrl || user.avatar || ''"));
++  assert.ok(profileModalSrc.includes("avatar: match.avatar_url || user.avatar || ''"));
+ });
+diff --git a/tests/usernameSync.test.ts b/tests/usernameSync.test.ts
+new file mode 100644
+index 0000000..cfa144a
+--- /dev/null
++++ b/tests/usernameSync.test.ts
+@@ -0,0 +1,338 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++
++import {
++  clearKnownLiveProfilesForTests,
++  collectProfileUuids,
++  fetchLiveProfilesByIds,
++  getKnownLiveProfile,
++  normalizeLiveProfileRow,
++  rememberLiveProfile,
++  type LiveProfileIdentity,
++} from '../src/lib/profileDirectory.ts';
++import {
++  hydrateOutingIdentities,
++  hydrateReviewIdentities,
++  hydrateStatusIdentities,
++  patchIdentityInOutings,
++  patchIdentityInStatuses,
++} from '../src/lib/cloudSync.ts';
++import {
++  applyLiveHandlesToMessages,
++  applyLiveIdentitiesToSnapshot,
++} from '../src/lib/socialsCloud.ts';
++import { hydrateAskIdentities } from '../src/lib/asks.ts';
++import type { ChatMessage, OutingPlan } from '../src/types.ts';
++
++const USER_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
++const USER_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
++const USER_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
++
++function makeOuting(id: string, hostId: string, attendeeId: string): OutingPlan {
++  return {
++    id,
++    hostId,
++    hostName: '@oldhost',
++    hostAvatar: 'https://example.com/old-host.jpg',
++    hostHandle: '@oldhost',
++    spotTitle: 'Karura Forest',
++    spotAddress: 'Limuru Rd',
++    spotImage: 'https://example.com/spot.jpg',
++    spotCategory: 'hospitality',
++    date: '2026-12-20',
++    time: '15:00',
++    maxAttendees: 6,
++    currentAttendeesCount: 2,
++    description: 'Walk and coffee',
++    accessType: 'open',
++    tags: [],
++    status: 'active',
++    createdAt: '2026-12-01T10:00:00.000Z',
++    attendees: [
++      {
++        id: 'att-1',
++        outingId: id,
++        userId: attendeeId,
++        userName: '@oldguest',
++        userAvatar: 'https://example.com/old-guest.jpg',
++        userHandle: '@oldguest',
++        status: 'approved',
++        requestedAt: '2026-12-02T10:00:00.000Z',
++      },
++    ],
++  };
++}
++
++test('profileDirectory normalizes rows, deduplicates UUIDs, always re-queries DB, and fails soft on errors', async () => {
++  clearKnownLiveProfilesForTests();
++
++  assert.deepEqual(
++    collectProfileUuids([USER_A, ` ${USER_A} `, 'anonymous', 'host-123', null, undefined, USER_B]),
++    [USER_A, USER_B]
++  );
++
++  const normalized = normalizeLiveProfileRow({
++    id: USER_A,
++    username: '@@new_alice ',
++    avatar_url: 'https://example.com/new-a.jpg',
++    bio: 'Explorer',
++  });
++  assert.deepEqual(normalized, {
++    id: USER_A,
++    username: 'new_alice',
++    handle: '@new_alice',
++    avatarUrl: 'https://example.com/new-a.jpg',
++    bio: 'Explorer',
++  });
++
++  rememberLiveProfile(USER_A, { username: 'temp_alice', avatarUrl: 'https://example.com/temp.jpg' });
++  assert.equal(getKnownLiveProfile(USER_A)?.handle, '@temp_alice');
++
++  // Even when USER_A is in the in-memory mirror, fetchLiveProfilesByIds must still query the fetcher
++  let calls = 0;
++  const freshMap = await fetchLiveProfilesByIds([USER_A, 'not-a-uuid'], async (ids) => {
++    calls += 1;
++    assert.deepEqual(ids, [USER_A]);
++    return {
++      data: [{ id: USER_A, username: 'live_alice', avatar_url: 'https://example.com/live-a.jpg', bio: 'Live' }],
++      error: null,
++    };
++  });
++  assert.equal(calls, 1);
++  assert.equal(freshMap.get(USER_A)?.handle, '@live_alice');
++  assert.equal(getKnownLiveProfile(USER_A)?.handle, '@live_alice');
++
++  // Fails soft on RLS error and thrown network error
++  const onErr = await fetchLiveProfilesByIds([USER_A], async () => ({
++    data: null,
++    error: { message: 'permission denied for table profiles' },
++  }));
++  assert.equal(onErr.size, 0);
++
++  const onThrow = await fetchLiveProfilesByIds([USER_A], async () => {
++    throw new Error('network error');
++  });
++  assert.equal(onThrow.size, 0);
++});
++
++test('hydrateOutingIdentities and patchIdentityInOutings sync both host and attendee usernames/avatars', async () => {
++  const outing = makeOuting('out-1', USER_A, USER_B);
++  const anonOuting = makeOuting('out-2', 'anonymous', 'guest-local');
++
++  const queried: string[][] = [];
++  const hydrated = await hydrateOutingIdentities([outing, anonOuting], async (ids) => {
++    queried.push(ids);
++    return {
++      data: [
++        { id: USER_A, username: 'alice_v2', avatar_url: 'https://example.com/a2.jpg' },
++        { id: USER_B, username: '@bob_v2', avatar_url: '' },
++      ],
++      error: null,
++    };
++  });
++
++  assert.deepEqual(queried, [[USER_A, USER_B]]);
++  assert.equal(hydrated[0].hostHandle, '@alice_v2');
++  assert.equal(hydrated[0].hostName, '@alice_v2');
++  assert.equal(hydrated[0].hostAvatar, 'https://example.com/a2.jpg');
++  assert.equal(hydrated[0].attendees[0].userHandle, '@bob_v2');
++  assert.equal(hydrated[0].attendees[0].userName, '@bob_v2');
++  // Empty live avatar preserves existing fallback snapshot
++  assert.equal(hydrated[0].attendees[0].userAvatar, 'https://example.com/old-guest.jpg');
++  // Non-UUID rows stay untouched
++  assert.equal(hydrated[1].hostHandle, '@oldhost');
++
++  // Fallback on lookup error
++  const failed = await hydrateOutingIdentities([outing], async () => ({
++    data: null,
++    error: { message: 'rls blocked' },
++  }));
++  assert.equal(failed[0].hostHandle, '@oldhost');
++  assert.equal(failed[0].hostAvatar, 'https://example.com/old-host.jpg');
++
++  // Local immutable patch for own rename across host and attendee slots
++  const patchedHost = patchIdentityInOutings([outing], USER_A, { handle: 'alice_v3', avatar: 'https://example.com/a3.jpg' });
++  assert.equal(patchedHost.changed, true);
++  assert.equal(patchedHost.updated[0].hostHandle, '@alice_v3');
++  assert.equal(patchedHost.updated[0].hostName, '@alice_v3');
++  assert.equal(patchedHost.updated[0].hostAvatar, 'https://example.com/a3.jpg');
++
++  const patchedAtt = patchIdentityInOutings(patchedHost.updated, USER_B, { handle: '@bob_v3' });
++  assert.equal(patchedAtt.changed, true);
++  assert.equal(patchedAtt.updated[0].attendees[0].userHandle, '@bob_v3');
++  assert.equal(patchedAtt.updated[0].attendees[0].userName, '@bob_v3');
++});
++
++test('hydrateReviewIdentities replaces stale review handles/avatars and preserves fallbacks', async () => {
++  const reviewsBySpot = {
++    'spot-1': [
++      { id: 'rev-1', userId: USER_A, userHandle: '@old_a', userName: '@old_a', userAvatar: 'https://example.com/old.jpg', comment: 'Great' },
++      { id: 'rev-2', user_id: USER_B, userHandle: '@old_b', userName: '@old_b', userAvatar: 'https://example.com/b.jpg', comment: 'Nice' },
++    ],
++  };
++
++  const hydrated = await hydrateReviewIdentities(reviewsBySpot, async () => ({
++    data: [{ id: USER_A, username: 'fresh_a', avatar_url: 'https://example.com/new.jpg' }],
++    error: null,
++  }));
++
++  assert.equal(hydrated['spot-1'][0].userHandle, '@fresh_a');
++  assert.equal(hydrated['spot-1'][0].userName, '@fresh_a');
++  assert.equal(hydrated['spot-1'][0].userAvatar, 'https://example.com/new.jpg');
++  // Unreturned profile keeps fallback
++  assert.equal(hydrated['spot-1'][1].userHandle, '@old_b');
++  assert.equal(hydrated['spot-1'][1].userAvatar, 'https://example.com/b.jpg');
++});
++
++test('hydrateStatusIdentities and patchIdentityInStatuses sync statuses and replies', async () => {
++  const statuses = [
++    {
++      id: 'st-1',
++      userId: USER_A,
++      handle: '@old_a',
++      author: '@old_a',
++      avatar: 'https://example.com/old-a.jpg',
++      replies: [
++        { id: 'rp-1', userId: USER_B, handle: '@old_b', author: '@old_b', avatar: 'https://example.com/old-b.jpg', text: 'Coming!' },
++      ],
++    },
++  ];
++
++  const hydrated = await hydrateStatusIdentities(statuses, async () => ({
++    data: [
++      { id: USER_A, username: 'new_a', avatar_url: 'https://example.com/new-a.jpg' },
++      { id: USER_B, username: 'new_b', avatar_url: 'https://example.com/new-b.jpg' },
++    ],
++    error: null,
++  }));
++
++  assert.equal(hydrated[0].handle, '@new_a');
++  assert.equal(hydrated[0].author, '@new_a');
++  assert.equal(hydrated[0].avatar, 'https://example.com/new-a.jpg');
++  assert.equal(hydrated[0].replies[0].handle, '@new_b');
++  assert.equal(hydrated[0].replies[0].author, '@new_b');
++  assert.equal(hydrated[0].replies[0].avatar, 'https://example.com/new-b.jpg');
++
++  const patched = patchIdentityInStatuses(hydrated, USER_B, { handle: 'newer_b', avatar: 'https://example.com/newer-b.jpg' });
++  assert.equal(patched.changed, true);
++  assert.equal(patched.updated[0].replies[0].handle, '@newer_b');
++  assert.equal(patched.updated[0].replies[0].author, '@newer_b');
++  assert.equal(patched.updated[0].replies[0].avatar, 'https://example.com/newer-b.jpg');
++});
++
++test('applyLiveIdentitiesToSnapshot and applyLiveHandlesToMessages overwrite stale chat snapshots', () => {
++  const profiles = new Map<string, LiveProfileIdentity>([
++    [
++      USER_A,
++      { id: USER_A, username: 'alice_live', handle: '@alice_live', avatarUrl: 'https://example.com/alice-live.jpg', bio: null },
++    ],
++    [
++      USER_C,
++      { id: USER_C, username: 'cara_live', handle: '@cara_live', avatarUrl: 'https://example.com/cara-live.jpg', bio: null },
++    ],
++  ]);
++
++  const convRows = [
++    { id: 'c-dm', type: 'direct', last_message: 'hi' },
++    { id: 'c-grp', type: 'group', name: 'Friday Plan', last_message: 'yo' },
++  ];
++  const memRows = [
++    { conversation_id: 'c-dm', user_id: USER_B, user_handle: '@me', user_avatar: 'https://example.com/me.jpg' },
++    { conversation_id: 'c-dm', user_id: USER_A, user_handle: '@alice_old', user_avatar: 'https://example.com/alice-old.jpg' },
++    { conversation_id: 'c-grp', user_id: USER_B, user_handle: '@me', user_avatar: 'https://example.com/me.jpg' },
++    { conversation_id: 'c-grp', user_id: USER_A, user_handle: '@alice_old', user_avatar: 'https://example.com/alice-old.jpg' },
++    { conversation_id: 'c-grp', user_id: USER_C, user_handle: '@cara_old', user_avatar: 'https://example.com/cara-old.jpg' },
++  ];
++  const msgRows = [
++    { id: 'm-1', conversation_id: 'c-dm', sender_id: USER_A, sender_handle: '@alice_old', kind: 'text', content: 'hey', created_at: '2026-12-01T10:00:00Z' },
++    { id: 'm-2', conversation_id: 'c-dm', sender_id: USER_B, sender_handle: '@me', kind: 'text', content: 'hi', created_at: '2026-12-01T10:01:00Z' },
++  ];
++  const reqRows = [
++    {
++      id: 'req-1',
++      from_user: USER_A,
++      to_user: USER_B,
++      from_handle: '@alice_old',
++      from_avatar: 'https://example.com/alice-old.jpg',
++      to_handle: '@me',
++      to_avatar: 'https://example.com/me.jpg',
++      status: 'pending',
++      conversation_id: 'c-dm',
++      created_at: '2026-12-01T09:00:00Z',
++    },
++  ];
++
++  const snap = applyLiveIdentitiesToSnapshot(memRows, convRows, msgRows, reqRows, profiles, USER_B);
++
++  const dm = snap.conversations.find((c) => c.id === 'c-dm')!;
++  assert.equal(dm.name, '@alice_live');
++  assert.equal(dm.avatar, 'https://example.com/alice-live.jpg');
++  assert.equal((dm.messages[0] as any).senderHandle, '@alice_live');
++  assert.equal((dm.messages[1] as any).senderHandle, undefined);
++  assert.equal((dm as any).memberProfiles.find((m: any) => m.userId === USER_A).handle, '@alice_live');
++
++  const grp = snap.conversations.find((c) => c.id === 'c-grp')!;
++  assert.deepEqual(grp.members, ['@me', '@alice_live', '@cara_live']);
++
++  assert.equal(snap.requests[0].fromHandle, '@alice_live');
++  assert.equal(snap.requests[0].fromAvatar, 'https://example.com/alice-live.jpg');
++  assert.equal(snap.requests[0].toHandle, '@me');
++
++  // Direct message helper preserves own message untouched
++  const standalone = [
++    { id: 'x1', sender: 'them', senderId: USER_A, senderHandle: '@alice_old', text: 'yo', time: '10:00' } as unknown as ChatMessage,
++    { id: 'x2', sender: 'me', senderId: USER_B, senderHandle: '@me_old', text: 'yo', time: '10:01' } as unknown as ChatMessage,
++  ];
++  const updatedMsgs = applyLiveHandlesToMessages(standalone, profiles, USER_B);
++  assert.equal((updatedMsgs[0] as any).senderHandle, '@alice_live');
++  assert.equal((updatedMsgs[1] as any).senderHandle, '@me_old');
++});
++
++test('hydrateAskIdentities stores bare username (no leading @) and live avatar', async () => {
++  const asks = [
++    { id: 'ask-1', user_id: USER_A, handle: 'old_alice', avatar: 'https://example.com/old.jpg', body: 'Coffee?' },
++    { id: 'ask-2', user_id: USER_B, handle: 'old_bob', avatar: 'https://example.com/old-b.jpg', body: 'Run?' },
++  ];
++
++  const hydrated = await hydrateAskIdentities(asks, async () => ({
++    data: [{ id: USER_A, username: '@live_alice', avatar_url: 'https://example.com/live.jpg' }],
++    error: null,
++  }));
++
++  assert.equal(hydrated[0].handle, 'live_alice');
++  assert.equal(hydrated[0].avatar, 'https://example.com/live.jpg');
++  assert.equal(hydrated[1].handle, 'old_bob');
++  assert.equal(hydrated[1].avatar, 'https://example.com/old-b.jpg');
++});
++
++test('source invariants wire live profile username synchronization across Radaa', () => {
++  const root = process.cwd();
++  const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
++
++  const cloudSync = read('src/lib/cloudSync.ts');
++  const socials = read('src/lib/socialsCloud.ts');
++  const useSocials = read('src/lib/useSocialsCloud.ts');
++  const asks = read('src/lib/asks.ts');
++  const spots = read('src/components/SpotsTab.tsx');
++  const home = read('src/components/HomeTab.tsx');
++  const modal = read('src/components/UserProfileModal.tsx');
++  const app = read('src/App.tsx');
++
++  assert.ok(cloudSync.includes('hydrateOutingIdentities(formattedRaw)'));
++  assert.ok(cloudSync.includes('hydrateReviewIdentities(out)'));
++  assert.ok(cloudSync.includes('hydrateStatusIdentities(rawStatuses)'));
++  assert.ok(cloudSync.includes("table: 'profiles'"));
++  assert.ok(socials.includes('fetchLiveProfilesByIds(profileIds)'));
++  assert.ok(socials.includes('fetchLiveProfilesByIds(senderIds)'));
++  assert.ok(socials.includes("table: 'profiles'"));
++  assert.ok(useSocials.includes('getKnownLiveProfile(row.sender_id)'));
++  assert.ok(asks.includes('hydrateAskIdentities((data as Ask[]) || [])'));
++  assert.ok(asks.includes('hydrateAskIdentities((data as AskReply[]) || [])'));
++  assert.ok(spots.includes('hydrateReviewIdentities(revMap)'));
++  assert.ok(home.includes('hydrateReviewIdentities(revMap)'));
++  assert.ok(modal.includes('fetchLiveProfilesByIds([targetId])'));
++  assert.ok(app.includes('cloud.patchIdentityInOutings(prev, uid, patch)'));
++  assert.ok(app.includes('cloud.patchIdentityInStatuses(prev, uid, patch)'));
++});
