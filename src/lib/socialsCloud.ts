@@ -630,7 +630,7 @@ export function subscribeSocials(
         handlers.onStructure()
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'match_requests' }, () => handlers.onStructure())
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, () => handlers.onStructure())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'public_profiles' }, () => handlers.onStructure())
       .subscribe();
   };
   const close = () => {

@@ -2347,7 +2347,7 @@ export async function hydrateOutingHostAvatars(
   try {
     const res = fetchProfiles
       ? await fetchProfiles(hostIds)
-      : await supabase.from('profiles').select('id, avatar_url').in('id', hostIds);
+      : await supabase.from('public_profiles').select('id, avatar_url').in('id', hostIds);
     if (res?.error || !Array.isArray(res?.data) || res.data.length === 0) {
       return outings;
     }
@@ -2753,7 +2753,7 @@ export function subscribeOutings(onChange: () => void): () => void {
       .channel('rada-outings-sync')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'outings' }, scheduleNotify)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'outing_attendees' }, scheduleNotify)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, scheduleNotify)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'public_profiles' }, scheduleNotify)
       .subscribe();
   };
 

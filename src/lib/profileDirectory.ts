@@ -137,9 +137,9 @@ export async function fetchLiveProfilesByIds(
     if (fetchProfiles) {
       res = await fetchProfiles(validIds);
     } else {
-      res = await supabase.from('profiles').select('id, username, avatar_url, bio').in('id', validIds);
+      res = await supabase.from('public_profiles').select('id, username, avatar_url, bio').in('id', validIds);
       if (res?.error && /column .*bio|42703/i.test(`${res.error?.code || ''} ${res.error?.message || ''}`)) {
-        res = await supabase.from('profiles').select('id, username, avatar_url').in('id', validIds);
+        res = await supabase.from('public_profiles').select('id, username, avatar_url').in('id', validIds);
       }
     }
     if (res?.error || !Array.isArray(res?.data) || res.data.length === 0) {

@@ -320,13 +320,18 @@ test('source invariants wire live profile username synchronization across Radaa'
   const modal = read('src/components/UserProfileModal.tsx');
   const app = read('src/App.tsx');
 
+  const profileDir = read('src/lib/profileDirectory.ts');
+  assert.ok(profileDir.includes("from('public_profiles').select('id, username, avatar_url, bio')"));
+  assert.ok(profileDir.includes("from('public_profiles').select('id, username, avatar_url')"));
+  assert.ok(!profileDir.includes("from('profiles')"));
   assert.ok(cloudSync.includes('hydrateOutingIdentities(formattedRaw)'));
   assert.ok(cloudSync.includes('hydrateReviewIdentities(out)'));
   assert.ok(cloudSync.includes('hydrateStatusIdentities(rawStatuses)'));
-  assert.ok(cloudSync.includes("table: 'profiles'"));
+  assert.ok(cloudSync.includes("from('public_profiles').select('id, avatar_url').in('id', hostIds)"));
+  assert.ok(cloudSync.includes("table: 'public_profiles'"));
   assert.ok(socials.includes('fetchLiveProfilesByIds(profileIds)'));
   assert.ok(socials.includes('fetchLiveProfilesByIds(senderIds)'));
-  assert.ok(socials.includes("table: 'profiles'"));
+  assert.ok(socials.includes("table: 'public_profiles'"));
   assert.ok(useSocials.includes('getKnownLiveProfile(row.sender_id)'));
   assert.ok(asks.includes('hydrateAskIdentities((data as Ask[]) || [])'));
   assert.ok(asks.includes('hydrateAskIdentities((data as AskReply[]) || [])'));
