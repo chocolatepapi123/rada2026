@@ -8,6 +8,10 @@ import {
   extractMediaPayloadRefs,
   flagLegacyExternalMediaRef,
 } from './chatMedia';
+import {
+  fetchLiveProfilesByIds,
+  type LiveProfileIdentity,
+} from './profileDirectory';
 
 /**
  * Real, shared Socials backend (chats, match requests, search, group chats).
@@ -137,43 +141,47 @@ function previewFor(row: any): string {
   return row.content || '';
 }
 
-/** Load every conversation I belong to, with members and recent messages, plus my match requests. */
-export async function fetchSnapshot(myId: string): Promise<CloudSnapshot> {
-  if (!isCloudReady() || !myId) return { conversations: [], requests: [] };
+/** Applies live `profiles` handles onto chat messages so old sender_handle snapshots never win. */
+export function applyLiveHandlesToMessages(
+  messages: ChatMessage[],
+  profiles: Map<string, LiveProfileIdentity>,
+  myId: string
+): ChatMessage[] {
+  if (profiles.size === 0 || messages.length === 0) return messages;
+  return messages.map((m) => {
+    const senderId = String((m as any).senderId || '').trim();
+    if (!senderId || senderId === myId) return m;
+    const live = profiles.get(senderId);
+    if (!live?.handle || (m as any).senderHandle === live.handle) return m;
+    return { ...(m as any), senderHandle: live.handle };
+  });
+}
 
-  const [convRes, memRes, reqRes] = await Promise.all([
-    supabase.from('conversations').select('*').order('last_message_at', { ascending: false }),
-    supabase.from('conversation_members').select('conversation_id, user_id, user_handle, user_avatar'),
-    supabase.from('match_requests').select('*').order('created_at', { ascending: false }),
-  ]);
-
-  if (convRes.error) throw new Error(convRes.error.message);
-  if (memRes.error) throw new Error(memRes.error.message);
-  const convRows: any[] = convRes.data || [];
-  const memRows: any[] = memRes.data || [];
-
-  const ids = convRows.map(c => c.id);
-  let msgRows: any[] = [];
-  if (ids.length > 0) {
-    const { data, error } = await supabase
-      .from('messages')
-      .select('*')
-      .in('conversation_id', ids)
-      .order('created_at', { ascending: false })
-      .limit(400);
-    // keep the chats we already have on screen rather than replacing them with empty ones
-    if (error) throw new Error(error.message);
-    msgRows = (data || []).slice().reverse();
-  }
-
+/** Applies live `profiles` usernames/avatars to conversations, members, messages, and match requests. */
+export function applyLiveIdentitiesToSnapshot(
+  memRows: any[],
+  convRows: any[],
+  msgRows: any[],
+  reqRows: any[],
+  profiles: Map<string, LiveProfileIdentity>,
+  myId: string
+): CloudSnapshot {
   const conversations: ChatConversation[] = convRows.map(c => {
     const members: CloudMember[] = memRows
       .filter(m => m.conversation_id === c.id)
-      .map(m => ({ userId: m.user_id, handle: cleanHandle(m.user_handle), avatar: m.user_avatar || PLACEHOLDER_AVATAR }));
+      .map(m => {
+        const live = profiles.get(String(m.user_id || '').trim());
+        return {
+          userId: m.user_id,
+          handle: live?.handle || cleanHandle(m.user_handle),
+          avatar: live?.avatarUrl || m.user_avatar || PLACEHOLDER_AVATAR,
+        };
+      });
     const others = members.filter(m => m.userId !== myId);
     const other = others[0];
     const isDirect = c.type === 'direct';
-    const msgs = msgRows.filter(m => m.conversation_id === c.id).map(m => rowToMessage(m, myId));
+    const rawMsgs = msgRows.filter(m => m.conversation_id === c.id).map(m => rowToMessage(m, myId));
+    const msgs = applyLiveHandlesToMessages(rawMsgs, profiles, myId);
     const lastRow = [...msgRows].reverse().find(m => m.conversation_id === c.id);
     const conv: ChatConversation = {
       id: c.id,
@@ -192,23 +200,70 @@ export async function fetchSnapshot(myId: string): Promise<CloudSnapshot> {
     };
     (conv as any).lastMessageAt = c.last_message_at;
     (conv as any).otherUserId = other?.userId;
+    (conv as any).memberProfiles = members;
     return conv;
   });
 
-  const requests: CloudRequest[] = (reqRes.data || []).map((r: any) => ({
-    id: r.id,
-    fromUser: r.from_user,
-    toUser: r.to_user,
-    fromHandle: cleanHandle(r.from_handle),
-    fromAvatar: r.from_avatar || PLACEHOLDER_AVATAR,
-    toHandle: cleanHandle(r.to_handle),
-    toAvatar: r.to_avatar || PLACEHOLDER_AVATAR,
-    status: r.status,
-    conversationId: r.conversation_id,
-    createdAt: r.created_at,
-  }));
+  const requests: CloudRequest[] = reqRows.map((r: any) => {
+    const fromLive = profiles.get(String(r.from_user || '').trim());
+    const toLive = profiles.get(String(r.to_user || '').trim());
+    return {
+      id: r.id,
+      fromUser: r.from_user,
+      toUser: r.to_user,
+      fromHandle: fromLive?.handle || cleanHandle(r.from_handle),
+      fromAvatar: fromLive?.avatarUrl || r.from_avatar || PLACEHOLDER_AVATAR,
+      toHandle: toLive?.handle || cleanHandle(r.to_handle),
+      toAvatar: toLive?.avatarUrl || r.to_avatar || PLACEHOLDER_AVATAR,
+      status: r.status,
+      conversationId: r.conversation_id,
+      createdAt: r.created_at,
+    };
+  });
 
   return { conversations, requests };
+}
+
+/** Load every conversation I belong to, with members and recent messages, plus my match requests. */
+export async function fetchSnapshot(myId: string): Promise<CloudSnapshot> {
+  if (!isCloudReady() || !myId) return { conversations: [], requests: [] };
+
+  const [convRes, memRes, reqRes] = await Promise.all([
+    supabase.from('conversations').select('*').order('last_message_at', { ascending: false }),
+    supabase.from('conversation_members').select('conversation_id, user_id, user_handle, user_avatar'),
+    supabase.from('match_requests').select('*').order('created_at', { ascending: false }),
+  ]);
+
+  if (convRes.error) throw new Error(convRes.error.message);
+  if (memRes.error) throw new Error(memRes.error.message);
+  const convRows: any[] = convRes.data || [];
+  const memRows: any[] = memRes.data || [];
+  const reqRows: any[] = reqRes.data || [];
+
+  const ids = convRows.map(c => c.id);
+  let msgRows: any[] = [];
+  if (ids.length > 0) {
+    const { data, error } = await supabase
+      .from('messages')
+      .select('*')
+      .in('conversation_id', ids)
+      .order('created_at', { ascending: false })
+      .limit(400);
+    // keep the chats we already have on screen rather than replacing them with empty ones
+    if (error) throw new Error(error.message);
+    msgRows = (data || []).slice().reverse();
+  }
+
+  const profileIds: unknown[] = [];
+  memRows.forEach(m => profileIds.push(m.user_id));
+  msgRows.forEach(m => profileIds.push(m.sender_id));
+  reqRows.forEach(r => {
+    profileIds.push(r.from_user);
+    profileIds.push(r.to_user);
+  });
+  const liveProfiles = await fetchLiveProfilesByIds(profileIds);
+
+  return applyLiveIdentitiesToSnapshot(memRows, convRows, msgRows, reqRows, liveProfiles, myId);
 }
 
 /** Full history for one chat (used when it is opened). */
@@ -221,7 +276,11 @@ export async function fetchMessages(conversationId: string, myId: string): Promi
     .order('created_at', { ascending: true })
     .limit(500);
   if (error) throw new Error(error.message);
-  return (data || []).map(r => rowToMessage(r, myId));
+  const rows = data || [];
+  const msgs = rows.map(r => rowToMessage(r, myId));
+  const senderIds = rows.map(r => r.sender_id).filter(id => id && id !== myId);
+  const liveProfiles = await fetchLiveProfilesByIds(senderIds);
+  return applyLiveHandlesToMessages(msgs, liveProfiles, myId);
 }
 
 export interface OutgoingMessage {
@@ -571,6 +630,7 @@ export function subscribeSocials(
         handlers.onStructure()
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'match_requests' }, () => handlers.onStructure())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, () => handlers.onStructure())
       .subscribe();
   };
   const close = () => {

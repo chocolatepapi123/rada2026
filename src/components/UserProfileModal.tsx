@@ -14,6 +14,7 @@ import {
 import { ReportUserModal } from './ReportUserModal';
 import { UserProfile, SpotItem, EventItem } from '../types';
 import { toHandle } from '../lib/cloudSync';
+import { fetchLiveProfilesByIds, isProfileUuid } from '../lib/profileDirectory';
 import { fetchProfileLook, themeColor, DEFAULT_THEME, type ProfileLook } from '../lib/profileLook';
 import {
   AvatarHero,
@@ -139,26 +140,64 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setResolvedUser(null);
     if (isOwnProfile || !user) return;
     const rawHandle = String(user.handle || user.username || user.name || '').replace(/^@+/, '').trim();
-    if (!rawHandle || (user.id && user.bio && user.avatar)) return;
-    searchProfiles(rawHandle, 8)
-      .then((hits) => {
-        if (off || !Array.isArray(hits) || hits.length === 0) return;
-        const match =
-          (user.id ? hits.find((h) => h.id === user.id) : undefined) ||
-          hits.find((h) => h.username.toLowerCase() === rawHandle.toLowerCase()) ||
-          hits[0];
-        if (!match) return;
-        setResolvedUser({
-          ...user,
-          id: user.id || match.id,
-          username: match.username,
-          name: user.name || `@${match.username}`,
-          handle: `@${match.username}`,
-          avatar: match.avatar_url || user.avatar || '',
-          bio: user.bio || match.bio || '',
+    const resolveFallbackByHandle = () => {
+      if (!rawHandle) return;
+      searchProfiles(rawHandle, 8)
+        .then((hits) => {
+          if (off || !Array.isArray(hits) || hits.length === 0) return;
+          const match =
+            (user.id ? hits.find((h) => h.id === user.id) : undefined) ||
+            hits.find((h) => h.username.toLowerCase() === rawHandle.toLowerCase()) ||
+            hits[0];
+          if (!match) return;
+          const prevWasHandle =
+            !user.name ||
+            user.name.trim().replace(/^@+/, '').toLowerCase() === rawHandle.toLowerCase();
+          setResolvedUser({
+            ...user,
+            id: user.id || match.id,
+            username: match.username,
+            name: prevWasHandle ? `@${match.username}` : user.name,
+            handle: `@${match.username}`,
+            avatar: match.avatar_url || user.avatar || '',
+            bio: match.bio ?? user.bio ?? '',
+          });
+        })
+        .catch(() => {});
+    };
+
+    if (isProfileUuid(user.id)) {
+      const targetId = user.id;
+      fetchLiveProfilesByIds([targetId])
+        .then((map) => {
+          if (off) return;
+          const live = map.get(targetId);
+          if (!live) {
+            resolveFallbackByHandle();
+            return;
+          }
+          const nextUsername = live.username || user.username || rawHandle;
+          const nextHandle = live.handle || (nextUsername ? `@${nextUsername}` : user.handle);
+          const prevWasHandle =
+            !user.name ||
+            user.name.trim().replace(/^@+/, '').toLowerCase() === rawHandle.toLowerCase();
+          setResolvedUser({
+            ...user,
+            id: live.id,
+            username: nextUsername,
+            name: prevWasHandle && nextHandle ? nextHandle : user.name,
+            handle: nextHandle,
+            avatar: live.avatarUrl || user.avatar || '',
+            bio: live.bio ?? user.bio ?? '',
+          });
+        })
+        .catch(() => {
+          if (!off) resolveFallbackByHandle();
         });
-      })
-      .catch(() => {});
+      return () => { off = true; };
+    }
+
+    resolveFallbackByHandle();
     return () => { off = true; };
   }, [isOwnProfile, user]);
 

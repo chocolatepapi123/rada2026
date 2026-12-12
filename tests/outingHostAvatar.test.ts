@@ -118,14 +118,14 @@ test('source invariants connect live avatar hydration across Outings, App, and U
   const fetchStart = cloudSyncSrc.indexOf('export async function fetchOutings()');
   const fetchEnd = cloudSyncSrc.indexOf('export class OutingLimitError');
   const fetchBlock = cloudSyncSrc.slice(fetchStart, fetchEnd);
-  assert.ok(fetchBlock.includes('hydrateOutingHostAvatars(formattedRaw)'));
+  assert.ok(fetchBlock.includes('hydrateOutingIdentities(formattedRaw)'));
   assert.ok(
-    fetchBlock.indexOf('hydrateOutingHostAvatars(formattedRaw)') <
+    fetchBlock.indexOf('hydrateOutingIdentities(formattedRaw)') <
       fetchBlock.indexOf('localStorage.setItem(OUTINGS_LOCAL_KEY, JSON.stringify(formatted))')
   );
 
-  assert.ok(appSrc.includes('cloud.patchHostAvatarInOutings(prev, uid, avatarUrl)'));
-  assert.ok(appSrc.includes('syncOwnOutingHostAvatar(session.user.id, patch.avatar)'));
-  assert.ok(appSrc.includes('syncOwnOutingHostAvatar(session.user.id, updates.avatar)'));
-  assert.ok(profileModalSrc.includes('avatar: match.avatar_url || user.avatar || \'\''));
+  assert.ok(appSrc.includes('cloud.patchIdentityInOutings(prev, uid, patch)'));
+  assert.ok(appSrc.includes('syncOwnIdentityAcrossCaches(session.user.id, identityPatch)'));
+  assert.ok(profileModalSrc.includes("avatar: live.avatarUrl || user.avatar || ''"));
+  assert.ok(profileModalSrc.includes("avatar: match.avatar_url || user.avatar || ''"));
 });

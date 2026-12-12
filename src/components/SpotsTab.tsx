@@ -19,6 +19,7 @@ import {
 import { SpotItem, SavedItem, Review } from '../types.ts';
 import { BusinessBadge } from './BusinessBadge.tsx';
 import { supabase } from '../lib/supabase.ts';
+import { hydrateReviewIdentities } from '../lib/cloudSync.ts';
 import { deduplicateAndLimitPhotos, readFilesAsDataUrls } from '../utils/mediaUtils.ts';
 import type { ToastOptions } from './Toast.tsx';
 import { resolveSpotBudget, budgetBadge } from '../lib/spotBudget.ts';
@@ -318,7 +319,8 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
           }
         }
 
-        setLiveReviews(revMap);
+        const hydratedRevMap = await hydrateReviewIdentities(revMap);
+        setLiveReviews(hydratedRevMap);
       } catch (err) {
         console.warn('Error connecting to Supabase spots/reviews:', err);
       }

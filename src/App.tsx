@@ -3360,11 +3360,18 @@ export default function App() {
     }
   };
 
-  const syncOwnOutingHostAvatar = (uid: string, avatarUrl: string) => {
+  const syncOwnIdentityAcrossCaches = (uid: string, patch: { handle?: string; avatar?: string }) => {
     setOutings(prev => {
-      const { updated, changed } = cloud.patchHostAvatarInOutings(prev, uid, avatarUrl);
+      const { updated, changed } = cloud.patchIdentityInOutings(prev, uid, patch);
       if (changed) {
         writeJSON('rada_outings_cache', updated);
+      }
+      return updated;
+    });
+    setStatuses(prev => {
+      const { updated, changed } = cloud.patchIdentityInStatuses(prev, uid, patch);
+      if (changed) {
+        writeJSON('rada_statuses', updated.filter(s => !isDemoId(s.id) && !String(s.id).startsWith('demo-st-')));
       }
       return updated;
     });
@@ -3373,32 +3380,48 @@ export default function App() {
   // Applies identity changes (username, display name, bio, avatar, pro flag) coming from the
   // account/profile screens. Keeps `handle` ("@username") in sync and caches the result locally.
   const handleOwnProfileChange = (patch: Partial<UserProfile>) => {
+    const nextHandle = patch.username !== undefined ? cloud.toHandle(patch.username) : undefined;
     setCurrentUserProfile(prev => {
       const merged: UserProfile = { ...prev, ...patch };
-      if (patch.username !== undefined) merged.handle = cloud.toHandle(patch.username);
+      if (nextHandle !== undefined) merged.handle = nextHandle;
       return merged;
     });
     if (session?.user?.id && !isGuestMode) {
+      const identityPatch: { handle?: string; avatar?: string } = {};
       if (patch.avatar !== undefined) {
         updateAccountLook(session.user.id, { avatar: patch.avatar });
-        syncOwnOutingHostAvatar(session.user.id, patch.avatar);
+        identityPatch.avatar = patch.avatar;
       }
-      if (patch.username !== undefined) {
+      if (nextHandle !== undefined) {
+        identityPatch.handle = nextHandle;
         void syncSavedAccountFromProfile(session.user.id);
+      }
+      if (identityPatch.avatar !== undefined || identityPatch.handle !== undefined) {
+        syncOwnIdentityAcrossCaches(session.user.id, identityPatch);
       }
     }
   };
 
   // Update current user profile
   const handleUpdateCurrentUserProfile = (updates: Partial<UserProfile>) => {
-    setCurrentUserProfile(prev => ({ ...prev, ...updates }));
+    const nextHandle = updates.username !== undefined ? cloud.toHandle(updates.username) : undefined;
+    setCurrentUserProfile(prev => ({
+      ...prev,
+      ...updates,
+      ...(nextHandle !== undefined ? { handle: nextHandle } : {}),
+    }));
     if (session?.user?.id && !isGuestMode) {
+      const identityPatch: { handle?: string; avatar?: string } = {};
       if (updates.avatar !== undefined) {
         updateAccountLook(session.user.id, { avatar: updates.avatar });
-        syncOwnOutingHostAvatar(session.user.id, updates.avatar);
+        identityPatch.avatar = updates.avatar;
       }
-      if (updates.username !== undefined) {
+      if (nextHandle !== undefined) {
+        identityPatch.handle = nextHandle;
         void syncSavedAccountFromProfile(session.user.id);
+      }
+      if (identityPatch.avatar !== undefined || identityPatch.handle !== undefined) {
+        syncOwnIdentityAcrossCaches(session.user.id, identityPatch);
       }
     }
     showToast('Profile updated!', { category: 'profile' });

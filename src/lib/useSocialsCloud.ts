@@ -23,6 +23,7 @@ import {
 import { DECLINED_DM_MESSAGE, type DirectChatRequestStatus } from './chatRequests';
 import { canDeleteAllForEveryone, canEditMessage } from './chatActions';
 import { chatMediaResolver } from './chatMedia';
+import { getKnownLiveProfile } from './profileDirectory';
 import { isDemoMode } from './demoMode';
 import { syncUnreadChats } from './unreadChats';
 import { fetchBlockedIds, getCachedBlockedIds, onBlockedChanged } from './safety';
@@ -269,6 +270,12 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
             m => m.id === row.id || ((m as any).clientId && (m as any).clientId === row.client_id)
           );
           const mapped = rowToMessage(row, myId);
+          if (row.sender_id && row.sender_id !== myId) {
+            const knownLive = getKnownLiveProfile(row.sender_id);
+            const memberMatch = ((conv as any).memberProfiles || []).find((mp: any) => mp.userId === row.sender_id);
+            const liveHandle = knownLive?.handle || memberMatch?.handle;
+            if (liveHandle) (mapped as any).senderHandle = liveHandle;
+          }
           const nextMsgs =
             dupIdx >= 0 ? conv.messages.map((m, i) => (i === dupIdx ? mapped : m)) : [...conv.messages, mapped];
           const updated: ChatConversation = {
@@ -293,6 +300,12 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
           prev.map(conv => {
             if (conv.id !== row.conversation_id) return conv;
             const mapped = rowToMessage(row, myId);
+            if (row.sender_id && row.sender_id !== myId) {
+              const knownLive = getKnownLiveProfile(row.sender_id);
+              const memberMatch = ((conv as any).memberProfiles || []).find((mp: any) => mp.userId === row.sender_id);
+              const liveHandle = knownLive?.handle || memberMatch?.handle;
+              if (liveHandle) (mapped as any).senderHandle = liveHandle;
+            }
             const nextMsgs = conv.messages.map(m => (m.id === row.id ? mapped : m));
             const last = nextMsgs[nextMsgs.length - 1];
             return {

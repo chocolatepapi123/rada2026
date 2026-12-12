@@ -20,6 +20,11 @@ import {
   restoreOutingsCache,
   writeOptimisticOutingsCache,
 } from './outingBlocking';
+import {
+  fetchLiveProfilesByIds,
+  rememberLiveProfile,
+  type LiveProfileFetcher,
+} from './profileDirectory';
 
 
 export type ListingKind = 'spot' | 'event' | 'offer';
@@ -632,6 +637,43 @@ export async function deleteListing(kind: ListingKind, id: string | number): Pro
 // =====================================================================
 // REVIEWS
 // =====================================================================
+/** Replaces snapshotted review author handles/avatars with live `public.profiles` data. */
+export async function hydrateReviewIdentities(
+  reviewsBySpot: Record<string, any[]>,
+  fetchProfiles?: LiveProfileFetcher
+): Promise<Record<string, any[]>> {
+  const userIds: string[] = [];
+  for (const list of Object.values(reviewsBySpot || {})) {
+    for (const r of list || []) {
+      const uid = r?.userId || r?.user_id;
+      if (uid) userIds.push(String(uid));
+    }
+  }
+  const profiles = await fetchLiveProfilesByIds(userIds, fetchProfiles);
+  if (profiles.size === 0) return reviewsBySpot;
+
+  const out: Record<string, any[]> = {};
+  for (const [spotId, list] of Object.entries(reviewsBySpot || {})) {
+    out[spotId] = (list || []).map((r) => {
+      const uid = String(r?.userId || r?.user_id || '').trim();
+      const live = profiles.get(uid);
+      if (!live) return r;
+      const nextHandle = live.handle || r.userHandle;
+      const nextAvatar = live.avatarUrl || r.userAvatar;
+      if (nextHandle === r.userHandle && nextHandle === r.userName && nextAvatar === r.userAvatar) {
+        return r;
+      }
+      return {
+        ...r,
+        userHandle: nextHandle,
+        userName: nextHandle,
+        ...(nextAvatar !== undefined ? { userAvatar: nextAvatar } : {}),
+      };
+    });
+  }
+  return out;
+}
+
 async function fetchReviewsImpl(): Promise<Record<string, any[]> | null> {
   if (!isSupabaseConfigured) return null;
   const out: Record<string, any[]> = {};
@@ -667,7 +709,7 @@ async function fetchReviewsImpl(): Promise<Record<string, any[]> | null> {
     console.warn('fetchReviews from rada_reviews failed:', err);
   }
 
-  return out;
+  return hydrateReviewIdentities(out);
 }
 export const fetchReviews = shareInFlight(fetchReviewsImpl);
 
@@ -748,6 +790,127 @@ function toIsoOrUndefined(value: unknown): string | undefined {
   return Number.isNaN(t) ? undefined : new Date(t).toISOString();
 }
 
+/** Replaces snapshotted author handles/avatars on status posts and replies with live `public.profiles` data. */
+export async function hydrateStatusIdentities(
+  statuses: any[],
+  fetchProfiles?: LiveProfileFetcher
+): Promise<any[]> {
+  if (!Array.isArray(statuses) || statuses.length === 0) return statuses;
+  const userIds: string[] = [];
+  for (const s of statuses) {
+    if (s?.userId) userIds.push(String(s.userId));
+    for (const r of s?.replies || []) {
+      if (r?.userId) userIds.push(String(r.userId));
+    }
+  }
+  const profiles = await fetchLiveProfilesByIds(userIds, fetchProfiles);
+  if (profiles.size === 0) return statuses;
+
+  return statuses.map((s) => {
+    const live = profiles.get(String(s?.userId || '').trim());
+    const nextHandle = live?.handle || s.handle;
+    const nextAvatar = live?.avatarUrl || s.avatar;
+    const nextReplies = Array.isArray(s.replies)
+      ? s.replies.map((r: any) => {
+          const rLive = profiles.get(String(r?.userId || '').trim());
+          if (!rLive) return r;
+          const rHandle = rLive.handle || r.handle;
+          const rAvatar = rLive.avatarUrl || r.avatar;
+          if (rHandle === r.handle && rHandle === r.author && rAvatar === r.avatar) return r;
+          return {
+            ...r,
+            handle: rHandle,
+            author: rHandle,
+            ...(rAvatar !== undefined ? { avatar: rAvatar } : {}),
+          };
+        })
+      : s.replies;
+
+    if (
+      nextHandle === s.handle &&
+      nextHandle === s.author &&
+      nextAvatar === s.avatar &&
+      nextReplies === s.replies
+    ) {
+      return s;
+    }
+    return {
+      ...s,
+      handle: nextHandle,
+      author: nextHandle,
+      ...(nextAvatar !== undefined ? { avatar: nextAvatar } : {}),
+      replies: nextReplies,
+    };
+  });
+}
+
+/** Updates handle/author/avatar locally on statuses and replies authored by `userId`. */
+export function patchIdentityInStatuses(
+  statuses: any[],
+  userId: string,
+  patch: { handle?: string; avatar?: string }
+): { updated: any[]; changed: boolean } {
+  if (!userId || !Array.isArray(statuses) || statuses.length === 0) {
+    return { updated: statuses, changed: false };
+  }
+  const normalizedHandle = patch.handle !== undefined ? toHandle(patch.handle) : undefined;
+  let changed = false;
+  const updated = statuses.map((s) => {
+    let itemChanged = false;
+    let nextHandle = s.handle;
+    let nextAuthor = s.author;
+    let nextAvatar = s.avatar;
+    if (s.userId === userId) {
+      if (normalizedHandle && (s.handle !== normalizedHandle || s.author !== normalizedHandle)) {
+        nextHandle = normalizedHandle;
+        nextAuthor = normalizedHandle;
+        itemChanged = true;
+      }
+      if (patch.avatar !== undefined && s.avatar !== patch.avatar) {
+        nextAvatar = patch.avatar;
+        itemChanged = true;
+      }
+    }
+    let nextReplies = s.replies;
+    if (Array.isArray(s.replies) && s.replies.length > 0) {
+      let repliesChanged = false;
+      const mapped = s.replies.map((r: any) => {
+        if (r.userId !== userId) return r;
+        let rc = false;
+        let rh = r.handle;
+        let ra = r.author;
+        let rav = r.avatar;
+        if (normalizedHandle && (r.handle !== normalizedHandle || r.author !== normalizedHandle)) {
+          rh = normalizedHandle;
+          ra = normalizedHandle;
+          rc = true;
+        }
+        if (patch.avatar !== undefined && r.avatar !== patch.avatar) {
+          rav = patch.avatar;
+          rc = true;
+        }
+        if (!rc) return r;
+        repliesChanged = true;
+        return { ...r, handle: rh, author: ra, ...(rav !== undefined ? { avatar: rav } : {}) };
+      });
+      if (repliesChanged) {
+        nextReplies = mapped;
+        itemChanged = true;
+      }
+    }
+    if (!itemChanged) return s;
+    changed = true;
+    return {
+      ...s,
+      handle: nextHandle,
+      author: nextAuthor,
+      ...(nextAvatar !== undefined ? { avatar: nextAvatar } : {}),
+      replies: nextReplies,
+    };
+  });
+  return { updated: changed ? updated : statuses, changed };
+}
+
 export async function fetchStatuses(): Promise<any[] | null> {
   if (!isSupabaseConfigured) return null;
   // Statuses live for 12 hours, so only ask for rows newer than that
@@ -780,13 +943,14 @@ export async function fetchStatuses(): Promise<any[] | null> {
       author: rh,
       handle: rh,
       id: row.id,
+      userId: row.user_id ? String(row.user_id) : row.data?.userId,
       timeAgo: timeAgo(row.created_at),
     });
   }
 
   // created_at and user_id come from the table columns (server time, not the phone clock)
   // so the 12-hour expiry and "is this my status" checks in utils/statusLifecycle.ts work.
-  return (st.data || [])
+  const rawStatuses = (st.data || [])
     .filter((row: any) => !row?.hidden_at && !row?.data?.hiddenAt)
     .map((row: any) => {
     const createdAt = toIsoOrUndefined(row.created_at) || toIsoOrUndefined(row.data?.createdAt);
@@ -802,6 +966,7 @@ export async function fetchStatuses(): Promise<any[] | null> {
       replies: repliesByStatus[row.id] || [],
     };
   });
+  return hydrateStatusIdentities(rawStatuses);
 }
 
 export async function insertStatus(post: any, userId: string): Promise<string | null> {
@@ -1485,6 +1650,7 @@ export async function saveUnifiedProfile(
   const storedUsername = savedRow?.username ? normalizeUsername(String(savedRow.username)) : username;
 
   cacheIdentity(uid, { name: storedName, username: storedUsername, ...(bio !== undefined && bioSaved ? { bio } : {}) });
+  rememberLiveProfile(uid, { username: storedUsername, ...(bio !== undefined && bioSaved ? { bio } : {}) });
   updateAccountLook(uid, { username: storedUsername });
   return { error: null, name: storedName, username: storedUsername, bio, bioSaved };
 }
@@ -1674,6 +1840,7 @@ export async function uploadAvatar(uid: string, file: File): Promise<{ url?: str
     if (stale.length) await supabase.storage.from(AVATAR_BUCKET).remove(stale);
   } catch {}
 
+  rememberLiveProfile(uid, { avatarUrl: url });
   return { url, error: null };
 }
 
@@ -2006,6 +2173,73 @@ export async function fetchSavedPlans(uid: string): Promise<{
 const OUTINGS_LOCAL_KEY = 'rada_outings_cache';
 const OUTING_HOST_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Updates host and attendee handle/avatar immutably for `userId`. */
+export function patchIdentityInOutings(
+  list: OutingPlan[],
+  userId: string,
+  patch: { handle?: string; avatar?: string }
+): { updated: OutingPlan[]; changed: boolean } {
+  if (!userId || !Array.isArray(list) || list.length === 0) {
+    return { updated: list, changed: false };
+  }
+  const normalizedHandle = patch.handle !== undefined ? toHandle(patch.handle) : undefined;
+  let changed = false;
+  const updated = list.map((o) => {
+    let outingChanged = false;
+    let nextHostAvatar = o.hostAvatar;
+    let nextHostHandle = o.hostHandle;
+    let nextHostName = o.hostName;
+    if (o.hostId === userId) {
+      if (patch.avatar !== undefined && o.hostAvatar !== patch.avatar) {
+        nextHostAvatar = patch.avatar;
+        outingChanged = true;
+      }
+      if (normalizedHandle && (o.hostHandle !== normalizedHandle || o.hostName !== normalizedHandle)) {
+        nextHostHandle = normalizedHandle;
+        nextHostName = normalizedHandle;
+        outingChanged = true;
+      }
+    }
+    let nextAttendees = o.attendees;
+    if (Array.isArray(o.attendees) && o.attendees.length > 0) {
+      let attendeesChanged = false;
+      const mapped = o.attendees.map((a) => {
+        if (a.userId !== userId) return a;
+        let ac = false;
+        let nextAvatar = a.userAvatar;
+        let nextHandle = a.userHandle;
+        let nextName = a.userName;
+        if (patch.avatar !== undefined && a.userAvatar !== patch.avatar) {
+          nextAvatar = patch.avatar;
+          ac = true;
+        }
+        if (normalizedHandle && (a.userHandle !== normalizedHandle || a.userName !== normalizedHandle)) {
+          nextHandle = normalizedHandle;
+          nextName = normalizedHandle;
+          ac = true;
+        }
+        if (!ac) return a;
+        attendeesChanged = true;
+        return { ...a, userAvatar: nextAvatar, userHandle: nextHandle, userName: nextName };
+      });
+      if (attendeesChanged) {
+        nextAttendees = mapped;
+        outingChanged = true;
+      }
+    }
+    if (!outingChanged) return o;
+    changed = true;
+    return {
+      ...o,
+      hostAvatar: nextHostAvatar,
+      hostHandle: nextHostHandle,
+      hostName: nextHostName,
+      attendees: nextAttendees,
+    };
+  });
+  return { updated: changed ? updated : list, changed };
+}
+
 /** Updates hostAvatar in-place (immutably) only for outings hosted by `hostId`. */
 export function patchHostAvatarInOutings(
   list: OutingPlan[],
@@ -2022,6 +2256,74 @@ export function patchHostAvatarInOutings(
     return { ...o, hostAvatar: avatarUrl };
   });
   return { updated: changed ? updated : list, changed };
+}
+
+/**
+ * Replaces snapshotted host and attendee usernames/avatars with each user's live
+ * `profiles.username` and `profiles.avatar_url`.
+ * Falls back gracefully to the existing snapshot when the lookup is empty or unavailable.
+ */
+export async function hydrateOutingIdentities(
+  outings: OutingPlan[],
+  fetchProfiles?: LiveProfileFetcher
+): Promise<OutingPlan[]> {
+  if (!Array.isArray(outings) || outings.length === 0) return outings;
+  const userIds: string[] = [];
+  for (const o of outings) {
+    if (o.hostId) userIds.push(o.hostId);
+    for (const a of o.attendees || []) {
+      if (a.userId) userIds.push(a.userId);
+    }
+  }
+  const profiles = await fetchLiveProfilesByIds(userIds, fetchProfiles);
+  if (profiles.size === 0) return outings;
+
+  return outings.map((o) => {
+    let outingChanged = false;
+    let nextHostAvatar = o.hostAvatar;
+    let nextHostHandle = o.hostHandle;
+    let nextHostName = o.hostName;
+    const hostLive = profiles.get(String(o.hostId || '').trim());
+    if (hostLive) {
+      if (hostLive.avatarUrl && hostLive.avatarUrl !== o.hostAvatar) {
+        nextHostAvatar = hostLive.avatarUrl;
+        outingChanged = true;
+      }
+      if (hostLive.handle && (hostLive.handle !== o.hostHandle || hostLive.handle !== o.hostName)) {
+        nextHostHandle = hostLive.handle;
+        nextHostName = hostLive.handle;
+        outingChanged = true;
+      }
+    }
+
+    let nextAttendees = o.attendees;
+    if (Array.isArray(o.attendees) && o.attendees.length > 0) {
+      let attChanged = false;
+      const mapped = o.attendees.map((a) => {
+        const attLive = profiles.get(String(a.userId || '').trim());
+        if (!attLive) return a;
+        const na = attLive.avatarUrl || a.userAvatar;
+        const nh = attLive.handle || a.userHandle;
+        const nn = attLive.handle || a.userName;
+        if (na === a.userAvatar && nh === a.userHandle && nn === a.userName) return a;
+        attChanged = true;
+        return { ...a, userAvatar: na, userHandle: nh, userName: nn };
+      });
+      if (attChanged) {
+        nextAttendees = mapped;
+        outingChanged = true;
+      }
+    }
+
+    if (!outingChanged) return o;
+    return {
+      ...o,
+      hostAvatar: nextHostAvatar,
+      hostHandle: nextHostHandle,
+      hostName: nextHostName,
+      attendees: nextAttendees,
+    };
+  });
 }
 
 /**
@@ -2147,7 +2449,7 @@ export async function fetchOutings(): Promise<OutingPlan[] | null> {
         } as OutingPlan;
       });
 
-      const formatted = await hydrateOutingHostAvatars(formattedRaw);
+      const formatted = await hydrateOutingIdentities(formattedRaw);
       localStorage.setItem(OUTINGS_LOCAL_KEY, JSON.stringify(formatted));
       return formatted;
     }
@@ -2451,6 +2753,7 @@ export function subscribeOutings(onChange: () => void): () => void {
       .channel('rada-outings-sync')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'outings' }, scheduleNotify)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'outing_attendees' }, scheduleNotify)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, scheduleNotify)
       .subscribe();
   };
 

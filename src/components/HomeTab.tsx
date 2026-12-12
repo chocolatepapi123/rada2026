@@ -23,6 +23,7 @@ import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
 import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 import { OfferPoster } from './OfferPoster.tsx';
 import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl } from '../lib/offers.ts';
+import { hydrateReviewIdentities } from '../lib/cloudSync.ts';
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { getStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
 import { supabase } from '../lib/supabase';
@@ -356,7 +357,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           }
         }
 
-        setLiveReviews(revMap);
+        const hydratedRevMap = await hydrateReviewIdentities(revMap);
+        setLiveReviews(hydratedRevMap);
       } catch (err) {
         console.warn('Error connecting to Supabase spots/reviews for Home feed:', err);
       }

@@ -5,6 +5,7 @@ import { readVideoSeconds } from './hostVideos';
 import { isDemoMode } from './demoMode';
 import { demoAcceptReply, demoCloseAsk, demoCreateAsk, demoDeclineReply, demoFetchAsks, demoFetchReplies, demoPassAsk, demoReplyToAsk, demoSearchPlans } from '../data/demoAsks';
 import { isSupportedImageFile, isSupportedVideoFile } from '../utils/mediaUtils';
+import { fetchLiveProfilesByIds, type LiveProfileFetcher } from './profileDirectory';
 
 import type { PlaceSelection } from './photon';
 
@@ -247,6 +248,24 @@ export async function uploadAskMedia(
   return { url: publicUrl, type: mediaType };
 }
 
+/** Replaces snapshotted ask author handle (bare, no @) and avatar with live `public.profiles` data. */
+export async function hydrateAskIdentities<T extends { user_id?: string | null; handle?: string | null; avatar?: string | null }>(
+  items: T[],
+  fetchProfiles?: LiveProfileFetcher
+): Promise<T[]> {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  const profiles = await fetchLiveProfilesByIds(items.map((x) => x.user_id), fetchProfiles);
+  if (profiles.size === 0) return items;
+  return items.map((item) => {
+    const live = profiles.get(String(item.user_id || '').trim());
+    if (!live) return item;
+    const nextHandle = live.username || item.handle;
+    const nextAvatar = live.avatarUrl || item.avatar;
+    if (nextHandle === item.handle && nextAvatar === item.avatar) return item;
+    return { ...item, handle: nextHandle, avatar: nextAvatar };
+  });
+}
+
 /** Returns null when the request was cancelled or failed, so callers can keep what is already on screen. */
 export async function fetchAsks(area: string, signal?: AbortSignal): Promise<Ask[] | null> {
   if (isDemoMode()) return demoFetchAsks(area);
@@ -259,7 +278,7 @@ export async function fetchAsks(area: string, signal?: AbortSignal): Promise<Ask
     logAskStage('feed:fetch_error', { code: error.code ?? null, message: error.message }, 'warn');
     return null;
   }
-  return (data as Ask[]) || [];
+  return hydrateAskIdentities((data as Ask[]) || []);
 }
 
 export interface CreateAskDeps {
@@ -411,7 +430,7 @@ export async function replyToAsk(id: string, message: string): Promise<string | 
 export async function fetchReplies(id: string): Promise<AskReply[]> {
   if (isDemoMode()) return demoFetchReplies(id);
   const { data } = await supabase.rpc('ask_replies_for', { p_ask: id });
-  return (data as AskReply[]) || [];
+  return hydrateAskIdentities((data as AskReply[]) || []);
 }
 export async function acceptReply(replyId: string): Promise<{ chatId: string | null; error: string | null }> {
   if (isDemoMode()) return demoAcceptReply(replyId);
