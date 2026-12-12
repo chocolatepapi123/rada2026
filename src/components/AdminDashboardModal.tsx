@@ -64,6 +64,7 @@ export interface AdminDashboardProps {
   spots?: SpotItem[];
   events?: EventItem[];
   cinemaMovies?: CinemaMovie[];
+  onRefreshEvents?: (force?: boolean) => Promise<void> | void;
 }
 
 const SPOT_CATEGORIES: { id: SpotCategory; label: string }[] = CANONICAL_SPOT_CATEGORIES.map(c => ({
@@ -90,6 +91,7 @@ export function AdminDashboardModal({
   spotClaims = [], onApproveClaim, onRejectClaim,
   currentUserEmail, currentUserId, currentUserRole, onContentModerated,
   spots: spotsProp = [], events: eventsProp = [], cinemaMovies: cinemaMoviesProp = [],
+  onRefreshEvents,
 }: AdminDashboardProps) {
   const toast = useCallback((m: string, options?: ToastOptions) => showToast?.(m, options), [showToast]);
 
@@ -1399,6 +1401,7 @@ export function AdminDashboardModal({
                 events={eventsProp}
                 movies={cinemaMoviesProp}
                 showToast={toast}
+                onRefreshEvents={onRefreshEvents}
               />
             )}
 

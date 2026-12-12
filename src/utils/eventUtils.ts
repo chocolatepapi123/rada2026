@@ -176,11 +176,35 @@ function legacyCategoryFromCategories(categories: string[], title: string): Even
 }
 
 /** Accepts "2026-10-30 18:00:00+00" (raw Postgres) as well as proper ISO strings. */
-function normalizeIso(v: string | null): string | null {
+export function normalizeIso(v: string | null | undefined): string | null {
   if (!v) return null;
-  let out = v.trim().replace(' ', 'T');
-  if (/[+-]\d\d$/.test(out)) out += ':00';
+  let out = String(v).trim().replace(' ', 'T');
+  if (!out) return null;
+  if (out.includes('T')) {
+    if (/[+-]\d\d$/.test(out)) out += ':00';
+    else if (/[+-]\d{4}$/.test(out)) out = `${out.slice(0, -2)}:${out.slice(-2)}`;
+  }
   return out;
+}
+
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const NAIVE_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+
+/**
+ * Parses an event timestamp using Africa/Nairobi (+03:00) conventions for
+ * date-only strings and naive datetimes, plus Postgres offset normalization.
+ */
+export function parseEventTimestamp(v: string | null | undefined, isEnd = false): number | null {
+  const norm = normalizeIso(v);
+  if (!norm) return null;
+  let candidate = norm;
+  if (DATE_ONLY_RE.test(norm)) {
+    candidate = isEnd ? `${norm}T23:59:59+03:00` : `${norm}T00:00:00+03:00`;
+  } else if (NAIVE_DATETIME_RE.test(norm)) {
+    candidate = `${norm}+03:00`;
+  }
+  const ms = new Date(candidate).getTime();
+  return Number.isFinite(ms) ? ms : null;
 }
 
 export function mapExternalRow(row: ExternalEventRow): EventItem {
@@ -371,9 +395,20 @@ export function isHappeningToday(e: EventItem, now: Date = new Date()): boolean 
 
 /** True while the event is still upcoming or in progress. */
 export function isUpcoming(e: EventItem, now: Date = new Date()): boolean {
-  if (!e.startAt) return true;
-  const end = e.endAt ? new Date(e.endAt).getTime() : new Date(e.startAt).getTime() + 6 * 3600 * 1000;
-  return end >= now.getTime();
+  const nowMs = now.getTime();
+  const endMs = parseEventTimestamp(e.endAt, true);
+  if (!e.startAt) return endMs != null ? endMs >= nowMs : true;
+
+  const startMs = parseEventTimestamp(e.startAt, false);
+  if (endMs != null) return endMs >= nowMs;
+  if (startMs == null) return true;
+
+  // Date-only start values remain upcoming through the end of that Nairobi day.
+  if (DATE_ONLY_RE.test(String(e.startAt).trim())) {
+    const endOfDayMs = parseEventTimestamp(e.startAt, true);
+    if (endOfDayMs != null) return endOfDayMs >= nowMs;
+  }
+  return startMs + 6 * 3600 * 1000 >= nowMs;
 }
 
 export function compareByStart(a: EventItem, b: EventItem): number {

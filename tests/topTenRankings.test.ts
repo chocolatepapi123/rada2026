@@ -25,6 +25,8 @@ import {
   type RankingWeekRecord,
 } from '../src/lib/topTenRankings.ts';
 import type { CinemaMovie, EventItem, SpotItem } from '../src/types.ts';
+import { isUpcoming, mapExternalRow, parseEventTimestamp, type ExternalEventRow } from '../src/utils/eventUtils.ts';
+import { FEATURED_EVENTS, mergeFeaturedEvents } from '../src/lib/featuredEvents.ts';
 
 function makeSpot(overrides: Partial<SpotItem> & { id: string; title: string }): SpotItem {
   return {
@@ -291,6 +293,154 @@ test('weekly signal parsers handle partial RSVP join coverage, unmapped counts, 
   });
 });
 
+test('computeAutoEventRankings ranks upcoming events from all supported sources even with zero weekly RSVPs', () => {
+  const now = new Date('2026-12-12T18:00:00+03:00');
+  const weekStart = '2026-12-07'; // Mon 7 Dec – Sun 13 Dec 2026 (EAT)
+
+  const mookhRow: ExternalEventRow = {
+    id: 'mookh-ext-1',
+    source: 'mookh',
+    source_url: 'https://mookh.example/1',
+    title: 'Nairobi Jazz Night',
+    categories: ['music'],
+    start_at: '2026-12-13 19:00:00+03', // raw Postgres offset format, inside selected week
+    end_at: null,
+    has_time: true,
+    venue: 'Carnivore Grounds',
+    host: 'Jazz Collective',
+    image_url: 'https://cdn.example.com/jazz.jpg',
+    price_min: 1500,
+    currency: 'KES',
+    country: 'KE',
+    tiers: [{ name: 'Regular', price: 1500, status: 'available' }],
+    description: 'Live contemporary jazz evening featuring Nairobi bands and guest brass players.',
+    address: 'Langata Rd, Nairobi',
+    lat: -1.329,
+    lng: 36.8,
+    gallery: [],
+    tags: ['trending'],
+    place_id: null,
+  };
+
+  const ticketsasaRow: ExternalEventRow = {
+    id: 'ts-ext-2',
+    source: 'ticketsasa',
+    source_url: 'https://ticketsasa.example/2',
+    title: 'January Tech Summit',
+    categories: ['tech'],
+    start_at: '2027-01-16T09:00:00+0300', // compact offset, later week (outside selected week)
+    end_at: '2027-01-16T17:00:00+0300',
+    has_time: true,
+    venue: 'KICC',
+    host: 'Nairobi Tech',
+    image_url: 'https://cdn.example.com/tech.jpg',
+    price_min: 2000,
+    currency: 'KES',
+    country: 'KE',
+    tiers: [{ name: 'Early Bird', price: 2000, status: 'available' }],
+    description: 'Annual developer and founder summit hosted in central Nairobi.',
+    address: 'Harambee Ave, Nairobi',
+    lat: -1.288,
+    lng: 36.823,
+    gallery: [],
+    tags: [],
+    place_id: null,
+  };
+
+  const tikitiMultiDayRow: ExternalEventRow = {
+    id: 'tikiti-ext-3',
+    source: 'tikiti',
+    source_url: 'https://tikiti.example/3',
+    title: 'Weekend Design Fair',
+    categories: ['arts'],
+    start_at: '2026-12-06T10:00:00+03:00', // started before weekStart, ends inside selected week
+    end_at: '2026-12-13T18:00:00+03:00',
+    has_time: true,
+    venue: 'Village Market',
+    host: 'Art Guild',
+    image_url: 'https://cdn.example.com/art.jpg',
+    price_min: 500,
+    currency: 'KES',
+    country: 'KE',
+    tiers: [],
+    description: 'Three-weekend showcase of Kenyan design, crafts, and studio installations.',
+    address: 'Gigiri, Nairobi',
+    lat: -1.229,
+    lng: 36.804,
+    gallery: [],
+    tags: [],
+    place_id: null,
+  };
+
+  const merchantEvent: EventItem = makeEvent({
+    id: 'user-ev-merchant-1',
+    title: 'Westlands Rooftop Social',
+    startAt: '2026-12-20T17:00:00+03:00', // next week
+    location: 'Westlands, Nairobi',
+    isUserCreated: true,
+    goingCount: 55, // lifetime count must NOT leak into weeklyGoing
+  });
+
+  const liveMapped = [mookhRow, ticketsasaRow, tikitiMultiDayRow].map(mapExternalRow);
+  const merged = [...[merchantEvent], ...mergeFeaturedEvents(liveMapped)];
+
+  const zeroSignals = {
+    week_start: weekStart,
+    week_end: '2026-12-13',
+    spot_views: {},
+    spot_visits: {},
+    spot_reviews_week: {},
+    event_going_week: {},
+    event_going_for_week_events: {},
+    event_going_for_week_total: 0,
+    event_going_join_coverage: null,
+    movie_showtimes: {},
+  };
+
+  const ranked = computeAutoEventRankings(merged, weekStart, zeroSignals, now, 120);
+  const byId = new Map(ranked.map((r) => [r.item_id, r]));
+
+  // All sources remain eligible with zero weekly RSVPs
+  assert.ok(byId.has('mookh-ext-1'), 'Mookh event inside selected week should rank');
+  assert.ok(byId.has('ts-ext-2'), 'Ticketsasa event in a later week should remain eligible');
+  assert.ok(byId.has('tikiti-ext-3'), 'Multi-day Tikiti event overlapping selected week should rank');
+  assert.ok(byId.has('user-ev-merchant-1'), 'User/merchant event should remain eligible');
+  assert.ok(FEATURED_EVENTS.filter((e) => isUpcoming(e, now)).every((e) => byId.has(e.id)), 'All upcoming featured events should rank');
+
+  // Target week bonus applies to both in-week and overlapping multi-day events
+  assert.equal(byId.get('mookh-ext-1')!.metrics.inTargetWeek, true);
+  assert.equal(byId.get('tikiti-ext-3')!.metrics.inTargetWeek, true);
+  assert.equal(byId.get('ts-ext-2')!.metrics.inTargetWeek, false);
+  assert.equal(byId.get('user-ev-merchant-1')!.metrics.inTargetWeek, false);
+
+  // Zero weekly RSVPs stay strictly zero (no fabrication or all-time leakage)
+  assert.equal(byId.get('user-ev-merchant-1')!.metrics.weeklyGoing, 0);
+  assert.equal(byId.get('mookh-ext-1')!.metrics.weeklyGoing, 0);
+  assert.ok(byId.get('mookh-ext-1')!.auto_score > byId.get('ts-ext-2')!.auto_score);
+});
+
+test('isUpcoming and parseEventTimestamp handle Postgres, compact offset, date-only, naive EAT, and malformed dates safely', () => {
+  const now = new Date('2026-12-12T18:00:00+03:00');
+
+  // Date-only event today stays upcoming until 23:59:59 EAT
+  assert.equal(isUpcoming(makeEvent({ id: 'd1', title: 'All Day', startAt: '2026-12-12' }), now), true);
+  assert.equal(isUpcoming(makeEvent({ id: 'd2', title: 'Yesterday All Day', startAt: '2026-12-11' }), now), false);
+
+  // Naive datetime treated as Nairobi (+03:00), so 17:00 is +1h from 18:00 -> +6h window still upcoming
+  assert.equal(parseEventTimestamp('2026-12-12T20:00:00'), new Date('2026-12-12T20:00:00+03:00').getTime());
+  assert.equal(isUpcoming(makeEvent({ id: 'n1', title: 'Evening Naive', startAt: '2026-12-12T20:00:00' }), now), true);
+
+  // Raw Postgres +03 offset and malformed endAt with valid future startAt
+  assert.equal(isUpcoming(makeEvent({ id: 'pg1', title: 'PG Event', startAt: '2026-12-19 18:00:00+03', endAt: 'TBD' }), now), true);
+
+  // Malformed startAt neither disappears silently nor crashes computeAutoEventRankings
+  const weird = makeEvent({ id: 'w1', title: 'Date TBD Event', startAt: 'TBA' });
+  assert.equal(isUpcoming(weird, now), true);
+  const ranked = computeAutoEventRankings([weird], '2026-12-07', null, now, 10);
+  assert.equal(ranked.length, 1);
+  assert.equal(ranked[0].item_id, 'w1');
+});
+
 test('hybrid editorial controls handle pinning, reordering, duplicates, exclusions, drafts, publishing, and unpublishing fallback', () => {
   const spots = [
     makeSpot({ id: 'a', title: 'Alpha', rating: '4.9', reviewCount: 100 } as any),
@@ -380,10 +530,16 @@ test('migration SQL and UI integrations enforce admin-only writes, uniqueness, R
   assert.ok(sql.includes('revoke all on function public.admin_top10_publish_week'));
 
   // Admin and public UI wiring
+  const appSrc = read('src/App.tsx');
+  assert.ok(appSrc.includes('cinemaMovies={cinemaMovies}'));
+  assert.ok(appSrc.includes('events={allEvents}'), 'App.tsx must pass allEvents to AdminDashboard');
+  assert.ok(appSrc.includes('onRefreshEvents={loadExternalEvents}'), 'App.tsx must wire loadExternalEvents to AdminDashboard');
+  assert.ok(!/<AdminDashboard[\s\S]*?events=\{events\}[\s\S]*?\/>/.test(appSrc), 'AdminDashboard must not receive only local events');
+
   const adminModal = read('src/components/AdminDashboardModal.tsx');
   assert.ok(adminModal.includes("id: 'top10'"));
   assert.ok(adminModal.includes('<AdminTopTenPanel'));
-  assert.ok(read('src/App.tsx').includes('cinemaMovies={cinemaMovies}'));
+  assert.ok(adminModal.includes('onRefreshEvents={onRefreshEvents}'));
   assert.ok(read('src/components/SpotsExplorer.tsx').includes("usePublishedTop10('spots', top10ScopeKey, weekStart)"));
   assert.ok(read('src/components/CinemaExplorer.tsx').includes("usePublishedTop10('movies', 'all', weekStart)"));
   assert.ok(read('src/components/EventsExplorer.tsx').includes("usePublishedTop10('events', 'all', weekStart)"));
@@ -402,5 +558,6 @@ test('migration SQL and UI integrations enforce admin-only writes, uniqueness, R
   assert.ok(panelSrc.includes('Unpublish to edit'));
   assert.ok(panelSrc.includes('Published &amp; Locked'));
   assert.ok(panelSrc.includes('formatJoinCoverageLabel'));
+  assert.ok(panelSrc.includes('onRefreshEvents'));
   assert.ok(!panelSrc.includes('Update Live'), 'Published rankings must not show direct Update Live editing');
 });

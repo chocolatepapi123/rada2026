@@ -39,12 +39,14 @@ import {
 } from '../lib/topTenRankings.ts';
 import { emitTop10Updated } from '../lib/usePublishedTop10.ts';
 import { isSupabaseConfigured } from '../lib/supabase.ts';
+import { isUpcoming } from '../utils/eventUtils.ts';
 
 interface AdminTopTenPanelProps {
   spots: SpotItem[];
   events: EventItem[];
   movies: CinemaMovie[];
   showToast?: (message: string, options?: ToastOptions) => void;
+  onRefreshEvents?: (force?: boolean) => Promise<void> | void;
 }
 
 const SOURCE_BADGE: Record<RankingEntry['source'], { label: string; cls: string }> = {
@@ -62,7 +64,7 @@ const SOURCE_BADGE: Record<RankingEntry['source'], { label: string; cls: string 
   },
 };
 
-export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopTenPanelProps) {
+export function AdminTopTenPanel({ spots, events, movies, showToast, onRefreshEvents }: AdminTopTenPanelProps) {
   const toast = useCallback((m: string, o?: ToastOptions) => showToast?.(m, o), [showToast]);
 
   const currentWeek = useMemo(() => nairobiWeekStart(), []);
@@ -101,7 +103,7 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
       return computeAutoMovieRankings(movies, weekStart, signals, 120);
     }
     if (scope.scopeType === 'events') {
-      return computeAutoEventRankings(events, weekStart, signals, new Date(), 120);
+      return computeAutoEventRankings(events, weekStart, signals, new Date(), Math.max(120, events.length));
     }
     return computeAutoSpotRankings(spots, scope.scopeKey, signals, 120);
   }, [scope.scopeType, scope.scopeKey, movies, events, spots, weekStart, signals]);
@@ -148,6 +150,13 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
   useEffect(() => {
     void loadScopeWeek(scope.scopeType, scope.scopeKey, weekStart);
   }, [scope.scopeType, scope.scopeKey, weekStart, loadScopeWeek]);
+
+  // If the admin switches to Events before live events have loaded, request a refresh.
+  useEffect(() => {
+    if (scope.scopeType === 'events' && events.length === 0 && onRefreshEvents) {
+      void onRefreshEvents(true);
+    }
+  }, [scope.scopeType, events.length, onRefreshEvents]);
 
   // Synchronize editable draft entries whenever server record or auto pool refreshes (unless user has unsaved edits)
   useEffect(() => {
@@ -376,15 +385,42 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
   const addCandidates = useMemo(() => {
     const taken = new Set(entries.map((e) => e.item_id));
     const q = addSearch.trim().toLowerCase();
-    return autoPool
+    const pool: AutoRankedItem[] = [...autoPool];
+
+    // Ensure admins can always manually add any valid upcoming event even if autoPool had no hits
+    if (scope.scopeType === 'events') {
+      const seen = new Set(pool.map((p) => p.item_id));
+      const now = new Date();
+      for (const e of events || []) {
+        const id = String(e?.id || '').trim();
+        const title = String(e?.title || '').trim();
+        if (!id || !title || seen.has(id) || taken.has(id) || !isUpcoming(e, now)) continue;
+        seen.add(id);
+        pool.push({
+          item_id: id,
+          auto_rank: pool.length + 1,
+          auto_score: 0,
+          reason: 'Upcoming event',
+          item_snapshot: {
+            title,
+            image: e.img || '',
+            subtitle: [e.date, e.location].filter(Boolean).join(' · ') || 'Nairobi',
+            category: String(e.category || 'Events'),
+          },
+          metrics: { weeklyGoing: 0, rsvpMapped: false },
+        });
+      }
+    }
+
+    return pool
       .filter((a) => !taken.has(a.item_id))
       .filter((a) => {
         if (!q) return true;
         return [a.item_snapshot.title, a.item_snapshot.subtitle, a.item_snapshot.category, a.reason]
           .some((v) => String(v || '').toLowerCase().includes(q));
       })
-      .slice(0, 30);
-  }, [autoPool, entries, addSearch]);
+      .slice(0, 40);
+  }, [autoPool, entries, addSearch, scope.scopeType, events]);
 
   const overrideCounts = useMemo(() => {
     let pinned = 0;
@@ -485,7 +521,10 @@ export function AdminTopTenPanel({ spots, events, movies, showToast }: AdminTopT
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
-            onClick={() => void loadScopeWeek(scope.scopeType, scope.scopeKey, weekStart)}
+            onClick={() => {
+              if (scope.scopeType === 'events') void onRefreshEvents?.(true);
+              void loadScopeWeek(scope.scopeType, scope.scopeKey, weekStart);
+            }}
             disabled={loading}
             className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#FD550A] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >

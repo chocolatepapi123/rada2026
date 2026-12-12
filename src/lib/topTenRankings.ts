@@ -6,7 +6,7 @@
 import { supabase, isSupabaseConfigured } from './supabase.ts';
 import { SPOT_CATEGORIES, spotInCategory, isAllKey, resolveSpotCategory } from './spotCategories.ts';
 import { titleKey, cleanMovieTitle } from './cinemaProviders.ts';
-import { isUpcoming, getEventMinPrice } from '../utils/eventUtils.ts';
+import { isUpcoming, getEventMinPrice, parseEventTimestamp } from '../utils/eventUtils.ts';
 import { featuredEventOrder } from './featuredEvents.ts';
 import type { CinemaMovie, EventItem, SpotItem } from '../types.ts';
 
@@ -709,8 +709,15 @@ export function computeAutoEventRankings(
     const rsvp = resolveWeeklyEventRsvps(id, signals);
     const weeklyGoing = rsvp.effectiveRsvps;
     const coveragePartial = Boolean(signals?.event_going_join_coverage?.isPartial);
-    const startIso = e.startAt ? nairobiTodayIso(new Date(e.startAt)) : '';
-    const inTargetWeek = Boolean(startIso && startIso >= weekStart && startIso <= weekEnd);
+    const startMs = parseEventTimestamp(e.startAt, false);
+    const endMs = parseEventTimestamp(e.endAt, true);
+    const startIso = startMs != null ? nairobiTodayIso(new Date(startMs)) : '';
+    const endIso = endMs != null ? nairobiTodayIso(new Date(endMs)) : '';
+    const inTargetWeek = Boolean(
+      startIso &&
+      ((startIso >= weekStart && startIso <= weekEnd) ||
+        (endIso && endIso >= weekStart && startIso <= weekEnd)),
+    );
     const daysAway = startIso && ISO_DATE_RE.test(startIso) ? dayDiffFromIso(startIso, nairobiTodayIso(now)) : 999;
 
     const isTrending = Boolean(e.tags?.includes('trending'));

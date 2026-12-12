@@ -1159,7 +1159,7 @@ export default function App() {
 
   // Everything the UI shows: merchant events first, then live ticketing events (already sorted by start time)
   const allEvents = useMemo(
-    () => [...events.filter(e => !e.source), ...externalEvents],
+    () => [...events.filter(e => !e.source || e.isUserCreated), ...externalEvents],
     [events, externalEvents]
   );
 
@@ -4357,7 +4357,11 @@ export default function App() {
                 <AdminDashboard
                   businesses={businesses}
                   onClose={() => setIsAdminOpen(false)}
-                  onRefresh={() => syncRef.current?.()}
+                  onRefresh={() => {
+                    syncRef.current?.();
+                    void loadExternalEvents(true);
+                  }}
+                  onRefreshEvents={loadExternalEvents}
                   showToast={showToast}
                   onContentModerated={handleContentModerated}
                   spotClaims={spotClaims}
@@ -4365,7 +4369,7 @@ export default function App() {
                   onRejectClaim={handleRejectClaim}
                   spotsCount={spots.length}
                   spots={allMergedSpots}
-                  events={events}
+                  events={allEvents}
                   cinemaMovies={cinemaMovies}
                   currentUserEmail={session?.user?.email || currentUserProfile?.email}
                   currentUserId={session?.user?.id || currentUserProfile?.id}
