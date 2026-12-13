@@ -10,7 +10,7 @@ import { useProgressiveCount } from '../lib/useProgressive.ts';
 import { NearYouControl } from './NearYouControl.tsx';
 import { isHomeSpot } from '../lib/trendingSpots.ts';
 import { fetchTrendingSpotsRpc, type TrendingSpotsResponse, type TrendingSpotItem } from '../lib/trendingRpc.ts';
-import { fetchYourNextMoveRpc, type YnmResponse, type YnmCollection, type YnmSpotSummary } from '../lib/yourNextMove.ts';
+import { fetchYourNextMoveRpc, YNM_UPDATED_EVENT, type YnmResponse, type YnmCollection, type YnmSpotSummary } from '../lib/yourNextMove.ts';
 import { usePublishedTop10Map } from '../lib/usePublishedTop10.ts';
 import { scopeIdOf, cleanSpotKey } from '../lib/topTenRankings.ts';
 import { BRAND_LOGO_TRANSPARENT } from '../lib/brand.ts';
@@ -470,9 +470,21 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   const publishedHomeEvents = publishedTop10Map.get(scopeIdOf('events', 'all')) ?? null;
 
   useEffect(() => {
+    const onYnmUpdated = () => setHomeRpcRefreshTick((t) => t + 1);
+    if (typeof window !== 'undefined') {
+      window.addEventListener(YNM_UPDATED_EVENT, onYnmUpdated);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(YNM_UPDATED_EVENT, onYnmUpdated);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     setYnmLoading(true);
-    Promise.all([fetchTrendingSpotsRpc(), fetchYourNextMoveRpc()])
+    Promise.all([fetchTrendingSpotsRpc(), fetchYourNextMoveRpc(homeRpcRefreshTick > 0)])
       .then(([trendingRes, ynmRes]) => {
         if (cancelled) return;
         setTrendingData(trendingRes);

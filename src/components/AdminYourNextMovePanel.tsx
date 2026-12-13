@@ -12,6 +12,7 @@ import {
   Eye,
   Flame,
   Loader2,
+  Lock,
   MapPin,
   Pencil,
   Plus,
@@ -30,17 +31,21 @@ import {
   adminYnmGetWeek,
   adminYnmOverview,
   adminYnmPreview,
+  adminYnmPublishDay,
   adminYnmPublishWeek,
   adminYnmReorderDay,
   adminYnmSearchSpots,
+  adminYnmUnpublishDay,
   adminYnmUnpublishWeek,
   adminYnmUpsertCollection,
+  computeYnmDayStatus,
   fmtIsoDate,
   isoDow,
   parseYnmPublishError,
   resolveYnmWeekStatus,
   type YnmAdminCollection,
   type YnmCategoryOption,
+  type YnmDayPublicationInfo,
   type YnmOverviewResponse,
   type YnmResponse,
   type YnmSpotSearchResult,
@@ -74,6 +79,8 @@ interface EditorTarget {
 type ConfirmAction =
   | { kind: 'publish'; week: string }
   | { kind: 'unpublish'; week: string }
+  | { kind: 'publish-day'; week: string; dow: number }
+  | { kind: 'unpublish-day'; week: string; dow: number }
   | { kind: 'copy'; fromWeek: string; toWeek: string }
   | { kind: 'delete'; col: YnmAdminCollection }
   | null;
@@ -95,6 +102,7 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
   const [busy, setBusy] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [publishErrors, setPublishErrors] = useState<string[]>([]);
+  const [dayPublishErrors, setDayPublishErrors] = useState<Record<number, string[]>>({});
 
   // Confirm dialog state (avoids window.confirm inside iframe)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
@@ -143,6 +151,7 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
     setLoading(true);
     setErrorMsg(null);
     setPublishErrors([]);
+    setDayPublishErrors({});
     try {
       const [ov, categories] = await Promise.all([
         adminYnmOverview(),
@@ -175,6 +184,7 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
       if (!targetWeek) return;
       setBusy(true);
       setPublishErrors([]);
+      setDayPublishErrors({});
       try {
         await loadWeek(targetWeek);
       } catch (e: any) {
@@ -186,8 +196,18 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
     [loadWeek, toast]
   );
 
-  // Editor opener
+  // Editor opener (blocks editing published days until explicitly unpublished)
   const openEditor = (dow: number, pos: number, col: YnmAdminCollection | null) => {
+    const legacyWeekPublished =
+      !weekData?.day_publishing_supported &&
+      resolveYnmWeekStatus(weekData, overview, week) === 'published';
+    const dayEntry = weekData?.days?.find((d) => d.dow === dow);
+    const dayMeta = weekData?.day_statuses?.find((d) => d.dow === dow);
+    const dayInfo = computeYnmDayStatus(dayEntry, dow, week, dayMeta, legacyWeekPublished);
+    if (dayInfo.published) {
+      toast(`Unpublish ${YNM_DAYS[dow - 1]} before editing its collections.`, { type: 'error' });
+      return;
+    }
     setEditorTarget({ dow, pos, col });
     setEdTitle(col ? col.title : '');
     setEdDesc(col?.description || '');
@@ -244,6 +264,15 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
 
   const handleSaveEditor = async () => {
     if (!editorTarget || !week) return;
+    const legacyWeekPublished =
+      !weekData?.day_publishing_supported &&
+      resolveYnmWeekStatus(weekData, overview, week) === 'published';
+    const dayEntry = weekData?.days?.find((d) => d.dow === editorTarget.dow);
+    const dayMeta = weekData?.day_statuses?.find((d) => d.dow === editorTarget.dow);
+    if (computeYnmDayStatus(dayEntry, editorTarget.dow, week, dayMeta, legacyWeekPublished).published) {
+      toast(`Unpublish ${YNM_DAYS[editorTarget.dow - 1]} before saving edits.`, { type: 'error' });
+      return;
+    }
     if (!edTitle.trim()) {
       toast('Title is required.', { type: 'error' });
       return;
@@ -266,6 +295,12 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
       });
       setEditorTarget(null);
       setPublishErrors([]);
+      setDayPublishErrors((prev) => {
+        if (!(editorTarget.dow in prev)) return prev;
+        const next = { ...prev };
+        delete next[editorTarget.dow];
+        return next;
+      });
       toast('Saved', { type: 'success' });
       await loadWeek(week);
     } catch (e: any) {
@@ -276,6 +311,15 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
   };
 
   const handleReorder = async (dow: number, dayCollections: YnmAdminCollection[], idx: number, delta: number) => {
+    const legacyWeekPublished =
+      !weekData?.day_publishing_supported &&
+      resolveYnmWeekStatus(weekData, overview, week) === 'published';
+    const dayEntry = weekData?.days?.find((d) => d.dow === dow);
+    const dayMeta = weekData?.day_statuses?.find((d) => d.dow === dow);
+    if (computeYnmDayStatus(dayEntry, dow, week, dayMeta, legacyWeekPublished).published) {
+      toast(`Unpublish ${YNM_DAYS[dow - 1]} before reordering collections.`, { type: 'error' });
+      return;
+    }
     const ordered = dayCollections.slice().sort((a, b) => a.position - b.position).map((c) => c.id);
     const j = idx + delta;
     if (j < 0 || j >= ordered.length) return;
@@ -297,10 +341,19 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
     if (confirmAction.kind === 'publish') {
       setPublishErrors([]);
     }
+    if (confirmAction.kind === 'publish-day') {
+      setDayPublishErrors((prev) => {
+        if (!(confirmAction.dow in prev)) return prev;
+        const next = { ...prev };
+        delete next[confirmAction.dow];
+        return next;
+      });
+    }
     try {
       if (confirmAction.kind === 'publish') {
         const res = await adminYnmPublishWeek(confirmAction.week);
         setConfirmAction(null);
+        setDayPublishErrors({});
         toast(
           res?.warnings?.length
             ? `Published week live with ${res.warnings.length} warning(s).`
@@ -313,6 +366,22 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
         setConfirmAction(null);
         toast('Week unpublished.', { type: 'info' });
         await loadWeek(confirmAction.week);
+      } else if (confirmAction.kind === 'publish-day') {
+        await adminYnmPublishDay(confirmAction.week, confirmAction.dow);
+        setConfirmAction(null);
+        toast(`${YNM_DAYS[confirmAction.dow - 1]} published live!`, { type: 'success' });
+        await loadWeek(confirmAction.week);
+      } else if (confirmAction.kind === 'unpublish-day') {
+        await adminYnmUnpublishDay(confirmAction.week, confirmAction.dow);
+        setConfirmAction(null);
+        setDayPublishErrors((prev) => {
+          if (!(confirmAction.dow in prev)) return prev;
+          const next = { ...prev };
+          delete next[confirmAction.dow];
+          return next;
+        });
+        toast(`${YNM_DAYS[confirmAction.dow - 1]} unpublished and unlocked for editing.`, { type: 'info' });
+        await loadWeek(confirmAction.week);
       } else if (confirmAction.kind === 'copy') {
         const hasContent = Boolean(weekData?.days.some((x) => x.collections.length > 0));
         await adminYnmCopyWeek({
@@ -322,12 +391,19 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
         });
         setConfirmAction(null);
         setPublishErrors([]);
+        setDayPublishErrors({});
         toast('Copied as draft.', { type: 'success' });
         await loadWeek(confirmAction.toWeek);
       } else if (confirmAction.kind === 'delete') {
         await adminYnmDeleteCollection(confirmAction.col.id);
         setConfirmAction(null);
         setPublishErrors([]);
+        setDayPublishErrors((prev) => {
+          if (!(confirmAction.col.dow in prev)) return prev;
+          const next = { ...prev };
+          delete next[confirmAction.col.dow];
+          return next;
+        });
         toast('Collection deleted.', { type: 'info' });
         await loadWeek(week);
       }
@@ -337,7 +413,13 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
         setPublishErrors(errs);
         setConfirmAction(null);
         toast(errs[0] || 'Could not publish week.', { type: 'error' });
+      } else if (confirmAction.kind === 'publish-day') {
+        const errs = parseYnmPublishError(e);
+        setDayPublishErrors((prev) => ({ ...prev, [confirmAction.dow]: errs }));
+        setConfirmAction(null);
+        toast(errs[0] || `Could not publish ${YNM_DAYS[confirmAction.dow - 1]}.`, { type: 'error' });
       } else {
+        setConfirmAction(null);
         toast(e?.message || 'Action failed.', { type: 'error' });
       }
     } finally {
@@ -411,9 +493,28 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
     () => resolveYnmWeekStatus(weekData, overview, week),
     [weekData, overview, week]
   );
+  const dayPublishingSupported = Boolean(weekData?.day_publishing_supported);
   const published = status === 'published';
   const backendProblems = weekData?.validation?.problems || [];
   const backendWarnings = weekData?.validation?.warnings || [];
+
+  const dayStatuses: YnmDayPublicationInfo[] = useMemo(() => {
+    const legacyWeekPublished = !dayPublishingSupported && published;
+    return [1, 2, 3, 4, 5, 6, 7].map((dowNum) => {
+      const dayEntry = weekData?.days?.find((d) => d.dow === dowNum);
+      const dayMeta = weekData?.day_statuses?.find((d) => d.dow === dowNum);
+      return computeYnmDayStatus(dayEntry, dowNum, week, dayMeta, legacyWeekPublished);
+    });
+  }, [dayPublishingSupported, published, week, weekData]);
+
+  const publishedDaysCount = useMemo(
+    () => dayStatuses.filter((d) => d.published).length,
+    [dayStatuses]
+  );
+  const anyDayPublished = publishedDaysCount > 0;
+  const currentDayInfo = dayStatuses[day - 1] || computeYnmDayStatus(null, day, week);
+  const isCurrentDayPublished = currentDayInfo.published;
+  const currentDayPublishErrors = dayPublishErrors[day] || [];
 
   const otherWeeksWithContent = useMemo(
     () => (overview?.weeks || []).filter((w) => w.week_start !== week && w.collections > 0),
@@ -606,8 +707,8 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
                 const from = e.target.value;
                 setCopySelectValue('');
                 if (!from) return;
-                if (published) {
-                  toast('Unpublish this week before copying into it.', { type: 'error' });
+                if (published || anyDayPublished) {
+                  toast('Unpublish published day(s) or week before copying into this week.', { type: 'error' });
                   return;
                 }
                 const hasContent = weekData.days.some((x) => x.collections.length > 0);
@@ -650,30 +751,37 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              {published ? (
+              {publishedDaysCount === 7 || published ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-700 dark:text-emerald-300">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>Week is Published & Live</span>
                 </span>
+              ) : publishedDaysCount > 0 ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Partially Live · {publishedDaysCount}/7 days published</span>
+                </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-xs font-black text-black dark:text-white">
                   <span className="w-2 h-2 rounded-full bg-[#FD550A]" />
-                  <span>{status === 'draft' ? 'Draft — Ready to Review & Publish' : 'Unpublished Week'}</span>
+                  <span>{status === 'draft' ? 'Draft — Publish individual days or whole week' : 'Unpublished Week'}</span>
                 </span>
               )}
               <span className="text-[11px] font-bold text-neutral-500 dark:text-neutral-400">
-                · {weekSlotStats.total}/35 slots filled
+                · {publishedDaysCount}/7 days live · {weekSlotStats.total}/35 slots filled
               </span>
             </div>
             <p className="text-xs text-neutral-600 dark:text-neutral-400">
-              {published
-                ? 'Live for users during this week. Any edits below go live immediately.'
-                : 'Invisible to users until published. All 7 days need 5 collections with active spots.'}
+              {publishedDaysCount === 7 || published
+                ? 'All 7 days are live. Unpublish an individual day below before editing it.'
+                : publishedDaysCount > 0
+                ? 'Only published days are visible to users. Remaining draft days stay hidden until published.'
+                : 'Publish Monday–Sunday independently below, or use bulk Publish Week once all 7 days are complete.'}
             </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-            {published ? (
+            {published || publishedDaysCount === 7 ? (
               <button
                 type="button"
                 disabled={busy}
@@ -684,22 +792,47 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
                 <span>Unpublish Week</span>
               </button>
             ) : (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setConfirmAction({ kind: 'publish', week })}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#FD550A] hover:bg-[#e04804] text-white text-xs font-black cursor-pointer disabled:opacity-60 shadow-sm transition flex items-center justify-center gap-2"
-              >
-                {busy ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Send className="w-3.5 h-3.5" />
+              <>
+                {anyDayPublished && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmAction({ kind: 'unpublish', week })}
+                    className="px-3 py-2.5 rounded-xl border border-red-300 dark:border-red-900/70 bg-white dark:bg-black text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-black cursor-pointer disabled:opacity-50 transition"
+                  >
+                    Unpublish Week
+                  </button>
                 )}
-                <span>Publish Week</span>
-              </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmAction({ kind: 'publish', week })}
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#FD550A] hover:bg-[#e04804] text-white text-xs font-black cursor-pointer disabled:opacity-60 shadow-sm transition flex items-center justify-center gap-2"
+                >
+                  {busy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  <span>Publish Week</span>
+                </button>
+              </>
             )}
           </div>
         </div>
+
+        {/* Notice when backend daily publishing migration is not yet applied */}
+        {!dayPublishingSupported && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-900/70 bg-amber-50 dark:bg-amber-950/25 p-3 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5 text-xs text-amber-800 dark:text-amber-300">
+              <p className="font-black">Daily publishing backend migration required</p>
+              <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                Apply <code className="font-mono font-bold">supabase/migrations/20261213_ynm_daily_publishing.sql</code> in Supabase to enable independent Monday–Sunday publishing. Until then, only bulk weekly publishing is active.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Authoritative backend errors returned by admin_ynm_publish_week */}
         {publishErrors.length > 0 && (
@@ -746,49 +879,163 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
         )}
       </div>
 
-      {/* Mon–Sun Tabs */}
+      {/* Mon–Sun Tabs with Per-Day Publication Status */}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         {YNM_DAYS.map((name, idx) => {
           const dowNum = idx + 1;
-          const count = weekData.days.find((d) => d.dow === dowNum)?.collections.length ?? 0;
+          const info = dayStatuses[idx];
+          const count = info?.collection_count ?? 0;
           const active = day === dowNum;
+          const dayStatus = info?.status || 'incomplete';
+          const statusLabel = dayStatus === 'published' ? 'Published' : dayStatus === 'draft' ? 'Draft' : 'Incomplete';
           return (
             <button
               key={name}
               type="button"
               onClick={() => setDay(dowNum)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap border transition cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-2 rounded-xl text-xs font-black whitespace-nowrap border transition cursor-pointer flex flex-col items-start gap-1 min-w-[78px] ${
                 active
                   ? 'bg-black dark:bg-white text-white dark:text-black border-black dark:border-white shadow-xs'
+                  : dayStatus === 'published'
+                  ? 'bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-900 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800 hover:border-emerald-500'
                   : 'bg-white dark:bg-[#0D0D0F] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-neutral-800 hover:border-[#FD550A]'
               }`}
             >
-              <span>{name.slice(0, 3)}</span>
+              <div className="flex items-center justify-between w-full gap-1.5">
+                <span>{name.slice(0, 3)}</span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                    active
+                      ? 'bg-[#FD550A] text-white'
+                      : dayStatus === 'published'
+                      ? 'bg-emerald-600 text-white'
+                      : count === 5
+                      ? 'bg-[#FD550A]/15 text-[#FD550A]'
+                      : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400'
+                  }`}
+                >
+                  {count}/5
+                </span>
+              </div>
               <span
-                className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                className={`text-[9px] font-black uppercase tracking-wider leading-none ${
                   active
-                    ? 'bg-[#FD550A] text-white'
-                    : count === 5
-                    ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400'
+                    ? dayStatus === 'published'
+                      ? 'text-emerald-300 dark:text-emerald-700'
+                      : dayStatus === 'draft'
+                      ? 'text-amber-300 dark:text-amber-700'
+                      : 'text-neutral-300 dark:text-neutral-600'
+                    : dayStatus === 'published'
+                    ? 'text-emerald-700 dark:text-emerald-300'
+                    : dayStatus === 'draft'
+                    ? 'text-[#FD550A]'
+                    : 'text-neutral-500 dark:text-neutral-400'
                 }`}
               >
-                {count}/5
+                {statusLabel}
               </span>
             </button>
           );
         })}
       </div>
 
-      {/* Selected Day Header & 5 Collection Slots */}
+      {/* Selected Day Header, Individual Publish Controls & 5 Collection Slots */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-base font-black text-black dark:text-white">
-            {YNM_DAYS[day - 1]}
-          </h3>
-          <span className="text-xs font-bold text-neutral-500 dark:text-neutral-400">
-            {currentDayCollections.length} of 5 collections scheduled
-          </span>
+        <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0D0D0F] p-3.5 space-y-2.5 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base font-black text-black dark:text-white">
+                  {YNM_DAYS[day - 1]}
+                </h3>
+                {currentDayInfo.date && (
+                  <span className="text-xs font-bold text-neutral-500 dark:text-neutral-400">
+                    {fmtIsoDate(currentDayInfo.date)}
+                  </span>
+                )}
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
+                    currentDayInfo.status === 'published'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                      : currentDayInfo.status === 'draft'
+                      ? 'bg-[#FD550A]/10 text-[#FD550A] border-[#FD550A]/30'
+                      : 'bg-neutral-100 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-700'
+                  }`}
+                >
+                  {currentDayInfo.status === 'published'
+                    ? 'Published'
+                    : currentDayInfo.status === 'draft'
+                    ? 'Draft'
+                    : 'Incomplete'}
+                </span>
+              </div>
+              <p className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                {currentDayCollections.length} of 5 collections scheduled · Africa/Nairobi date
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {isCurrentDayPublished ? (
+                <button
+                  type="button"
+                  disabled={busy || !dayPublishingSupported}
+                  onClick={() => setConfirmAction({ kind: 'unpublish-day', week, dow: day })}
+                  title={!dayPublishingSupported ? 'Apply daily publishing migration first' : `Unpublish ${YNM_DAYS[day - 1]}`}
+                  className="px-3.5 py-2 rounded-xl border border-red-300 dark:border-red-900/70 bg-white dark:bg-black text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-black cursor-pointer disabled:opacity-45 transition flex items-center gap-1.5"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Unpublish Day</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy || !dayPublishingSupported}
+                  onClick={() => setConfirmAction({ kind: 'publish-day', week, dow: day })}
+                  title={!dayPublishingSupported ? 'Apply daily publishing migration first' : `Publish ${YNM_DAYS[day - 1]} independently`}
+                  className="px-3.5 py-2 rounded-xl bg-[#FD550A] hover:bg-[#e04804] text-white text-xs font-black cursor-pointer disabled:opacity-45 transition flex items-center gap-1.5 shadow-xs"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Publish Day</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {isCurrentDayPublished && (
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/20 px-3 py-2 flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300">
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                <strong>Published &amp; locked.</strong> Unpublish {YNM_DAYS[day - 1]} first to edit, reorder, or remove its collections. Other draft days remain editable.
+              </span>
+            </div>
+          )}
+
+          {currentDayPublishErrors.length > 0 && (
+            <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 p-3 space-y-1">
+              <p className="text-xs font-black text-red-700 dark:text-red-300 flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Could not publish {YNM_DAYS[day - 1]}:</span>
+              </p>
+              <ul className="list-disc pl-5 space-y-0.5 text-xs text-red-700 dark:text-red-300">
+                {currentDayPublishErrors.map((errItem, i) => (
+                  <li key={i}>{errItem}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {!isCurrentDayPublished && currentDayInfo.problems.length > 0 && (
+            <div className="rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 space-y-1">
+              <p className="text-[11px] font-black text-amber-800 dark:text-amber-300">
+                Complete before publishing {YNM_DAYS[day - 1]}:
+              </p>
+              <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-700 dark:text-amber-400">
+                {currentDayInfo.problems.map((p, i) => (
+                  <li key={i}>{p}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
 
         {[1, 2, 3, 4, 5].map((pos) => {
@@ -807,8 +1054,9 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
                 </div>
                 <button
                   type="button"
+                  disabled={isCurrentDayPublished || busy}
                   onClick={() => openEditor(day, pos, null)}
-                  className="px-3.5 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-black hover:border-[#FD550A] text-black dark:text-white text-xs font-black flex items-center gap-1 cursor-pointer shrink-0 transition"
+                  className="px-3.5 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-black hover:border-[#FD550A] text-black dark:text-white text-xs font-black flex items-center gap-1 cursor-pointer shrink-0 transition disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Plus className="w-3.5 h-3.5 text-[#FD550A]" />
                   <span>Add collection</span>
@@ -902,34 +1150,44 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
               <div className="flex items-center gap-1.5 justify-end shrink-0">
                 <button
                   type="button"
-                  disabled={busy || orderIdx <= 0}
+                  disabled={busy || isCurrentDayPublished || orderIdx <= 0}
                   onClick={() => void handleReorder(day, currentDayCollections, orderIdx, -1)}
-                  title="Move up"
-                  className="p-2 rounded-xl border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-35 cursor-pointer"
+                  title={isCurrentDayPublished ? 'Unpublish day to reorder' : 'Move up'}
+                  className="p-2 rounded-xl border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <ArrowUp className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  disabled={busy || orderIdx === -1 || orderIdx >= currentDayCollections.length - 1}
+                  disabled={busy || isCurrentDayPublished || orderIdx === -1 || orderIdx >= currentDayCollections.length - 1}
                   onClick={() => void handleReorder(day, currentDayCollections, orderIdx, 1)}
-                  title="Move down"
-                  className="p-2 rounded-xl border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-35 cursor-pointer"
+                  title={isCurrentDayPublished ? 'Unpublish day to reorder' : 'Move down'}
+                  className="p-2 rounded-xl border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <ArrowDown className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
+                  disabled={busy || isCurrentDayPublished}
                   onClick={() => openEditor(day, pos, col)}
-                  className="px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-800 hover:border-[#FD550A] text-xs font-bold flex items-center gap-1 cursor-pointer transition"
+                  title={isCurrentDayPublished ? 'Unpublish day to edit' : 'Edit collection'}
+                  className="px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-800 hover:border-[#FD550A] text-xs font-bold flex items-center gap-1 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Pencil className="w-3 h-3" />
                   <span>Edit</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmAction({ kind: 'delete', col })}
-                  className="px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-bold flex items-center gap-1 cursor-pointer transition"
+                  disabled={busy || isCurrentDayPublished}
+                  onClick={() => {
+                    if (isCurrentDayPublished) {
+                      toast(`Unpublish ${YNM_DAYS[day - 1]} before deleting collections.`, { type: 'error' });
+                      return;
+                    }
+                    setConfirmAction({ kind: 'delete', col });
+                  }}
+                  title={isCurrentDayPublished ? 'Unpublish day to delete' : 'Delete collection'}
+                  className="px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-bold flex items-center gap-1 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Delete</span>
@@ -959,15 +1217,23 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
                 ? 'Publish week?'
                 : confirmAction.kind === 'unpublish'
                 ? 'Unpublish week?'
+                : confirmAction.kind === 'publish-day'
+                ? `Publish ${YNM_DAYS[confirmAction.dow - 1]}?`
+                : confirmAction.kind === 'unpublish-day'
+                ? `Unpublish ${YNM_DAYS[confirmAction.dow - 1]}?`
                 : confirmAction.kind === 'copy'
                 ? 'Replace existing week content?'
                 : `Delete "${confirmAction.col.title}"?`}
             </h3>
             <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
               {confirmAction.kind === 'publish'
-                ? `Publish week of ${fmtIsoDate(confirmAction.week)}? It will go live for RADAA users during that week.`
+                ? `Publish all 7 days for the week of ${fmtIsoDate(confirmAction.week)}? The backend will validate every day before publishing.`
                 : confirmAction.kind === 'unpublish'
-                ? 'Unpublish this week? Users will fall back to the previous published week or defaults.'
+                ? 'Unpublish this entire week? Users will only see published days from historical weeks or defaults.'
+                : confirmAction.kind === 'publish-day'
+                ? `Publish ${YNM_DAYS[confirmAction.dow - 1]} (${fmtIsoDate(addDaysIso(confirmAction.week, confirmAction.dow - 1))})? Only this day will go live — all other days keep their current status.`
+                : confirmAction.kind === 'unpublish-day'
+                ? `Unpublish ${YNM_DAYS[confirmAction.dow - 1]} (${fmtIsoDate(addDaysIso(confirmAction.week, confirmAction.dow - 1))})? It will be hidden from users and unlocked for editing. Other published days stay live.`
                 : confirmAction.kind === 'copy'
                 ? 'This week already has content. Replace it with the copy as a draft?'
                 : 'This permanently removes the collection from this slot.'}
@@ -986,7 +1252,9 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
                 disabled={busy}
                 onClick={() => void runConfirmedAction()}
                 className={`px-4 py-2 rounded-xl text-xs font-black text-white cursor-pointer disabled:opacity-60 flex items-center gap-1.5 ${
-                  confirmAction.kind === 'delete' || confirmAction.kind === 'unpublish'
+                  confirmAction.kind === 'delete' ||
+                  confirmAction.kind === 'unpublish' ||
+                  confirmAction.kind === 'unpublish-day'
                     ? 'bg-red-600 hover:bg-red-700'
                     : 'bg-[#FD550A] hover:bg-[#e04804]'
                 }`}
@@ -999,6 +1267,10 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
                     ? 'Confirm & Publish'
                     : confirmAction.kind === 'unpublish'
                     ? 'Confirm Unpublish'
+                    : confirmAction.kind === 'publish-day'
+                    ? `Publish ${YNM_DAYS[confirmAction.dow - 1]}`
+                    : confirmAction.kind === 'unpublish-day'
+                    ? `Unpublish ${YNM_DAYS[confirmAction.dow - 1]}`
                     : confirmAction.kind === 'copy'
                     ? 'Copy & Replace'
                     : 'Delete'}

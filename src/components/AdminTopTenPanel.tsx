@@ -16,13 +16,16 @@ import {
   adminTop10SaveDraft,
   adminTop10UnpublishWeek,
   autoItemToEntry,
+  buildManualSelectionCatalog,
   computeAutoEventRankings,
   computeAutoMovieRankings,
   computeAutoSpotRankings,
   fetchTop10AutoSignals,
+  filterManualCatalog,
   formatJoinCoverageLabel,
   formatNairobiWeekLabel,
   getSelectableWeeks,
+  manualCatalogItemToEntry,
   moveRankingEntry,
   nairobiWeekEnd,
   nairobiWeekStart,
@@ -30,6 +33,7 @@ import {
   resolveHybridTopTen,
   shiftNairobiWeek,
   type AutoRankedItem,
+  type ManualCatalogItem,
   type RankingEntry,
   type RankingScopeType,
   type RankingStatus,
@@ -39,7 +43,6 @@ import {
 } from '../lib/topTenRankings.ts';
 import { emitTop10Updated } from '../lib/usePublishedTop10.ts';
 import { isSupabaseConfigured } from '../lib/supabase.ts';
-import { isUpcoming } from '../utils/eventUtils.ts';
 
 interface AdminTopTenPanelProps {
   spots: SpotItem[];
@@ -90,7 +93,9 @@ export function AdminTopTenPanel({ spots, events, movies, showToast, onRefreshEv
   const [viewMode, setViewMode] = useState<'editor' | 'auto' | 'history'>('editor');
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [addSearch, setAddSearch] = useState('');
+  const [addPage, setAddPage] = useState(1);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const ADD_PAGE_SIZE = 30;
 
   const status: RankingStatus = serverRecord?.status || 'none';
   const isPublished = status === 'published';
@@ -245,7 +250,7 @@ export function AdminTopTenPanel({ spots, events, movies, showToast, onRefreshEv
     setDirty(true);
   };
 
-  const handleAddItem = (item: AutoRankedItem) => {
+  const handleAddItem = (item: AutoRankedItem | ManualCatalogItem) => {
     if (isPublished) return;
     if (entries.some((e) => e.item_id === item.item_id)) {
       toast('Already in this Top 10 list.', { type: 'info' });
@@ -256,14 +261,15 @@ export function AdminTopTenPanel({ spots, events, movies, showToast, onRefreshEv
       return;
     }
     const nextExcluded = excludedIds.filter((id) => id !== item.item_id);
-    const nextEntry: RankingEntry = {
-      ...autoItemToEntry(item, entries.length + 1),
-      source: 'manual',
-      is_pinned: false,
-    };
+    const nextEntry: RankingEntry = 'searchText' in item
+      ? manualCatalogItemToEntry(item, entries.length + 1)
+      : {
+          ...autoItemToEntry(item, entries.length + 1),
+          source: 'manual',
+          is_pinned: false,
+        };
     markChanged([...entries, nextEntry], nextExcluded);
-    setAddModalOpen(false);
-    setAddSearch('');
+    toast(`Added "${nextEntry.item_snapshot.title}" (${entries.length + 1}/${TOP10_MAX}).`, { type: 'success' });
   };
 
   const handleAutoFill = () => {
@@ -382,45 +388,45 @@ export function AdminTopTenPanel({ spots, events, movies, showToast, onRefreshEv
     }
   };
 
-  const addCandidates = useMemo(() => {
-    const taken = new Set(entries.map((e) => e.item_id));
-    const q = addSearch.trim().toLowerCase();
-    const pool: AutoRankedItem[] = [...autoPool];
+  // Complete manual selection catalogue built independently from full source arrays (no ranking cap).
+  const manualCatalog = useMemo(
+    () =>
+      buildManualSelectionCatalog({
+        scopeType: scope.scopeType,
+        scopeKey: scope.scopeKey,
+        spots,
+        events,
+        movies,
+        autoItems: autoPool,
+      }),
+    [scope.scopeType, scope.scopeKey, spots, events, movies, autoPool],
+  );
 
-    // Ensure admins can always manually add any valid upcoming event even if autoPool had no hits
-    if (scope.scopeType === 'events') {
-      const seen = new Set(pool.map((p) => p.item_id));
-      const now = new Date();
-      for (const e of events || []) {
-        const id = String(e?.id || '').trim();
-        const title = String(e?.title || '').trim();
-        if (!id || !title || seen.has(id) || taken.has(id) || !isUpcoming(e, now)) continue;
-        seen.add(id);
-        pool.push({
-          item_id: id,
-          auto_rank: pool.length + 1,
-          auto_score: 0,
-          reason: 'Upcoming event',
-          item_snapshot: {
-            title,
-            image: e.img || '',
-            subtitle: [e.date, e.location].filter(Boolean).join(' · ') || 'Nairobi',
-            category: String(e.category || 'Events'),
-          },
-          metrics: { weeklyGoing: 0, rsvpMapped: false },
-        });
-      }
+  const selectedEntryIds = useMemo(() => entries.map((e) => e.item_id), [entries]);
+
+  const manualCatalogView = useMemo(
+    () =>
+      filterManualCatalog({
+        catalog: manualCatalog,
+        query: addSearch,
+        selectedIds: selectedEntryIds,
+        page: addPage,
+        pageSize: ADD_PAGE_SIZE,
+      }),
+    [manualCatalog, addSearch, selectedEntryIds, addPage],
+  );
+
+  // Reset pagination whenever search query, scope, or modal open state changes.
+  useEffect(() => {
+    setAddPage(1);
+  }, [addSearch, scope.scopeType, scope.scopeKey, addModalOpen]);
+
+  // Keep current page valid when items are added and total pages shrink.
+  useEffect(() => {
+    if (addPage > manualCatalogView.totalPages) {
+      setAddPage(manualCatalogView.totalPages);
     }
-
-    return pool
-      .filter((a) => !taken.has(a.item_id))
-      .filter((a) => {
-        if (!q) return true;
-        return [a.item_snapshot.title, a.item_snapshot.subtitle, a.item_snapshot.category, a.reason]
-          .some((v) => String(v || '').toLowerCase().includes(q));
-      })
-      .slice(0, 40);
-  }, [autoPool, entries, addSearch, scope.scopeType, events]);
+  }, [addPage, manualCatalogView.totalPages]);
 
   const overrideCounts = useMemo(() => {
     let pinned = 0;
@@ -1165,63 +1171,201 @@ export function AdminTopTenPanel({ spots, events, movies, showToast, onRefreshEv
         </div>
       )}
 
-      {/* ADD ITEM MODAL */}
+      {/* ADD ITEM MODAL — complete catalogue, multi-field search, pagination, mobile-safe */}
       {addModalOpen && (
         <div
-          className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
           onClick={() => setAddModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Add Item to ${scope.label} Top 10`}
         >
           <div
-            className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg max-h-[82vh] flex flex-col overflow-hidden shadow-2xl"
+            className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-xl h-[90dvh] sm:h-auto sm:max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <h3 className="text-sm font-black">Add Item to {scope.label} Top 10</h3>
+            {/* Header */}
+            <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm font-black truncate">Add Item to {scope.label} Top 10</h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {manualCatalogView.totalAvailable} available · {manualCatalogView.totalCatalog} total in catalogue · {entries.length}/{TOP10_MAX} selected
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setAddModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close add item modal"
+                className="min-w-[40px] min-h-[40px] rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-3 border-b border-slate-200 dark:border-slate-800">
+
+            {/* Already Selected Strip (always visible without adding another item) */}
+            {entries.length > 0 && (
+              <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 shrink-0 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                    Already Selected ({entries.length}/{TOP10_MAX})
+                  </span>
+                  {entries.length >= TOP10_MAX && (
+                    <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                      Top 10 full — remove an item to add more
+                    </span>
+                  )}
+                </div>
+                <div className="flex gap-1.5 overflow-x-auto hide-scrollbar pb-0.5">
+                  {entries.map((entry, idx) => (
+                    <span
+                      key={entry.item_id}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+                    >
+                      <span className="text-[#FD550A] tabular-nums">#{idx + 1}</span>
+                      <span className="max-w-[140px] truncate">{entry.item_snapshot.title}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Search Input (16px font on mobile prevents iOS Safari auto-zoom) */}
+            <div className="p-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
               <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  type="search"
                   value={addSearch}
                   onChange={(e) => setAddSearch(e.target.value)}
-                  placeholder={`Search eligible ${scope.label.toLowerCase()}...`}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs font-semibold outline-none focus:ring-2 focus:ring-[#FD550A]"
+                  placeholder={`Search ${scope.label.toLowerCase()} by name, category, or location…`}
+                  className="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-base sm:text-xs font-semibold outline-none focus:ring-2 focus:ring-[#FD550A]"
                 />
+                {addSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setAddSearch('')}
+                    aria-label="Clear search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
-            <div className="p-3 overflow-y-auto space-y-2 flex-1">
-              {addCandidates.length === 0 ? (
-                <p className="text-xs text-slate-500 text-center py-6">No matching items found.</p>
+
+            {/* Available Choices List */}
+            <div className="p-3 overflow-y-auto overscroll-contain space-y-2 flex-1 min-h-0">
+              {manualCatalogView.pageItems.length === 0 ? (
+                <div className="text-center py-8 space-y-1.5">
+                  <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    {manualCatalogView.totalAvailable === 0
+                      ? 'All catalogue items are already selected.'
+                      : 'No matching items found.'}
+                  </p>
+                  {addSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setAddSearch('')}
+                      className="text-xs font-bold text-[#FD550A] hover:underline cursor-pointer"
+                    >
+                      Clear search
+                    </button>
+                  )}
+                </div>
               ) : (
-                addCandidates.map((item) => (
-                  <button
-                    key={item.item_id}
-                    type="button"
-                    onClick={() => handleAddItem(item)}
-                    className="w-full text-left rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#FD550A] p-2.5 flex items-center gap-3 cursor-pointer"
-                  >
-                    <div className="w-10 h-10 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0">
-                      {item.item_snapshot.image && (
-                        <img src={item.item_snapshot.image} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-black truncate">{item.item_snapshot.title}</p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        Auto #{item.auto_rank} · Score {item.auto_score} · {item.reason}
-                      </p>
-                    </div>
-                    <Plus className="w-4 h-4 text-[#FD550A] shrink-0" />
-                  </button>
-                ))
+                manualCatalogView.pageItems.map((item) => {
+                  const full = entries.length >= TOP10_MAX;
+                  const isExcluded = excludedIds.includes(item.item_id);
+                  return (
+                    <button
+                      key={item.item_id}
+                      type="button"
+                      disabled={full}
+                      onClick={() => handleAddItem(item)}
+                      className="w-full min-h-[56px] text-left rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#FD550A] active:bg-slate-50 dark:active:bg-slate-900 disabled:opacity-50 disabled:cursor-not-allowed p-2.5 flex items-center gap-3 cursor-pointer transition"
+                    >
+                      <div className="w-11 h-11 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 flex items-center justify-center">
+                        {item.image ? (
+                          <img src={item.image} alt="" className="w-full h-full object-cover" loading="lazy" referrerPolicy="no-referrer" />
+                        ) : (
+                          <Trophy className="w-4 h-4 text-slate-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-xs font-black text-slate-900 dark:text-white truncate">{item.title}</p>
+                          {item.badge && (
+                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                              {item.badge}
+                            </span>
+                          )}
+                          {isExcluded && (
+                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                              Excluded
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {item.category}
+                          {item.subtitle ? ` · ${item.subtitle}` : ''}
+                        </p>
+                        <p className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                          {item.auto_rank != null
+                            ? `Auto #${item.auto_rank} · Score ${item.auto_score ?? 0} · ${item.reason}`
+                            : item.reason}
+                        </p>
+                      </div>
+                      <span className="min-w-[36px] min-h-[36px] rounded-lg bg-[#FD550A]/10 text-[#FD550A] flex items-center justify-center shrink-0">
+                        <Plus className="w-4 h-4" />
+                      </span>
+                    </button>
+                  );
+                })
               )}
+            </div>
+
+            {/* Pagination Footer (safe-area aware for iOS Safari home indicator) */}
+            <div className="px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center justify-between gap-2 shrink-0">
+              <div className="text-[11px] font-semibold text-slate-500 tabular-nums truncate">
+                {manualCatalogView.totalMatching === 0
+                  ? '0 results'
+                  : `Showing ${(manualCatalogView.page - 1) * manualCatalogView.pageSize + 1}–${Math.min(
+                      manualCatalogView.page * manualCatalogView.pageSize,
+                      manualCatalogView.totalMatching,
+                    )} of ${manualCatalogView.totalMatching}`}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {manualCatalogView.totalPages > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={manualCatalogView.page <= 1}
+                      onClick={() => setAddPage((p) => Math.max(1, p - 1))}
+                      className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-bold disabled:opacity-35 cursor-pointer"
+                    >
+                      Prev
+                    </button>
+                    <span className="text-[11px] font-bold tabular-nums px-1">
+                      {manualCatalogView.page}/{manualCatalogView.totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!manualCatalogView.hasMore}
+                      onClick={() => setAddPage((p) => Math.min(manualCatalogView.totalPages, p + 1))}
+                      className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-bold disabled:opacity-35 cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAddModalOpen(false)}
+                  className="min-h-[36px] px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-black cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
             </div>
           </div>
         </div>

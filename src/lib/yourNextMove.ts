@@ -24,6 +24,20 @@ export interface YnmCollection {
   spots: YnmSpotSummary[];
 }
 
+export type YnmDayStatus = 'published' | 'draft' | 'incomplete';
+
+export interface YnmDayPublicationInfo {
+  dow: number;
+  date: string;
+  status: YnmDayStatus;
+  published: boolean;
+  published_at: string | null;
+  collection_count: number;
+  active_count: number;
+  is_complete: boolean;
+  problems: string[];
+}
+
 export interface YnmResponse {
   date: string;
   weekday: number;
@@ -31,6 +45,7 @@ export interface YnmResponse {
   source: 'schedule' | 'previous_week' | 'default';
   is_fallback: boolean;
   content_week: string;
+  day_status?: YnmDayStatus | 'unpublished';
   collections: YnmCollection[];
 }
 
@@ -39,6 +54,7 @@ export interface YnmWeekSummary {
   status: 'published' | 'draft' | 'none';
   collections: number;
   published_at: string | null;
+  published_days?: number;
 }
 
 export interface YnmOverviewResponse {
@@ -73,6 +89,11 @@ export interface YnmAdminCollection {
 
 export interface YnmAdminDay {
   dow: number;
+  status?: YnmDayStatus;
+  is_published?: boolean;
+  published_at?: string | null;
+  is_complete?: boolean;
+  problems?: string[];
   collections: YnmAdminCollection[];
 }
 
@@ -87,6 +108,8 @@ export interface YnmValidationResult {
 export interface YnmWeekData {
   status?: YnmWeekStatus;
   validation?: YnmValidationResult;
+  day_statuses?: YnmDayPublicationInfo[];
+  day_publishing_supported?: boolean;
   days: YnmAdminDay[];
 }
 
@@ -104,8 +127,36 @@ export interface YnmSpotSearchResult {
   neighborhood: string;
 }
 
-function normalizeYnmResponse(data: any): YnmResponse | null {
+function normalizeDayStatusValue(value: unknown): YnmDayStatus | undefined {
+  if (value === 'published' || value === 'draft' || value === 'incomplete') {
+    return value;
+  }
+  return undefined;
+}
+
+/**
+ * Defensive public read filter: never allow draft or incomplete day payloads
+ * to leak into public Home surfaces even if a stale/misconfigured response arrives.
+ */
+export function filterPublicYnmResponse(resp: YnmResponse | null): YnmResponse | null {
+  if (!resp) return null;
+  if (resp.day_status === 'draft' || resp.day_status === 'incomplete' || resp.day_status === 'unpublished') {
+    return {
+      ...resp,
+      collections: [],
+    };
+  }
+  return resp;
+}
+
+function normalizeYnmResponse(data: any, options?: { allowDraft?: boolean }): YnmResponse | null {
   if (!data || typeof data !== 'object') return null;
+  const rawDayStatus = typeof data.day_status === 'string' ? data.day_status.trim().toLowerCase() : undefined;
+  const dayStatus: YnmResponse['day_status'] =
+    rawDayStatus === 'published' || rawDayStatus === 'draft' || rawDayStatus === 'incomplete' || rawDayStatus === 'unpublished'
+      ? rawDayStatus
+      : undefined;
+
   const collections: YnmCollection[] = Array.isArray(data.collections)
     ? data.collections.map((c: any) => ({
         id: c.id ?? null,
@@ -131,15 +182,18 @@ function normalizeYnmResponse(data: any): YnmResponse | null {
       }))
     : [];
 
-  return {
+  const normalized: YnmResponse = {
     date: String(data.date || ''),
     weekday: Number(data.weekday ?? 1),
     week_start: String(data.week_start || ''),
     source: data.source || 'default',
     is_fallback: Boolean(data.is_fallback),
     content_week: String(data.content_week || ''),
+    ...(dayStatus ? { day_status: dayStatus } : {}),
     collections,
   };
+
+  return options?.allowDraft ? normalized : filterPublicYnmResponse(normalized);
 }
 
 function normalizeWeekStatusValue(value: unknown): YnmWeekStatus | undefined {
@@ -150,7 +204,7 @@ function normalizeWeekStatusValue(value: unknown): YnmWeekStatus | undefined {
 }
 
 export function normalizeYnmWeekData(raw: any): YnmWeekData {
-  const daysByDow = new Map<number, YnmAdminCollection[]>();
+  const daysByDow = new Map<number, YnmAdminDay>();
   if (Array.isArray(raw?.days)) {
     for (const d of raw.days) {
       const dow = Number(d?.dow);
@@ -172,14 +226,24 @@ export function normalizeYnmWeekData(raw: any): YnmWeekData {
             manual_spots: Array.isArray(c.manual_spots) ? c.manual_spots : [],
           }))
         : [];
-      daysByDow.set(dow, cols);
+      const dayStatus = normalizeDayStatusValue(d?.status);
+      daysByDow.set(dow, {
+        dow,
+        ...(dayStatus ? { status: dayStatus } : {}),
+        ...(typeof d?.is_published === 'boolean' || typeof d?.published === 'boolean'
+          ? { is_published: Boolean(d?.is_published ?? d?.published) }
+          : {}),
+        ...(d?.published_at !== undefined ? { published_at: d.published_at ? String(d.published_at) : null } : {}),
+        ...(typeof d?.is_complete === 'boolean' ? { is_complete: d.is_complete } : {}),
+        ...(Array.isArray(d?.problems) ? { problems: d.problems.map(String) } : {}),
+        collections: cols,
+      });
     }
   }
 
-  const days: YnmAdminDay[] = [1, 2, 3, 4, 5, 6, 7].map((dow) => ({
-    dow,
-    collections: daysByDow.get(dow) || [],
-  }));
+  const days: YnmAdminDay[] = [1, 2, 3, 4, 5, 6, 7].map(
+    (dow) => daysByDow.get(dow) || { dow, collections: [] },
+  );
 
   const status = normalizeWeekStatusValue(raw?.status);
   let validation: YnmValidationResult | undefined;
@@ -191,10 +255,94 @@ export function normalizeYnmWeekData(raw: any): YnmWeekData {
     };
   }
 
+  const dayStatuses: YnmDayPublicationInfo[] | undefined = Array.isArray(raw?.day_statuses)
+    ? raw.day_statuses
+        .filter((d: any) => Number.isInteger(Number(d?.dow)) && Number(d.dow) >= 1 && Number(d.dow) <= 7)
+        .map((d: any) => ({
+          dow: Number(d.dow),
+          date: String(d.date || ''),
+          status: normalizeDayStatusValue(d.status) || (d.published ? 'published' : d.is_complete ? 'draft' : 'incomplete'),
+          published: Boolean(d.published ?? d.status === 'published'),
+          published_at: d.published_at ? String(d.published_at) : null,
+          collection_count: Number(d.collection_count ?? 0),
+          active_count: Number(d.active_count ?? 0),
+          is_complete: Boolean(d.is_complete),
+          problems: Array.isArray(d.problems) ? d.problems.map(String) : [],
+        }))
+    : undefined;
+
   return {
     ...(status ? { status } : {}),
     ...(validation ? { validation } : {}),
+    ...(dayStatuses ? { day_statuses: dayStatuses } : {}),
+    ...(typeof raw?.day_publishing_supported === 'boolean'
+      ? { day_publishing_supported: raw.day_publishing_supported }
+      : {}),
     days,
+  };
+}
+
+/**
+ * Computes authoritative status for a single day (Monday=1 .. Sunday=7) in Africa/Nairobi.
+ * A day is only marked 'published' when the backend explicitly reports it as published.
+ */
+export function computeYnmDayStatus(
+  day: Partial<YnmAdminDay> | null | undefined,
+  dow: number,
+  weekStart: string,
+  dayMeta?: Partial<YnmDayPublicationInfo> | null,
+  legacyWeekPublished = false,
+): YnmDayPublicationInfo {
+  const safeDow = Math.max(1, Math.min(7, Math.floor(dow)));
+  const date = dayMeta?.date || (weekStart ? addDaysIso(weekStart, safeDow - 1) : '');
+  const collections = Array.isArray(day?.collections) ? day!.collections : [];
+  const collectionCount = collections.length;
+  const activeCollections = collections.filter((c) => c.is_active !== false);
+  const problems: string[] = [];
+
+  if (collectionCount !== 5) {
+    problems.push(`${YNM_DAYS[safeDow - 1]} needs 5 collections (${collectionCount}/5).`);
+  }
+  for (const col of activeCollections) {
+    if (!Array.isArray(col.spots) || col.spots.length < 1) {
+      problems.push(`${YNM_DAYS[safeDow - 1]} #${col.position} ("${col.title || 'Untitled'}") has no active spots.`);
+    }
+  }
+  for (const extra of [...(dayMeta?.problems || []), ...(day?.problems || [])]) {
+    const clean = String(extra || '').trim();
+    if (clean && !problems.includes(clean)) problems.push(clean);
+  }
+
+  const isComplete =
+    typeof dayMeta?.is_complete === 'boolean'
+      ? dayMeta.is_complete && problems.length === 0
+      : typeof day?.is_complete === 'boolean'
+        ? day.is_complete && problems.length === 0
+        : collectionCount === 5 && problems.length === 0;
+
+  const isPublished =
+    dayMeta?.published !== undefined
+      ? Boolean(dayMeta.published)
+      : dayMeta?.status !== undefined
+        ? dayMeta.status === 'published'
+        : day?.is_published !== undefined
+          ? Boolean(day.is_published)
+          : day?.status !== undefined
+            ? day.status === 'published'
+            : legacyWeekPublished;
+
+  const status: YnmDayStatus = isPublished ? 'published' : isComplete ? 'draft' : 'incomplete';
+
+  return {
+    dow: safeDow,
+    date,
+    status,
+    published: isPublished,
+    published_at: isPublished ? (dayMeta?.published_at ?? day?.published_at ?? null) : null,
+    collection_count: collectionCount,
+    active_count: activeCollections.length,
+    is_complete: isComplete,
+    problems,
   };
 }
 
@@ -239,15 +387,74 @@ export function parseYnmPublishError(err: unknown): string[] {
   return parts.length > 0 ? parts : [cleaned];
 }
 
-/** Public RPC: fetches today's 5 Nairobi-scheduled collections for Home -> Your Next Move. */
-export async function fetchYourNextMoveRpc(): Promise<YnmResponse | null> {
+export const YNM_UPDATED_EVENT = 'rada-ynm-updated';
+const YNM_PUBLIC_CACHE_TTL_MS = 60 * 1000;
+let ynmPublicCache: { at: number; dateKey: string; data: YnmResponse | null } | null = null;
+
+/** Current YYYY-MM-DD date in Africa/Nairobi. */
+export function nairobiTodayIso(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Nairobi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const byType: Record<string, string> = {};
+  for (const p of parts) byType[p.type] = p.value;
+  return `${byType.year}-${byType.month}-${byType.day}`;
+}
+
+export function invalidateYourNextMoveCache(): void {
+  ynmPublicCache = null;
+}
+
+export function emitYourNextMoveUpdated(detail?: { weekStart?: string; dow?: number }): void {
+  invalidateYourNextMoveCache();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(YNM_UPDATED_EVENT, { detail }));
+  }
+}
+
+export function _setYnmPublicCacheForTest(entry: { at: number; dateKey: string; data: YnmResponse | null } | null): void {
+  ynmPublicCache = entry;
+}
+
+export function _getYnmPublicCacheForTest(): { at: number; dateKey: string; data: YnmResponse | null } | null {
+  return ynmPublicCache;
+}
+
+/** Public RPC: fetches today's published Nairobi-scheduled collections for Home -> Your Next Move. */
+export async function fetchYourNextMoveRpc(force = false): Promise<YnmResponse | null> {
   if (!isSupabaseConfigured || !supabase) return null;
+  const todayKey = nairobiTodayIso();
+  if (
+    !force &&
+    ynmPublicCache &&
+    ynmPublicCache.dateKey === todayKey &&
+    Date.now() - ynmPublicCache.at < YNM_PUBLIC_CACHE_TTL_MS
+  ) {
+    return filterPublicYnmResponse(ynmPublicCache.data);
+  }
   const { data, error } = await supabase.rpc('get_your_next_move');
   if (error) {
     console.warn('get_your_next_move failed:', error.message);
     return null;
   }
-  return normalizeYnmResponse(data);
+  const normalized = normalizeYnmResponse(data, { allowDraft: false });
+  ynmPublicCache = { at: Date.now(), dateKey: todayKey, data: normalized };
+  return normalized;
+}
+
+function isMissingRpcError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as any).code || '').toUpperCase();
+  const msg = String((err as any).message || '').toLowerCase();
+  return (
+    code === 'PGRST202' ||
+    code === '42883' ||
+    msg.includes('could not find the function') ||
+    (msg.includes('function') && msg.includes('does not exist'))
+  );
 }
 
 async function callYnmAdminRpc<T>(name: string, args?: Record<string, unknown>): Promise<T> {
@@ -295,9 +502,59 @@ export async function adminYnmOverview(): Promise<YnmOverviewResponse> {
   };
 }
 
+export async function adminYnmGetDayStatuses(pWeek: string): Promise<YnmDayPublicationInfo[] | null> {
+  try {
+    const data = await callYnmAdminRpc<any>('admin_ynm_get_day_statuses', { p_week: pWeek });
+    if (!Array.isArray(data?.days)) return null;
+    return data.days
+      .filter((d: any) => Number.isInteger(Number(d?.dow)) && Number(d.dow) >= 1 && Number(d.dow) <= 7)
+      .map((d: any) => ({
+        dow: Number(d.dow),
+        date: String(d.date || addDaysIso(pWeek, Number(d.dow) - 1)),
+        status: normalizeDayStatusValue(d.status) || (d.published ? 'published' : d.is_complete ? 'draft' : 'incomplete'),
+        published: Boolean(d.published ?? d.status === 'published'),
+        published_at: d.published_at ? String(d.published_at) : null,
+        collection_count: Number(d.collection_count ?? 0),
+        active_count: Number(d.active_count ?? 0),
+        is_complete: Boolean(d.is_complete),
+        problems: Array.isArray(d.problems) ? d.problems.map(String) : [],
+      }));
+  } catch (err) {
+    if (isMissingRpcError(err)) return null;
+    throw err;
+  }
+}
+
 export async function adminYnmGetWeek(pWeek: string): Promise<YnmWeekData> {
-  const data = await callYnmAdminRpc<any>('admin_ynm_get_week', { p_week: pWeek });
-  return normalizeYnmWeekData(data);
+  const [data, dayStatuses] = await Promise.all([
+    callYnmAdminRpc<any>('admin_ynm_get_week', { p_week: pWeek }),
+    adminYnmGetDayStatuses(pWeek),
+  ]);
+  const normalized = normalizeYnmWeekData(data);
+  if (dayStatuses) {
+    const byDow = new Map(dayStatuses.map((ds) => [ds.dow, ds]));
+    return {
+      ...normalized,
+      day_statuses: dayStatuses,
+      day_publishing_supported: true,
+      days: normalized.days.map((d) => {
+        const meta = byDow.get(d.dow);
+        if (!meta) return d;
+        return {
+          ...d,
+          status: meta.status,
+          is_published: meta.published,
+          published_at: meta.published_at,
+          is_complete: meta.is_complete,
+          problems: meta.problems,
+        };
+      }),
+    };
+  }
+  return {
+    ...normalized,
+    day_publishing_supported: Boolean(normalized.day_statuses),
+  };
 }
 
 export function adminYnmCategories(): Promise<YnmCategoryOption[]> {
@@ -358,7 +615,61 @@ export function adminYnmCopyWeek(params: {
 
 export async function adminYnmPreview(pDate: string): Promise<YnmResponse | null> {
   const data = await callYnmAdminRpc<any>('admin_ynm_preview', { p_date: pDate });
-  return normalizeYnmResponse(data);
+  return normalizeYnmResponse(data, { allowDraft: true });
+}
+
+export async function adminYnmPublishDay(
+  pWeek: string,
+  pDow: number,
+): Promise<{
+  week_start: string;
+  dow: number;
+  date: string;
+  status: 'published';
+  published_at: string | null;
+  warnings: string[];
+}> {
+  if (isoDow(pWeek) !== 1) {
+    throw new Error('Week start must be a Monday (Africa/Nairobi).');
+  }
+  if (!Number.isInteger(pDow) || pDow < 1 || pDow > 7) {
+    throw new Error('Day of week must be between 1 (Monday) and 7 (Sunday).');
+  }
+  const res = await callYnmAdminRpc<any>('admin_ynm_publish_day', { p_week: pWeek, p_dow: pDow });
+  emitYourNextMoveUpdated({ weekStart: pWeek, dow: pDow });
+  return {
+    week_start: String(res?.week_start || pWeek),
+    dow: Number(res?.dow ?? pDow),
+    date: String(res?.date || addDaysIso(pWeek, pDow - 1)),
+    status: 'published',
+    published_at: res?.published_at ? String(res.published_at) : null,
+    warnings: Array.isArray(res?.warnings) ? res.warnings.map(String) : [],
+  };
+}
+
+export async function adminYnmUnpublishDay(
+  pWeek: string,
+  pDow: number,
+): Promise<{
+  week_start: string;
+  dow: number;
+  date: string;
+  status: 'draft';
+}> {
+  if (isoDow(pWeek) !== 1) {
+    throw new Error('Week start must be a Monday (Africa/Nairobi).');
+  }
+  if (!Number.isInteger(pDow) || pDow < 1 || pDow > 7) {
+    throw new Error('Day of week must be between 1 (Monday) and 7 (Sunday).');
+  }
+  const res = await callYnmAdminRpc<any>('admin_ynm_unpublish_day', { p_week: pWeek, p_dow: pDow });
+  emitYourNextMoveUpdated({ weekStart: pWeek, dow: pDow });
+  return {
+    week_start: String(res?.week_start || pWeek),
+    dow: Number(res?.dow ?? pDow),
+    date: String(res?.date || addDaysIso(pWeek, pDow - 1)),
+    status: 'draft',
+  };
 }
 
 export async function adminYnmPublishWeek(pWeek: string): Promise<{
@@ -366,7 +677,14 @@ export async function adminYnmPublishWeek(pWeek: string): Promise<{
   status: string;
   warnings: string[];
 }> {
-  const res = await callYnmAdminRpc<any>('admin_ynm_publish_week', { p_week: pWeek });
+  let res: any;
+  try {
+    res = await callYnmAdminRpc<any>('admin_ynm_publish_week_atomic', { p_week: pWeek });
+  } catch (err) {
+    if (!isMissingRpcError(err)) throw err;
+    res = await callYnmAdminRpc<any>('admin_ynm_publish_week', { p_week: pWeek });
+  }
+  emitYourNextMoveUpdated({ weekStart: pWeek });
   return {
     week_start: String(res?.week_start || pWeek),
     status: String(res?.status || 'published'),
@@ -374,6 +692,12 @@ export async function adminYnmPublishWeek(pWeek: string): Promise<{
   };
 }
 
-export function adminYnmUnpublishWeek(pWeek: string): Promise<void> {
-  return callYnmAdminRpc<void>('admin_ynm_unpublish_week', { p_week: pWeek });
+export async function adminYnmUnpublishWeek(pWeek: string): Promise<void> {
+  try {
+    await callYnmAdminRpc<any>('admin_ynm_unpublish_week_atomic', { p_week: pWeek });
+  } catch (err) {
+    if (!isMissingRpcError(err)) throw err;
+    await callYnmAdminRpc<void>('admin_ynm_unpublish_week', { p_week: pWeek });
+  }
+  emitYourNextMoveUpdated({ weekStart: pWeek });
 }

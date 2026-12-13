@@ -785,6 +785,341 @@ export function computeAutoEventRankings(
 }
 
 /* ------------------------------------------------------------------ */
+/* 3b. Complete Manual Selection Catalogue (separate from Auto Pool)  */
+/* ------------------------------------------------------------------ */
+
+export interface ManualCatalogItem {
+  item_id: string;
+  title: string;
+  image: string;
+  subtitle: string;
+  category: string;
+  location: string;
+  meta?: string;
+  badge?: string;
+  searchText: string;
+  auto_rank: number | null;
+  auto_score: number | null;
+  reason: string;
+  item_snapshot: RankingItemSnapshot;
+}
+
+export interface ManualCatalogFilterResult {
+  selectedItems: ManualCatalogItem[];
+  availableItems: ManualCatalogItem[];
+  pageItems: ManualCatalogItem[];
+  totalCatalog: number;
+  totalSelected: number;
+  totalAvailable: number;
+  totalMatching: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
+function buildSearchText(parts: Array<unknown>): string {
+  return parts
+    .flatMap((p) => (Array.isArray(p) ? p : [p]))
+    .map((v) => String(v ?? '').trim().toLowerCase())
+    .filter(Boolean)
+    .join(' ');
+}
+
+function firstDisplayImage(primary: unknown, gallery?: unknown[]): string {
+  if (typeof primary === 'string' && primary.trim()) return primary.trim();
+  if (Array.isArray(gallery)) {
+    for (const img of gallery) {
+      if (typeof img === 'string' && img.trim()) return img.trim();
+    }
+  }
+  return '';
+}
+
+/**
+ * Builds the complete manual selection catalogue for a ranking scope directly from
+ * the full source arrays (all spots, all eligible upcoming events, all movies).
+ * Never truncates candidates and never drops items based on automatic ranking limits.
+ */
+export function buildManualSelectionCatalog(params: {
+  scopeType: RankingScopeType;
+  scopeKey: string;
+  spots?: SpotItem[];
+  events?: EventItem[];
+  movies?: CinemaMovie[];
+  autoItems?: AutoRankedItem[];
+  now?: Date;
+}): ManualCatalogItem[] {
+  const { scopeType, scopeKey, spots = [], events = [], movies = [], autoItems = [], now = new Date() } = params;
+  const autoById = new Map<string, AutoRankedItem>();
+  for (const a of autoItems) {
+    if (a?.item_id && !autoById.has(a.item_id)) autoById.set(a.item_id, a);
+  }
+
+  const out: ManualCatalogItem[] = [];
+
+  if (scopeType === 'spots') {
+    const normKey = normalizeScopeKey('spots', scopeKey);
+    const seen = new Set<string>();
+
+    for (const sp of spots) {
+      const title = String(sp?.title || '').trim();
+      const id = cleanSpotKey(sp?.id);
+      if (!title || !id || seen.has(id)) continue;
+      if (normKey !== 'all' && !spotInCategory(sp, normKey)) continue;
+      seen.add(id);
+
+      const extraCats = Array.isArray((sp as any).extra_categories)
+        ? ((sp as any).extra_categories as unknown[]).map((c) => String(c || '').trim()).filter(Boolean)
+        : [];
+      const neighborhood = String(sp.neighborhood || '').trim();
+      const address = String(sp.address || '').trim();
+      const locationParts = [neighborhood, address].filter(Boolean);
+      const location = locationParts.join(' · ');
+      const subtitle = [neighborhood, address.split(',')[0]?.trim()].filter(Boolean).join(' · ') || 'Nairobi';
+      const category = String(sp.category || 'Spot').trim();
+      const image = firstDisplayImage(sp.img, sp.images);
+      const auto = autoById.get(id);
+      const rating = Number((sp as any).baseRating ?? sp.rating ?? 0) || 0;
+      const meta = rating > 0 ? `${rating.toFixed(1)}★` : undefined;
+
+      out.push({
+        item_id: id,
+        title,
+        image,
+        subtitle,
+        category,
+        location,
+        ...(meta ? { meta } : {}),
+        ...(!image ? { badge: 'No photo' } : {}),
+        searchText: buildSearchText([
+          title,
+          category,
+          extraCats,
+          neighborhood,
+          address,
+          (sp as any).location,
+          (sp as any).area,
+          (sp as any).tags,
+          auto?.reason,
+        ]),
+        auto_rank: auto?.auto_rank ?? null,
+        auto_score: auto?.auto_score ?? null,
+        reason: auto?.reason || (extraCats.length ? extraCats.join(', ') : category),
+        item_snapshot: {
+          title,
+          image,
+          subtitle,
+          category,
+          ...(meta ? { meta } : {}),
+        },
+      });
+    }
+  } else if (scopeType === 'events') {
+    const seen = new Set<string>();
+
+    for (const e of events) {
+      const title = String(e?.title || '').trim();
+      const id = String(e?.id || '').trim();
+      if (!title || !id || seen.has(id)) continue;
+      if (!isUpcoming(e, now)) continue;
+      seen.add(id);
+
+      const category = String(e.category || 'Events').trim();
+      const categories = Array.isArray(e.categories) ? e.categories : [];
+      const location = [e.location, e.address].map((v) => String(v || '').trim()).filter(Boolean).join(' · ');
+      const subtitle = [e.date, e.location].map((v) => String(v || '').trim()).filter(Boolean).join(' · ') || 'Nairobi';
+      const image = firstDisplayImage(e.img, e.images);
+      const auto = autoById.get(id);
+      const minPrice = getEventMinPrice(e);
+      const meta = minPrice != null ? (minPrice === 0 ? 'Free' : `From ${e.currency || 'KES'} ${minPrice}`) : undefined;
+
+      out.push({
+        item_id: id,
+        title,
+        image,
+        subtitle,
+        category,
+        location,
+        ...(meta ? { meta } : {}),
+        ...(e.tags?.includes('rada-featured') ? { badge: 'Featured' } : {}),
+        searchText: buildSearchText([
+          title,
+          category,
+          categories,
+          e.genre,
+          e.location,
+          e.address,
+          e.host,
+          e.date,
+          e.tags,
+          auto?.reason,
+        ]),
+        auto_rank: auto?.auto_rank ?? null,
+        auto_score: auto?.auto_score ?? null,
+        reason: auto?.reason || 'Upcoming event',
+        item_snapshot: {
+          title,
+          image,
+          subtitle,
+          category,
+          ...(meta ? { meta } : {}),
+        },
+      });
+    }
+  } else {
+    // Movies: include ALL available movies (both now showing and coming soon), grouped by title key.
+    const buckets = new Map<string, CinemaMovie[]>();
+    for (const m of movies) {
+      const title = cleanMovieTitle(m?.title || '');
+      if (!title) continue;
+      const key = titleKey(title) || String(m.id || '').trim();
+      if (!key) continue;
+      (buckets.get(key) ?? buckets.set(key, []).get(key)!).push(m);
+    }
+
+    for (const [key, group] of buckets.entries()) {
+      const title = cleanMovieTitle([...group].sort((a, b) => a.title.length - b.title.length)[0].title);
+      const venues = new Set<string>();
+      const formats = new Set<string>();
+      const genres = new Set<string>();
+      let image = '';
+      let isComingSoonOnly = group.every((g) => g.status === 'coming_soon');
+
+      for (const g of group) {
+        if (!image) image = firstDisplayImage(g.img);
+        if (g.genre && g.genre.trim()) genres.add(g.genre.trim());
+        if (g.format && g.format.trim()) formats.add(g.format.trim().toUpperCase());
+        if (g.locationName && g.locationName.trim()) venues.add(g.locationName.trim());
+        for (const v of g.venues || []) {
+          if (v?.venue && v.venue.trim()) venues.add(v.venue.trim());
+          if ((v as any)?.location && String((v as any).location).trim()) venues.add(String((v as any).location).trim());
+        }
+        for (const s of g.showtimes || []) {
+          if (s?.venue && s.venue.trim()) venues.add(s.venue.trim());
+          if (s?.format && s.format.trim()) formats.add(s.format.trim().toUpperCase());
+        }
+      }
+
+      const venueList = Array.from(venues);
+      const genreLabel = Array.from(genres).join(', ') || 'Cinema';
+      const subtitle = [genreLabel, venueList.length ? `${venueList.length} cinema${venueList.length === 1 ? '' : 's'}` : '']
+        .filter(Boolean)
+        .join(' · ');
+      const auto = autoById.get(key);
+      const meta = venueList.length > 0 ? `${venueList.length} cinema${venueList.length === 1 ? '' : 's'}` : undefined;
+
+      out.push({
+        item_id: key,
+        title,
+        image,
+        subtitle,
+        category: 'Movies',
+        location: venueList.join(' · '),
+        ...(meta ? { meta } : {}),
+        ...(isComingSoonOnly ? { badge: 'Coming soon' } : {}),
+        searchText: buildSearchText([
+          title,
+          'movies',
+          'cinema',
+          genreLabel,
+          Array.from(formats),
+          venueList,
+          isComingSoonOnly ? 'coming soon' : 'now showing',
+          auto?.reason,
+        ]),
+        auto_rank: auto?.auto_rank ?? null,
+        auto_score: auto?.auto_score ?? null,
+        reason: auto?.reason || (isComingSoonOnly ? 'Coming soon' : 'Available movie'),
+        item_snapshot: {
+          title,
+          image,
+          subtitle,
+          category: 'Movies',
+          ...(meta ? { meta } : {}),
+        },
+      });
+    }
+  }
+
+  return out.sort((a, b) => a.title.localeCompare(b.title) || a.item_id.localeCompare(b.item_id));
+}
+
+/**
+ * Filters and paginates the complete manual catalogue.
+ * Already-selected items are separated into `selectedItems` and excluded from `availableItems`
+ * without hiding any unrelated catalogue entries.
+ */
+export function filterManualCatalog(params: {
+  catalog: ManualCatalogItem[];
+  query?: string;
+  selectedIds?: Iterable<string>;
+  page?: number;
+  pageSize?: number;
+}): ManualCatalogFilterResult {
+  const { catalog, query = '', selectedIds = [], page = 1, pageSize = 30 } = params;
+  const selectedSet = new Set<string>();
+  for (const id of selectedIds) {
+    const clean = String(id || '').trim();
+    if (clean) selectedSet.add(clean);
+  }
+
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const selectedItems: ManualCatalogItem[] = [];
+  const availableUnfiltered: ManualCatalogItem[] = [];
+  const availableMatching: ManualCatalogItem[] = [];
+
+  for (const item of catalog) {
+    if (selectedSet.has(item.item_id)) {
+      selectedItems.push(item);
+      continue;
+    }
+    availableUnfiltered.push(item);
+    if (tokens.length === 0 || tokens.every((tok) => item.searchText.includes(tok))) {
+      availableMatching.push(item);
+    }
+  }
+
+  const safePageSize = Math.max(1, Math.floor(pageSize));
+  const totalPages = Math.max(1, Math.ceil(availableMatching.length / safePageSize));
+  const safePage = Math.max(1, Math.min(totalPages, Math.floor(page)));
+  const start = (safePage - 1) * safePageSize;
+  const pageItems = availableMatching.slice(start, start + safePageSize);
+
+  return {
+    selectedItems,
+    availableItems: availableMatching,
+    pageItems,
+    totalCatalog: catalog.length,
+    totalSelected: selectedItems.length,
+    totalAvailable: availableUnfiltered.length,
+    totalMatching: availableMatching.length,
+    page: safePage,
+    pageSize: safePageSize,
+    totalPages,
+    hasMore: safePage < totalPages,
+  };
+}
+
+export function manualCatalogItemToEntry(item: ManualCatalogItem, position: number): RankingEntry {
+  return {
+    item_id: item.item_id,
+    position,
+    source: 'manual',
+    is_pinned: false,
+    auto_rank: item.auto_rank,
+    auto_score: item.auto_score,
+    reason: item.reason || 'Manually selected',
+    item_snapshot: item.item_snapshot,
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* 4. Hybrid merge: Editorial overrides preserve auto baseline        */
 /* ------------------------------------------------------------------ */
 
