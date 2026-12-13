@@ -1445,9 +1445,43 @@ export function withEventPoster(event: EventItem): EventItem {
   return { ...event, img: fallback, images: [fallback] };
 }
 
+const CORE_EVENT_MATCHERS: Record<string, RegExp> = {
+  'rada-featured-solfest-2026': CORE_MATCHERS[4],
+  'rada-featured-kodong-all-hands-2026': CORE_MATCHERS[5],
+  'rada-featured-detty-dezemba-2026': CORE_MATCHERS[6],
+};
+const FEATURED_EVENT_MATCHERS = new Map<string, RegExp>([
+  ...Object.entries(CORE_EVENT_MATCHERS),
+  ...EXTRA_EVENTS.map((x): [string, RegExp] => [x.id, x.match]),
+]);
+
+function extractLivePoster(event: EventItem): { img: string; images: string[] } | null {
+  const rawImg = typeof event.img === 'string' ? event.img.trim() : '';
+  const rawImages = Array.isArray(event.images)
+    ? event.images.map(url => (typeof url === 'string' ? url.trim() : '')).filter(Boolean)
+    : [];
+  const img = rawImg || rawImages[0] || '';
+  if (!img) return null;
+  const images = rawImages.length ? Array.from(new Set([img, ...rawImages])) : [img];
+  return { img, images };
+}
+
 export function mergeFeaturedEvents(liveEvents: EventItem[]): EventItem[] {
+  const mergedFeatured = FEATURED_EVENTS.map(featuredEvent => {
+    const matcher = FEATURED_EVENT_MATCHERS.get(String(featuredEvent.id));
+    if (!matcher) return featuredEvent;
+    for (const live of liveEvents) {
+      if (!matcher.test(live.title)) continue;
+      const poster = extractLivePoster(live);
+      if (poster) {
+        return { ...featuredEvent, img: poster.img, images: poster.images };
+      }
+    }
+    return featuredEvent;
+  });
+
   const remaining = liveEvents
     .filter(event => !FEATURED_MATCHERS.some(pattern => pattern.test(event.title)) && !/sol\s*fest/i.test(event.title))
     .map(withEventPoster);
-  return [...FEATURED_EVENTS, ...remaining];
+  return [...mergedFeatured, ...remaining];
 }
