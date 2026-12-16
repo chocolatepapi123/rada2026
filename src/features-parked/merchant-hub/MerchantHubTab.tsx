@@ -1,5 +1,3 @@
-import { getDemoPersona } from '../../lib/demoMode';
-import { demoMerchantInsights } from '../../lib/demoPersonas';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useMySubscriptions } from '../../lib/subscriptions';
 import { TeamPanel, TeamInvitesCard } from './TeamPanel';
@@ -483,12 +481,6 @@ export const SpotInsightsAnalytics: React.FC<SpotInsightsAnalyticsProps> = ({
 
   const fetchAnalytics = useCallback(async (manual = false) => {
     if (manual) setIsRefreshing(true);
-
-    if (getDemoPersona() === 'merchant') {
-      setData(demoMerchantInsights() as MerchantAnalyticsData);
-      setIsRefreshing(false);
-      return;
-    }
 
     try {
       const effectiveUid = 

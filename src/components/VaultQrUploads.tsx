@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { QrCode, Plus, X, Trash2, Film, Ticket, Upload, Loader2, Calendar as CalendarIcon, MapPin } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { isStagingEnv, StagingSafetyError } from '../lib/appEnv';
 import type { ToastOptions } from './Toast.tsx';
 import { RadaDatePicker } from './RadaPickers.tsx';
 import { isSupportedImageFile } from '../utils/mediaUtils';
@@ -111,6 +112,7 @@ export const VaultQrUploads: React.FC<Props> = ({ showToast }) => {
   };
 
   const save = async () => {
+    if (isStagingEnv()) { notify(new StagingSafetyError('vault-qr upload').message, 'error'); return; }
     if (!supabase || !userId) { notify('Sign in to save tickets to your Vault.', 'error'); return; }
     if (!file) { notify('Choose the QR image first.', 'error'); return; }
     if (!title.trim()) { notify(tab === 'cinema' ? 'Add the movie name.' : 'Add the event name.', 'error'); return; }
@@ -143,6 +145,7 @@ export const VaultQrUploads: React.FC<Props> = ({ showToast }) => {
   };
 
   const remove = async (row: QrRow) => {
+    if (isStagingEnv()) { notify(new StagingSafetyError('vault-qr delete').message, 'error'); return; }
     if (!supabase) return;
     if (!window.confirm(`Remove "${row.title}" from your Vault?`)) return;
     await supabase.storage.from(BUCKET).remove([row.image_path]);

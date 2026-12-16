@@ -10,7 +10,6 @@ import {
   isChatHiddenLocally,
 } from '../src/lib/chatActions.ts';
 import { initialOffers } from '../src/data/initialData.ts';
-import { demoMerchantOffers } from '../src/lib/demoPersonas.ts';
 import type { ChatConversation, ChatMessage } from '../src/types.ts';
 
 test('canEditMessage enforces 10-minute window and own plain text only', () => {
@@ -97,10 +96,4 @@ test('isChatHiddenLocally hides deleted chats until a newer message arrives', ()
 
 test('initialOffers contains no hardcoded or demo offers', () => {
   assert.equal(initialOffers.length, 0);
-
-  const demoOffers = demoMerchantOffers();
-  assert.ok(demoOffers.length > 0);
-  for (const offer of demoOffers) {
-    assert.equal(offer.claimCode, undefined, `Demo offer ${offer.id} should not have claimCode`);
-  }
 });

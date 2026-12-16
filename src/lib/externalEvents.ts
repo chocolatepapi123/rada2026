@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase, isSupabaseConfigured } from './supabase';
 import type { EventItem } from '../types.ts';
 import { mapExternalRow, isUpcoming, eventMatchesCategory, type ExternalEventRow } from '../utils/eventUtils.ts';
-import { FEATURED_EVENTS, mergeFeaturedEvents } from './featuredEvents.ts';
+import { mergeFeaturedEvents } from './featuredEvents.ts';
 
 /** Kenyan listings only. */
 export const ONLY_KENYA = true;
@@ -101,12 +101,8 @@ export function useEventCategories() {
  */
 export async function fetchExternalEvents(opts?: { categorySlug?: string | null }): Promise<EventItem[] | null> {
   const categorySlug = opts?.categorySlug && opts.categorySlug !== 'all' ? opts.categorySlug.trim() : null;
-  const featuredForFilter = (now: Date) =>
-    FEATURED_EVENTS.filter(
-      (event) => isUpcoming(event, now) && (!categorySlug || eventMatchesCategory(event, categorySlug)),
-    );
 
-  if (!isSupabaseConfigured || !supabase) return featuredForFilter(new Date());
+  if (!isSupabaseConfigured || !supabase) return null;
   const now = new Date();
   try {
     const cutoff = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
@@ -121,7 +117,7 @@ export async function fetchExternalEvents(opts?: { categorySlug?: string | null 
     const { data, error } = await q;
     if (error) {
       console.warn('external_events load failed:', error.message);
-      return featuredForFilter(now);
+      return null;
     }
     const live = ((data || []) as unknown as ExternalEventRow[])
       .map(mapExternalRow)
@@ -132,6 +128,6 @@ export async function fetchExternalEvents(opts?: { categorySlug?: string | null 
     return merged;
   } catch (error) {
     console.warn('external_events load error:', error);
-    return featuredForFilter(new Date());
+    return null;
   }
 }

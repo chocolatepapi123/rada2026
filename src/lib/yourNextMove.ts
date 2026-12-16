@@ -1,5 +1,13 @@
 import { supabase, isSupabaseConfigured } from './supabase.ts';
 import { parseExtraCategories } from './spotCategories.ts';
+import { isStagingEnv, makeStagingId } from './appEnv.ts';
+import {
+  getStagingDocumentSync,
+  overlayYnmCollections,
+  stageDeleteRecord,
+  stageSetYnmDayState,
+  stageUpsertRecord,
+} from './stagingStore.ts';
 
 export interface YnmSpotSummary {
   id: string;
@@ -442,6 +450,20 @@ export async function fetchYourNextMoveRpc(force = false): Promise<YnmResponse |
   }
   const normalized = normalizeYnmResponse(data, { allowDraft: false });
   ynmPublicCache = { at: Date.now(), dateKey: todayKey, data: normalized };
+  if (isStagingEnv() && normalized) {
+    const doc = getStagingDocumentSync();
+    const dow = isoDow(todayKey);
+    const weekStart = addDaysIso(todayKey, -(dow - 1));
+    const dayState = doc?.ynmDayStates?.[`${weekStart}:${dow}`];
+    if (dayState?.status === 'published') {
+      const merged = overlayYnmCollections(normalized.collections as any[], doc, weekStart, dow)
+        .filter((c: any) => c.is_active !== false);
+      return { ...normalized, collections: merged as any };
+    }
+    if (dayState?.status === 'draft') {
+      return { ...normalized, collections: [] };
+    }
+  }
   return normalized;
 }
 
@@ -531,9 +553,45 @@ export async function adminYnmGetWeek(pWeek: string): Promise<YnmWeekData> {
     adminYnmGetDayStatuses(pWeek),
   ]);
   const normalized = normalizeYnmWeekData(data);
+  const applyStagingOverlay = (base: YnmWeekData): YnmWeekData => {
+    if (!isStagingEnv()) return base;
+    const doc = getStagingDocumentSync();
+    const days = base.days.map((d) => {
+      const mergedCols = overlayYnmCollections(d.collections as any[], doc, pWeek, d.dow) as YnmAdminCollection[];
+      const st = doc?.ynmDayStates?.[`${pWeek}:${d.dow}`];
+      const isPublished = st ? st.status === 'published' : Boolean(d.is_published);
+      const isComplete = mergedCols.filter((c) => c.is_active !== false).length >= 5;
+      return {
+        ...d,
+        collections: mergedCols,
+        status: (isPublished ? 'published' : isComplete ? 'draft' : 'incomplete') as YnmDayStatus,
+        is_published: isPublished,
+        published_at: st?.publishedAt ?? d.published_at ?? null,
+        is_complete: isComplete,
+      };
+    });
+    const nextDayStatuses: YnmDayPublicationInfo[] = days.map((d) => ({
+      dow: d.dow,
+      date: addDaysIso(pWeek, d.dow - 1),
+      status: (d.status || (d.is_published ? 'published' : d.is_complete ? 'draft' : 'incomplete')) as YnmDayStatus,
+      published: Boolean(d.is_published),
+      published_at: d.published_at || null,
+      collection_count: d.collections.length,
+      active_count: d.collections.filter((c) => c.is_active !== false).length,
+      is_complete: Boolean(d.is_complete),
+      problems: d.problems || [],
+    }));
+    return {
+      ...base,
+      day_publishing_supported: true,
+      day_statuses: nextDayStatuses,
+      days,
+    };
+  };
+
   if (dayStatuses) {
     const byDow = new Map(dayStatuses.map((ds) => [ds.dow, ds]));
-    return {
+    return applyStagingOverlay({
       ...normalized,
       day_statuses: dayStatuses,
       day_publishing_supported: true,
@@ -549,12 +607,12 @@ export async function adminYnmGetWeek(pWeek: string): Promise<YnmWeekData> {
           problems: meta.problems,
         };
       }),
-    };
+    });
   }
-  return {
+  return applyStagingOverlay({
     ...normalized,
     day_publishing_supported: Boolean(normalized.day_statuses),
-  };
+  });
 }
 
 export function adminYnmCategories(): Promise<YnmCategoryOption[]> {
@@ -573,7 +631,7 @@ export function adminYnmSearchSpots(params: {
   });
 }
 
-export function adminYnmUpsertCollection(params: {
+export async function adminYnmUpsertCollection(params: {
   p_id: string | null;
   p_week: string;
   p_dow: number;
@@ -587,29 +645,80 @@ export function adminYnmUpsertCollection(params: {
   p_max_spots: number;
   p_spot_ids: string[];
 }): Promise<string> {
+  if (isStagingEnv()) {
+    const id = params.p_id || makeStagingId('ynmCollections', params.p_title);
+    const colRecord = {
+      id,
+      week_start: params.p_week,
+      dow: params.p_dow,
+      position: params.p_position,
+      title: params.p_title,
+      description: params.p_description,
+      categories: params.p_categories,
+      cover_image: params.p_cover_image ?? null,
+      is_active: params.p_is_active,
+      auto_fill: params.p_auto_fill,
+      max_spots: params.p_max_spots,
+      manual_spots: (params.p_spot_ids || []).map((sid) => ({ id: sid, name: sid, category: '', thumbnail: '', active: true })),
+    };
+    await stageUpsertRecord('ynmCollections', colRecord, { isNew: !params.p_id });
+    emitYourNextMoveUpdated({ weekStart: params.p_week, dow: params.p_dow });
+    return id;
+  }
   return callYnmAdminRpc<string>('admin_ynm_upsert_collection', {
     ...params,
     p_cover_image: params.p_cover_image ?? null,
   });
 }
 
-export function adminYnmDeleteCollection(pId: string): Promise<void> {
+export async function adminYnmDeleteCollection(pId: string): Promise<void> {
+  if (isStagingEnv()) {
+    await stageDeleteRecord('ynmCollections', pId, { note: 'Deleted YNM collection in staging only' });
+    emitYourNextMoveUpdated();
+    return;
+  }
   return callYnmAdminRpc<void>('admin_ynm_delete_collection', { p_id: pId });
 }
 
-export function adminYnmReorderDay(params: {
+export async function adminYnmReorderDay(params: {
   p_week: string;
   p_dow: number;
   p_ids: string[];
 }): Promise<void> {
+  if (isStagingEnv()) {
+    const doc = getStagingDocumentSync();
+    for (let i = 0; i < params.p_ids.length; i++) {
+      const id = params.p_ids[i];
+      const existing = doc?.ynmCollections?.[id]?.data || { id, week_start: params.p_week, dow: params.p_dow };
+      await stageUpsertRecord('ynmCollections', { ...existing, id, week_start: params.p_week, dow: params.p_dow, position: i + 1 }, { isNew: false });
+    }
+    emitYourNextMoveUpdated({ weekStart: params.p_week, dow: params.p_dow });
+    return;
+  }
   return callYnmAdminRpc<void>('admin_ynm_reorder_day', params);
 }
 
-export function adminYnmCopyWeek(params: {
+export async function adminYnmCopyWeek(params: {
   p_from: string;
   p_to: string;
   p_overwrite: boolean;
 }): Promise<any> {
+  if (isStagingEnv()) {
+    const src = await adminYnmGetWeek(params.p_from);
+    for (const day of src.days) {
+      for (const col of day.collections) {
+        const id = makeStagingId('ynmCollections', col.title);
+        await stageUpsertRecord(
+          'ynmCollections',
+          { ...col, id, week_start: params.p_to, dow: day.dow },
+          { isNew: true, note: `Copied from ${params.p_from} in staging` }
+        );
+      }
+      await stageSetYnmDayState(params.p_to, day.dow, 'draft');
+    }
+    emitYourNextMoveUpdated({ weekStart: params.p_to });
+    return { copied: true, staging: true };
+  }
   return callYnmAdminRpc<any>('admin_ynm_copy_week', params);
 }
 
@@ -634,6 +743,18 @@ export async function adminYnmPublishDay(
   }
   if (!Number.isInteger(pDow) || pDow < 1 || pDow > 7) {
     throw new Error('Day of week must be between 1 (Monday) and 7 (Sunday).');
+  }
+  if (isStagingEnv()) {
+    const state = await stageSetYnmDayState(pWeek, pDow, 'published');
+    emitYourNextMoveUpdated({ weekStart: pWeek, dow: pDow });
+    return {
+      week_start: state.weekStart,
+      dow: state.dow,
+      date: addDaysIso(pWeek, pDow - 1),
+      status: 'published',
+      published_at: state.publishedAt || null,
+      warnings: ['Stage published only — NOT published to live RADAA.'],
+    };
   }
   const res = await callYnmAdminRpc<any>('admin_ynm_publish_day', { p_week: pWeek, p_dow: pDow });
   emitYourNextMoveUpdated({ weekStart: pWeek, dow: pDow });
@@ -662,6 +783,16 @@ export async function adminYnmUnpublishDay(
   if (!Number.isInteger(pDow) || pDow < 1 || pDow > 7) {
     throw new Error('Day of week must be between 1 (Monday) and 7 (Sunday).');
   }
+  if (isStagingEnv()) {
+    const state = await stageSetYnmDayState(pWeek, pDow, 'draft');
+    emitYourNextMoveUpdated({ weekStart: pWeek, dow: pDow });
+    return {
+      week_start: state.weekStart,
+      dow: state.dow,
+      date: addDaysIso(pWeek, pDow - 1),
+      status: 'draft',
+    };
+  }
   const res = await callYnmAdminRpc<any>('admin_ynm_unpublish_day', { p_week: pWeek, p_dow: pDow });
   emitYourNextMoveUpdated({ weekStart: pWeek, dow: pDow });
   return {
@@ -677,6 +808,17 @@ export async function adminYnmPublishWeek(pWeek: string): Promise<{
   status: string;
   warnings: string[];
 }> {
+  if (isStagingEnv()) {
+    for (let dow = 1; dow <= 7; dow++) {
+      await stageSetYnmDayState(pWeek, dow, 'published');
+    }
+    emitYourNextMoveUpdated({ weekStart: pWeek });
+    return {
+      week_start: pWeek,
+      status: 'published',
+      warnings: ['Stage published only — NOT published to live RADAA.'],
+    };
+  }
   let res: any;
   try {
     res = await callYnmAdminRpc<any>('admin_ynm_publish_week_atomic', { p_week: pWeek });
@@ -693,6 +835,13 @@ export async function adminYnmPublishWeek(pWeek: string): Promise<{
 }
 
 export async function adminYnmUnpublishWeek(pWeek: string): Promise<void> {
+  if (isStagingEnv()) {
+    for (let dow = 1; dow <= 7; dow++) {
+      await stageSetYnmDayState(pWeek, dow, 'draft');
+    }
+    emitYourNextMoveUpdated({ weekStart: pWeek });
+    return;
+  }
   try {
     await callYnmAdminRpc<any>('admin_ynm_unpublish_week_atomic', { p_week: pWeek });
   } catch (err) {

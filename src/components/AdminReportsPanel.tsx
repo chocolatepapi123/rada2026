@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { isStagingEnv, StagingSafetyError } from '../lib/appEnv';
 import { setUserSuspension } from '../lib/cloudSync';
 import { REPORT_REASONS } from '../lib/safety';
 import {
@@ -190,6 +191,7 @@ export const AdminReportsPanel: React.FC<AdminReportsPanelProps> = ({
   }, [load, loadModeration, canModerate]);
 
   async function setStatus(r: ReportRow, status: Status) {
+    if (isStagingEnv()) return toast(new StagingSafetyError('update user_reports').message, { type: 'error' });
     setBusyId(r.id);
     const { error } = await supabase
       .from('user_reports')

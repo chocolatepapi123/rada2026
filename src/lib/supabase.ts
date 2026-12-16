@@ -11,7 +11,7 @@ export const supabaseUrl = import.meta.env?.VITE_SUPABASE_URL || 'https://placeh
 export const supabaseAnonKey = import.meta.env?.VITE_SUPABASE_ANON_KEY || 'placeholder-anon-key';
 
 if (!isSupabaseConfigured) {
-  console.info('[RADA] Supabase environment variables not configured. Operating in offline/local mock mode.');
+  console.info('[RADA] Supabase environment variables not configured. Backend features are unavailable.');
 }
 
 // Sessions persist in the browser and refresh automatically, so a user can sign in

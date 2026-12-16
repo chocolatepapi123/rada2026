@@ -25,6 +25,21 @@ import {
   rememberLiveProfile,
   type LiveProfileFetcher,
 } from './profileDirectory';
+import {
+  assertNotStagingProductionWrite,
+  isStagingEnv,
+  makeStagingId,
+  StagingSafetyError,
+} from './appEnv';
+import {
+  getStagingDocumentSync,
+  overlayEvents,
+  overlayOutings,
+  overlaySpots,
+  stageDeleteRecord,
+  stageMediaFile,
+  stageUpsertRecord,
+} from './stagingStore';
 
 
 export type ListingKind = 'spot' | 'event' | 'offer';
@@ -82,6 +97,10 @@ async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
 }
 
 async function uploadDataUrl(dataUrl: string, uid: string): Promise<string> {
+  if (isStagingEnv()) {
+    // Never upload to production Supabase Storage from staging; keep compressed safe data URL in staged payload.
+    return dataUrl;
+  }
   if (!isSupabaseConfigured) return dataUrl;
   try {
     const blob = await dataUrlToBlob(dataUrl);
@@ -263,6 +282,7 @@ export const fetchBusinesses = shareInFlight(fetchBusinessesImpl);
 
 /** Inserts/upserts business into 'rada_businesses' and 'businesses' */
 export async function insertBusiness(biz: BusinessAccount, ownerId: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('insertBusiness').message;
   if (!isSupabaseConfigured) return null;
   let clean: BusinessAccount;
   try {
@@ -326,6 +346,7 @@ export async function insertBusiness(biz: BusinessAccount, ownerId: string): Pro
 }
 
 export async function updateBusiness(biz: BusinessAccount, uid: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('updateBusiness').message;
   if (!isSupabaseConfigured) return null;
   let clean: BusinessAccount;
   try {
@@ -378,6 +399,7 @@ export async function reviewBusiness(
   id: string,
   updates: Partial<BusinessAccount>
 ): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('reviewBusiness').message;
   if (!isSupabaseConfigured) return null;
   const newStatus = updates.verificationStatus || (updates.verified ? 'approved' : 'pending');
   const isApproved = newStatus === 'approved';
@@ -478,6 +500,14 @@ async function fetchListingsImpl(): Promise<CloudListings | null> {
     console.warn('fetchListings rada_listings failed:', err);
   }
 
+  if (isStagingEnv()) {
+    const doc = getStagingDocumentSync();
+    return {
+      spot: overlaySpots(out.spot, doc),
+      event: overlayEvents(out.event, doc),
+      offer: out.offer,
+    };
+  }
   return out;
 }
 export const fetchListings = shareInFlight(fetchListingsImpl);
@@ -571,6 +601,34 @@ export async function upsertListing(
   businessId: string | undefined | null,
   ownerId: string
 ): Promise<string | null> {
+  if (isStagingEnv()) {
+    if (kind === 'offer') {
+      return new StagingSafetyError('upsertListing(offer)').message;
+    }
+    const stagingType = kind === 'spot' ? 'spots' : 'events';
+    const hasId = item?.id !== undefined && item?.id !== null && String(item.id).trim() !== '';
+    const existingDoc = getStagingDocumentSync();
+    const idStr = hasId ? String(item.id) : makeStagingId(stagingType);
+    const alreadyStaged = Boolean(existingDoc?.[stagingType]?.[idStr]);
+    try {
+      await stageUpsertRecord(
+        stagingType,
+        {
+          ...item,
+          id: idStr,
+          merchantId: ownerId || item?.merchantId,
+          businessId: businessId ?? item?.businessId ?? null,
+        },
+        {
+          isNew: !hasId || (!alreadyStaged && idStr.startsWith('stg-')),
+          actor: ownerId || null,
+        }
+      );
+      return null;
+    } catch (e) {
+      return errMsg(e);
+    }
+  }
   if (!isSupabaseConfigured) return null;
   if (!isValidUuid(ownerId)) {
     return 'you must be signed in (valid owner id) to save listings online';
@@ -625,6 +683,19 @@ export async function upsertListing(
 }
 
 export async function deleteListing(kind: ListingKind, id: string | number): Promise<string | null> {
+  if (isStagingEnv()) {
+    if (kind === 'offer') {
+      return new StagingSafetyError('deleteListing(offer)').message;
+    }
+    try {
+      await stageDeleteRecord(kind === 'spot' ? 'spots' : 'events', id, {
+        note: `Deleted ${kind} in staging only`,
+      });
+      return null;
+    } catch (e) {
+      return errMsg(e);
+    }
+  }
   if (!isSupabaseConfigured) return null;
   const { error } = await supabase
     .from('rada_listings')
@@ -714,6 +785,7 @@ async function fetchReviewsImpl(): Promise<Record<string, any[]> | null> {
 export const fetchReviews = shareInFlight(fetchReviewsImpl);
 
 export async function insertReview(spotId: number | string, review: any, userId: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('insertReview').message;
   if (!isSupabaseConfigured) return null;
   let clean: any;
   try {
@@ -762,6 +834,7 @@ export async function insertReview(spotId: number | string, review: any, userId:
 export type { DeleteMyReviewResult };
 
 export async function deleteMyReview(reviewId: string): Promise<DeleteMyReviewResult> {
+  assertNotStagingProductionWrite('deleteMyReview');
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Could not connect to server. Please try again.');
   }
@@ -970,6 +1043,7 @@ export async function fetchStatuses(): Promise<any[] | null> {
 }
 
 export async function insertStatus(post: any, userId: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('insertStatus').message;
   if (!isSupabaseConfigured) return null;
   const { replies, timeAgo: _ta, ...rest } = post;
   let clean: any;
@@ -995,6 +1069,7 @@ export async function insertStatus(post: any, userId: string): Promise<string | 
  *     for delete using (auth.uid() = user_id);
  */
 export async function deleteStatusFromCloud(statusId: string, userId: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('deleteStatusFromCloud').message;
   if (!isSupabaseConfigured) return null;
   const { data, error } = await supabase
     .from('rada_statuses')
@@ -1011,6 +1086,7 @@ export async function deleteStatusFromCloud(statusId: string, userId: string): P
 }
 
 export async function insertStatusReply(statusId: string, reply: any, userId: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('insertStatusReply').message;
   if (!isSupabaseConfigured) return null;
   const { timeAgo: _ta, ...restReply } = reply;
   const rest = { ...restReply, handle: toHandle(restReply.handle), author: toHandle(restReply.handle) };
@@ -1043,6 +1119,7 @@ export async function fetchGoing(uid?: string): Promise<{ counts: Record<string,
 }
 
 export async function setGoing(eventId: number | string, uid: string, going: boolean): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('setGoing').message;
   if (!isSupabaseConfigured) return null;
   if (going) {
     const { error } = await supabase
@@ -1077,6 +1154,7 @@ export async function saveUserData(
   uid: string,
   bundle: Record<string, any>
 ): Promise<{ error: string | null; cleaned: Record<string, any> }> {
+  if (isStagingEnv()) return { error: new StagingSafetyError('saveUserData').message, cleaned: bundle };
   if (!isSupabaseConfigured) return { error: null, cleaned: bundle };
   let cleaned: Record<string, any>;
   try {
@@ -1773,6 +1851,9 @@ function isExplicitDbRejection(
  * profiles.avatar_url. Returns the new URL so the UI can update immediately.
  */
 export async function uploadAvatar(uid: string, file: File): Promise<{ url?: string; error: string | null }> {
+  if (isStagingEnv()) {
+    return { error: new StagingSafetyError('uploadAvatar (production avatars bucket)').message };
+  }
   if (!isCloudImageFile(file)) return { error: 'Please choose a photo or image file.' };
   if (file.size > AVATAR_SOURCE_MAX_BYTES) return { error: 'Image is too large (max 16 MB).' };
 
@@ -1883,6 +1964,14 @@ async function coverBlobFromFile(file: File): Promise<{ blob: Blob; contentType:
  * is needed (the avatar policy already allows writes to your own `<uid>/` folder).
  */
 export async function uploadCoverImage(uid: string, file: File): Promise<{ url?: string; error: string | null }> {
+  if (isStagingEnv()) {
+    try {
+      const staged = await stageMediaFile(file, { actor: uid || null });
+      return { url: staged.url, error: null };
+    } catch (e) {
+      return { error: errMsg(e) };
+    }
+  }
   if (!isCloudImageFile(file)) return { error: 'Please choose a photo or image file.' };
   if (file.size > COVER_MAX_BYTES) return { error: 'Image is too large (max 16 MB).' };
 
@@ -2388,6 +2477,9 @@ export async function fetchOutings(): Promise<OutingPlan[] | null> {
 
     if (!outingsError && outingsData) {
       if (outingsData.length === 0) {
+        if (isStagingEnv()) {
+          return overlayOutings([], getStagingDocumentSync());
+        }
         try { localStorage.setItem(OUTINGS_LOCAL_KEY, JSON.stringify([])); } catch {}
         return [];
       }
@@ -2450,6 +2542,9 @@ export async function fetchOutings(): Promise<OutingPlan[] | null> {
       });
 
       const formatted = await hydrateOutingIdentities(formattedRaw);
+      if (isStagingEnv()) {
+        return overlayOutings(formatted, getStagingDocumentSync());
+      }
       localStorage.setItem(OUTINGS_LOCAL_KEY, JSON.stringify(formatted));
       return formatted;
     }
@@ -2479,6 +2574,20 @@ export class OutingLimitError extends Error {
 export async function createOuting(rawOuting: OutingPlan): Promise<{ error: string | null; data?: OutingPlan; limit?: 'outing_limit' | 'attendee_cap' }> {
   const hostH = toHandle(rawOuting.hostHandle);
   const outing: OutingPlan = { ...rawOuting, hostHandle: hostH, hostName: hostH };
+
+  if (isStagingEnv()) {
+    const stagedId = rawOuting.id && String(rawOuting.id).startsWith('stg-')
+      ? String(rawOuting.id)
+      : makeStagingId('outings');
+    const stagedOuting: OutingPlan = { ...outing, id: stagedId };
+    try {
+      await stageUpsertRecord('outings', stagedOuting, { isNew: true, actor: rawOuting.hostId || null });
+      return { error: null, data: stagedOuting };
+    } catch (err: any) {
+      return { error: err?.message || 'Staging outing save failed.', data: stagedOuting };
+    }
+  }
+
   try {
     const cached = localStorage.getItem(OUTINGS_LOCAL_KEY);
     const list: OutingPlan[] = cached ? JSON.parse(cached) : [];
@@ -2542,6 +2651,9 @@ export async function requestJoinOuting(
   outingId: string,
   rawAttendee: OutingAttendee
 ): Promise<{ error: string | null; attendee?: OutingAttendee }> {
+  if (isStagingEnv()) {
+    return { error: new StagingSafetyError('requestJoinOuting').message };
+  }
   const attH = toHandle(rawAttendee.userHandle);
   const attendee: OutingAttendee = { ...rawAttendee, userHandle: attH, userName: attH };
   const storage = typeof localStorage !== 'undefined' ? localStorage : null;
@@ -2583,6 +2695,9 @@ export async function updateOutingAttendeeStatus(
   attendeeId: string,
   status: 'pending' | 'joined' | 'approved' | 'declined'
 ): Promise<{ error: string | null; status?: string; payBy?: string | null }> {
+  if (isStagingEnv()) {
+    return { error: new StagingSafetyError('updateOutingAttendeeStatus').message };
+  }
   // Update local storage cache
   const storage = typeof localStorage !== 'undefined' ? localStorage : null;
   const previousCachedRaw = writeOptimisticOutingsCache(storage, OUTINGS_LOCAL_KEY, (list) =>
@@ -2624,6 +2739,9 @@ export async function leaveOuting(
   attendeeId: string,
   userId?: string
 ): Promise<{ error: string | null }> {
+  if (isStagingEnv()) {
+    return { error: new StagingSafetyError('leaveOuting').message };
+  }
   try {
     const cached = localStorage.getItem(OUTINGS_LOCAL_KEY);
     if (cached) {
@@ -2707,6 +2825,7 @@ export async function revokeOutingAttendee(
   outingId: string,
   attendeeUserId: string
 ): Promise<any> {
+  assertNotStagingProductionWrite('revokeOutingAttendee');
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Could not connect to server. Please try again.');
   }
@@ -2714,6 +2833,26 @@ export async function revokeOutingAttendee(
 }
 
 export async function updateOuting(params: UpdateOutingRpcParams): Promise<any> {
+  if (isStagingEnv()) {
+    const id = String((params as any).p_outing_id || (params as any).outingId || '');
+    const existing = getStagingDocumentSync()?.outings?.[id]?.data || {};
+    const merged = {
+      ...existing,
+      id,
+      spotId: (params as any).p_spot_id ?? existing.spotId,
+      spotTitle: (params as any).p_spot_title ?? existing.spotTitle,
+      spotAddress: (params as any).p_spot_address ?? existing.spotAddress,
+      spotImage: (params as any).p_spot_image ?? existing.spotImage,
+      spotCategory: (params as any).p_spot_category ?? existing.spotCategory,
+      date: (params as any).p_date ?? existing.date,
+      time: (params as any).p_time ?? existing.time,
+      maxAttendees: (params as any).p_max_attendees ?? existing.maxAttendees,
+      description: (params as any).p_description ?? existing.description,
+      tags: (params as any).p_tags ?? existing.tags,
+    };
+    const saved = await stageUpsertRecord('outings', merged, { isNew: false });
+    return saved.data;
+  }
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Could not connect to server. Please try again.');
   }
@@ -2721,6 +2860,10 @@ export async function updateOuting(params: UpdateOutingRpcParams): Promise<any> 
 }
 
 export async function deleteOuting(outingId: string): Promise<any> {
+  if (isStagingEnv()) {
+    await stageDeleteRecord('outings', outingId, { note: 'Deleted outing in staging only' });
+    return { deleted: true, staging: true };
+  }
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Could not connect to server. Please try again.');
   }
@@ -3045,6 +3188,7 @@ export async function setUserAdminRole(
   role: 'admin' | 'user',
   permissions?: AdminPermissions
 ): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('setUserAdminRole').message;
   const guard = await requireAdmin();
   if (guard.error) return guard.error;
   if (guard.uid === uid && role !== 'admin') {
@@ -3071,6 +3215,7 @@ export async function setUserSuspension(
   suspended: boolean,
   reason?: string
 ): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('setUserSuspension').message;
   const guard = await requireAdmin();
   if (guard.error) return guard.error;
   if (guard.uid === uid) return 'You cannot suspend your own admin account.';
@@ -3100,6 +3245,7 @@ export async function fetchSuspensionState(uid: string): Promise<{ suspended: bo
 
 /** Removes professional (creator/host) status from another user. Does not touch the admin's own auth metadata. */
 export async function revokeCreatorStatus(uid: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('revokeCreatorStatus').message;
   const guard = await requireAdmin();
   if (guard.error) return guard.error;
   return upsertProfileFields(uid, [
@@ -3111,6 +3257,7 @@ export async function revokeCreatorStatus(uid: string): Promise<string | null> {
 
 /** Removes a merchant's verified status (sets the business back to rejected with a note). */
 export async function revokeBusinessStatus(businessId: string, note?: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('revokeBusinessStatus').message;
   const guard = await requireAdmin();
   if (guard.error) return guard.error;
   return reviewBusiness(businessId, {
@@ -3335,7 +3482,7 @@ export async function publishUnclaimedSpot(
   const guard = await requireAdmin();
   if (guard.error || !guard.uid) return { error: guard.error || 'Admin access required.', spot: null };
 
-  const id = Date.now();
+  const id = isStagingEnv() ? makeStagingId('spots', input.title) : Date.now();
   const spot: SpotItem = {
     id,
     title: input.title,
@@ -3406,6 +3553,7 @@ export async function claimUnclaimedSpot(
   businessId: string,
   ownerId: string
 ): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('claimUnclaimedSpot').message;
   if (!isSupabaseConfigured) return null;
   const safeOwner = isValidUuid(ownerId) ? ownerId : toValidUuid(ownerId);
   const safeBiz = isValidUuid(businessId) ? businessId : toValidUuid(businessId);
@@ -3494,6 +3642,7 @@ function writeLocalClaims(list: SpotClaimRequest[]) {
 
 /** Proof documents go to a PRIVATE bucket (only the applicant and admins can read them). */
 async function uploadClaimProofs(docs: string[], uid: string, claimId: string): Promise<string[]> {
+  assertNotStagingProductionWrite('uploadClaimProofs');
   const out: string[] = [];
   let n = 0;
   for (const d of docs || []) {
@@ -3566,6 +3715,7 @@ export async function fetchSpotClaims(): Promise<SpotClaimRequest[]> {
 }
 
 export async function submitSpotClaim(claim: SpotClaimRequest): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('submitSpotClaim').message;
   writeLocalClaims([claim, ...readLocalClaims().filter(c => c.id !== claim.id)]);
   const err = await submitSpotClaimRemote(claim);
   // if the server refused it, don't leave a phantom "pending" claim on this device
@@ -3609,6 +3759,7 @@ export async function reviewSpotClaim(
   rejectionReason?: string,
   reviewedBy = 'admin'
 ): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('reviewSpotClaim').message;
   const now = new Date().toISOString();
   const local = readLocalClaims();
   if (local.some(c => c.id === claimId)) {
@@ -3655,6 +3806,10 @@ export async function reviewSpotClaim(
  * Falls back to a local base64 Data URL if the upload fails or the user is offline.
  */
 async function uploadSpotPhotoFile(file: File, uid: string): Promise<string> {
+  if (isStagingEnv()) {
+    const staged = await stageMediaFile(file, { actor: uid || null });
+    return staged.url;
+  }
   const dataUrl: string = await new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
@@ -3766,6 +3921,16 @@ export async function submitCommunitySpot(
       return { spot: newSpot, error: null };
     }
 
+    // Staging mode: persist ONLY to staging store, never production rada_listings
+    if (isStagingEnv()) {
+      const stagedSpot: SpotItem = {
+        ...newSpot,
+        id: makeStagingId('spots', newSpot.title),
+      };
+      await stageUpsertRecord('spots', stagedSpot, { isNew: true, actor: userId });
+      return { spot: stagedSpot, error: null };
+    }
+
     // 3. Publish for everyone. The listing guard accepts this shape (no business, unclaimed, user uploaded).
     const { error: insErr } = await supabase.from('rada_listings').insert({
       id: listingUuid('spot', newSpot.id),
@@ -3847,6 +4012,16 @@ export async function fetchPendingUserSpots(): Promise<SpotItem[]> {
 export async function approveCommunitySpot(
   spotId: number | string
 ): Promise<{ spot: SpotItem | null; error: string | null }> {
+  if (isStagingEnv()) {
+    const existing = getStagingDocumentSync()?.spots?.[String(spotId)]?.data || { id: spotId };
+    const approved: SpotItem = { ...existing, id: spotId, status: 'approved', is_claimed: false };
+    try {
+      await stageUpsertRecord('spots', approved, { isNew: false, note: 'Approved community spot in staging only' });
+      return { spot: approved, error: null };
+    } catch (e) {
+      return { spot: null, error: errMsg(e) };
+    }
+  }
   const now = new Date().toISOString();
   let approvedSpot: SpotItem | null = null;
 
@@ -3907,6 +4082,14 @@ export async function rejectCommunitySpot(
   spotId: number | string,
   reason?: string
 ): Promise<{ success: boolean; error: string | null }> {
+  if (isStagingEnv()) {
+    try {
+      await stageDeleteRecord('spots', spotId, { note: reason || 'Rejected community spot in staging only' });
+      return { success: true, error: null };
+    } catch (e) {
+      return { success: false, error: errMsg(e) };
+    }
+  }
   const now = new Date().toISOString();
 
   // 1. Update local storage

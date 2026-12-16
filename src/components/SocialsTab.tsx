@@ -64,7 +64,6 @@ import {
   isSupportedVideoFile,
 } from '../utils/mediaUtils.ts';
 import type { ToastOptions } from './Toast.tsx';
-import { isDemoMode } from '../lib/demoMode.ts';
 import { DISCOVER_VISIBLE } from '../lib/featureFlags.ts';
 import AsksSection from './AsksSection.tsx';
 import { friendlyWhen, parseUnlockMessage, unlockMessageText } from '../lib/systemMessage';
@@ -2596,7 +2595,7 @@ export const SocialsTab: React.FC<SocialsTabProps> = ({
 
       {/* CHATS */}
       {subtab === 'asks' && (
-        <AsksSection signedIn={Boolean(myUserId)} showToast={showToast} spots={spots} events={events} onViewUserProfile={onViewUserProfile} onChatOpened={(chatId) => { void onRefreshSocials(); setSubtab('chats'); if (isDemoMode() && chatId) setActiveChatId(chatId); }} />
+        <AsksSection signedIn={Boolean(myUserId)} showToast={showToast} spots={spots} events={events} onViewUserProfile={onViewUserProfile} onChatOpened={(chatId) => { void onRefreshSocials(); setSubtab('chats'); if (chatId) setActiveChatId(chatId); }} />
       )}
       {showSplitPane && (
         <div className="min-[900px]:grid min-[900px]:grid-cols-[350px_minmax(0,1fr)] lg:grid-cols-[380px_minmax(0,1fr)] min-[900px]:gap-5 min-[900px]:items-start">

@@ -30,10 +30,25 @@ import { generateNewUserName, isLegacyWayneName } from '../utils/userUtils';
 const SEED_STATUS_IDS = ['s-1', 's-2'];
 const SEED_CHAT_IDS = ['c-1'];
 const SEED_OUTING_IDS = ['out-1', 'out-2', 'out-3', 'out-4', 'out-5'];
-const SEED_FLAG = 'rada_seed_purged_v2';
+const SEED_FLAG = 'rada_seed_purged_v3';
+
+/** Matches legacy synthetic demo/showcase record IDs so old caches can never reintroduce them. */
+export function isLegacyDemoId(id: unknown): boolean {
+  const s = String(id ?? '');
+  return (
+    s.startsWith('demo-') ||
+    s.startsWith('showcase-') ||
+    s.startsWith('local-ho-demo-') ||
+    s.startsWith('local-ho-showcase-')
+  );
+}
 
 export function purgeSeedData(): void {
   try {
+    // Always clear legacy demo/showcase activation flags so they can never re-enable demo state.
+    localStorage.removeItem('rada_demo_mode');
+    localStorage.removeItem('rada_showcase');
+
     // Sanitize any existing cached user profile if it contains 'Wayne', 'waweru' or mock avatar
     const userRaw = localStorage.getItem('rada_current_user');
     if (userRaw) {
@@ -60,14 +75,48 @@ export function purgeSeedData(): void {
     }
 
     if (localStorage.getItem(SEED_FLAG)) return;
-    const strip = (key: string, ids: string[]) => {
+    const strip = (key: string, ids: string[] = []) => {
       const list = readJSON<any[]>(key, [], Array.isArray);
-      const cleaned = list.filter(item => !ids.includes(item?.id));
+      const cleaned = list.filter(
+        item => item && !ids.includes(item?.id) && !isLegacyDemoId(item?.id) && !isLegacyDemoId(item?.userId)
+      );
       if (cleaned.length !== list.length) writeJSON(key, cleaned);
     };
     strip('rada_statuses', SEED_STATUS_IDS);
     strip('rada_conversations', SEED_CHAT_IDS);
     strip('rada_outings_cache', SEED_OUTING_IDS);
+    strip('rada_tickets');
+    strip('rada_businesses');
+    strip('rada_hangouts_local_v1');
+
+    // Strip demo/showcase users & items from cached public collections without removing real user collections.
+    const rawCols = localStorage.getItem('rada_public_collections_v1');
+    if (rawCols) {
+      try {
+        const parsed = JSON.parse(rawCols);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          let changed = false;
+          const next: Record<string, any> = {};
+          for (const [uid, col] of Object.entries(parsed)) {
+            if (isLegacyDemoId(uid)) {
+              changed = true;
+              continue;
+            }
+            if (col && typeof col === 'object' && Array.isArray((col as any).items)) {
+              const items = (col as any).items.filter((it: any) => it && !isLegacyDemoId(it?.id));
+              if (items.length !== (col as any).items.length) changed = true;
+              next[uid] = { ...(col as any), items };
+            } else {
+              next[uid] = col;
+            }
+          }
+          if (changed) writeJSON('rada_public_collections_v1', next);
+        }
+      } catch {
+        /* ignore corrupt cache */
+      }
+    }
+
     localStorage.setItem(SEED_FLAG, '1');
   } catch {
     /* ignore */

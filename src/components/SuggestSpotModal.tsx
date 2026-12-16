@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { SpotCategory, SpotItem } from '../types.ts';
 import { submitCommunitySpot } from '../lib/cloudSync.ts';
+import { isStagingEnv } from '../lib/appEnv.ts';
 import { LocationCombobox } from './LocationCombobox.tsx';
 import type { ToastOptions } from './Toast.tsx';
 import { SPOT_CATEGORIES, resolveSpotCategory } from '../lib/spotCategories.ts';
@@ -199,7 +200,12 @@ export const SuggestSpotModal: React.FC<SuggestSpotModalProps> = ({
       if (spot && onSubmitSuccess) {
         onSubmitSuccess(spot);
       }
-      showToast('Spot added. Everyone can see it now, and the owner can claim it.', { type: 'success' });
+      showToast(
+        isStagingEnv()
+          ? 'Spot stage-published to staging only (NOT live on RADAA).'
+          : 'Spot added. Everyone can see it now, and the owner can claim it.',
+        { type: 'success' }
+      );
       resetForm();
       onClose();
     } catch (err: any) {
@@ -493,7 +499,7 @@ export const SuggestSpotModal: React.FC<SuggestSpotModalProps> = ({
               ) : (
                 <>
                   <Check className="w-4 h-4" />
-                  <span>Add Spot</span>
+                  <span>{isStagingEnv() ? 'Stage Publish Spot' : 'Add Spot'}</span>
                 </>
               )}
             </button>

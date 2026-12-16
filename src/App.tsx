@@ -36,6 +36,8 @@ import {
 } from './lib/supabase';
 import * as cloud from './lib/cloudSync';
 import { fetchExternalEvents } from './lib/externalEvents';
+import { isStagingEnv, StagingSafetyError } from './lib/appEnv';
+import { loadStagingStore, setStagingAuthTokenProvider, stageDeleteRecord, stageUpsertRecord, STAGING_CONTENT_UPDATED_EVENT } from './lib/stagingStore';
 import { BusinessesProvider } from './components/BusinessBadge.tsx';
 import { Header } from './components/Header.tsx';
 import { Navigation } from './components/Navigation.tsx';
@@ -1661,6 +1663,28 @@ export default function App() {
     }
   }, []);
 
+  // Initialize staging content layer strictly when VITE_APP_ENV=staging
+  useEffect(() => {
+    if (!isStagingEnv()) return;
+    setStagingAuthTokenProvider(async () => {
+      if (!supabase) return null;
+      const { data } = await supabase.auth.getSession();
+      return data?.session?.access_token ?? null;
+    });
+    void loadStagingStore(true).then((snap) => {
+      if (snap.mode === 'error' && snap.error) {
+        triggerToast(`Staging store unavailable: ${snap.error}`, { type: 'error' });
+      }
+    });
+    const onUpdated = () => {
+      void refreshOutings(true);
+    };
+    window.addEventListener(STAGING_CONTENT_UPDATED_EVENT, onUpdated);
+    return () => {
+      window.removeEventListener(STAGING_CONTENT_UPDATED_EVENT, onUpdated);
+    };
+  }, [refreshOutings]);
+
   // Restore outings and subscribe to live updates (approvals, revocations, date edits)
   useEffect(() => {
     void refreshOutings(true);
@@ -3185,7 +3209,16 @@ export default function App() {
       });
 
       const dbId = String(resolvedId).replace(/^unclaimed-/, '');
-      if (isSupabaseConfigured && Boolean(cloud.toValidUuid(dbId))) {
+      if (isStagingEnv()) {
+        if (finalSpotHolder.spot) {
+          try {
+            await stageUpsertRecord('spots', finalSpotHolder.spot, { isNew: false, note: 'Added spot photos in staging' });
+          } catch (e: any) {
+            showToast(e?.message || 'Staging image save failed.', { type: 'error' });
+            return;
+          }
+        }
+      } else if (isSupabaseConfigured && Boolean(cloud.toValidUuid(dbId))) {
         const gallery = finalSpotHolder.spot?.images || uploadedUrls;
         const thumbnail = finalSpotHolder.spot?.img || gallery[0] || null;
         try {
@@ -3298,7 +3331,12 @@ export default function App() {
     setEditingEvent(null);
     setIsCreateEventOpen(false);
     setSelectedEventModal(newEv);
-    showToast(isEditing ? `"${newEv.title}" updated!` : `"${newEv.title}" is live on RADAA!`, { type: 'success' });
+    showToast(
+      isStagingEnv()
+        ? (isEditing ? `"${newEv.title}" stage-updated (NOT live on RADAA).` : `"${newEv.title}" stage-published (NOT live on RADAA).`)
+        : (isEditing ? `"${newEv.title}" updated!` : `"${newEv.title}" is live on RADAA!`),
+      { type: 'success' }
+    );
   };
 
   const handleDeleteEvent = async (eventId: string | number) => {
@@ -3541,26 +3579,33 @@ export default function App() {
     const spotTitle = (spot as any).title || '';
 
     try {
-      // 1. Supabase unclaimedspots table
-      if (isSupabaseConfigured && supabase) {
-        const rawId = String(spotId);
-        const cleanId = rawId.replace('unclaimed-', '').replace('scraped-', '');
-        try {
-          await supabase.from('unclaimedspots').delete().or(`id.eq.${cleanId},id.eq.${rawId}`);
-        } catch (_) {}
-        if (spotTitle) {
+      if (isStagingEnv()) {
+        await stageDeleteRecord('spots', spotId, { snapshot: spot, note: 'Deleted spot in staging only' });
+      } else {
+        // 1. Supabase unclaimedspots table
+        if (isSupabaseConfigured && supabase) {
+          const rawId = String(spotId);
+          const cleanId = rawId.replace('unclaimed-', '').replace('scraped-', '');
           try {
-            await supabase.from('unclaimedspots').delete().eq('name', spotTitle);
+            await supabase.from('unclaimedspots').delete().or(`id.eq.${cleanId},id.eq.${rawId}`);
           } catch (_) {}
+          if (spotTitle) {
+            try {
+              await supabase.from('unclaimedspots').delete().eq('name', spotTitle);
+            } catch (_) {}
+          }
         }
+
+        // 3. Supabase rada_listings table
+        try {
+          await cloud.deleteListing('spot', spotId);
+        } catch (_) {}
       }
-
-
-      // 3. Supabase rada_listings table
-      try {
-        await cloud.deleteListing('spot', spotId);
-      } catch (_) {}
-    } catch (e) {
+    } catch (e: any) {
+      if (isStagingEnv()) {
+        showToast(e?.message || new StagingSafetyError('deleteSpot').message, { type: 'error' });
+        return;
+      }
       console.warn('Backend delete spot error:', e);
     }
 
@@ -3631,6 +3676,14 @@ export default function App() {
     <ToastProvider>
       <BusinessesProvider businesses={businesses}>
         <div className="min-h-screen text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200 antialiased overflow-x-clip">
+          {isStagingEnv() && (
+            <div
+              role="status"
+              className="sticky top-0 z-[9997] w-full bg-amber-500 text-slate-950 text-center text-[11px] font-black tracking-wide py-1 px-3 shadow-sm"
+            >
+              STAGING MODE — Changes save to staging only and never modify live RADAA production data.
+            </div>
+          )}
           {/* Primary Application Splash Screen */}
           {showSplash && <SplashScreen durationMs={1200} onDismiss={handleSplashDismiss} />}
 

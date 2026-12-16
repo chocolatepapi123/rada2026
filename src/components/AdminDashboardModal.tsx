@@ -3,7 +3,7 @@ import {
   X, Search, ShieldCheck, Clock, XCircle, RefreshCw, LayoutDashboard, MapPinPlus, Users,
   BadgeCheck, Crown, Trash2, Ban, UserX, Store, Calendar, ImagePlus, CircleDollarSign,
   Film, Flag, ExternalLink, FileText, CheckCircle2, AlertCircle, MapPin, Phone, Mail, Globe, Image as ImageIcon, Compass,
-  AlertTriangle, Tag, Trophy,
+  AlertTriangle, Tag, Trophy, FlaskConical,
 } from 'lucide-react';
 import type {
   BusinessAccount, SpotCategory, SpotItem, AdminUserRecord, PlatformStats,
@@ -29,6 +29,8 @@ import { AdminManualPayments } from './AdminManualPayments';
 import { AdminYourNextMovePanel } from './AdminYourNextMovePanel.tsx';
 import { AdminTopTenPanel } from './AdminTopTenPanel.tsx';
 import { AdminSpotReviewPanel, SpotCategoryEditorModal, type EditableSpotTarget } from './AdminSpotReviewPanel.tsx';
+import { AdminStagingManagerPanel } from './AdminStagingManagerPanel.tsx';
+import { isStagingEnv } from '../lib/appEnv';
 import { supabase } from '../lib/supabase';
 import { initialBusinesses } from '../data/initialData.ts';
 import type { ToastOptions } from './Toast.tsx';
@@ -37,7 +39,7 @@ import { SPOT_CATEGORIES as CANONICAL_SPOT_CATEGORIES, parseExtraCategories } fr
 import { SpotCategoryTile, SpotCategoryBadges } from './SpotCategoryBadge.tsx';
 
 type VerificationStatus = 'pending' | 'approved' | 'rejected';
-type TabId = 'overview' | 'top10' | 'ynm' | 'pending_spots' | 'spot_review' | 'claims' | 'verification' | 'spots' | 'cinema' | 'users' | 'subscriptions' | 'promotions' | 'payments' | 'reports' | 'health' | 'launch';
+type TabId = 'overview' | 'staging' | 'top10' | 'ynm' | 'pending_spots' | 'spot_review' | 'claims' | 'verification' | 'spots' | 'cinema' | 'users' | 'subscriptions' | 'promotions' | 'payments' | 'reports' | 'health' | 'launch';
 
 export interface AdminDashboardProps {
   businesses: BusinessAccount[];
@@ -383,8 +385,8 @@ export function AdminDashboardModal({
   };
 
   const removeSpot = async (s: any) => {
-    if (!window.confirm(`Delete "${s.title}"? This cannot be undone.`)) return;
-    if (s._src === 'unclaimedspots' && supabase) {
+    if (!window.confirm(isStagingEnv() ? `Remove "${s.title}" on staging only? Production will not be changed.` : `Delete "${s.title}"? This cannot be undone.`)) return;
+    if (!isStagingEnv() && s._src === 'unclaimedspots' && supabase) {
       const { data, error } = await supabase.from('unclaimedspots').delete().eq('id', s.id).select('id');
       if (error || !data || data.length === 0) {
         toast(error?.message || 'Could not delete. Sign in with the admin account and try again.', { type: 'error' });
@@ -562,6 +564,7 @@ export function AdminDashboardModal({
 
   const allTabs: { id: TabId; label: string; icon: React.ReactNode; badge?: number; enabled: boolean }[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" />, enabled: true },
+    { id: 'staging', label: 'Staging Content', icon: <FlaskConical className="w-4 h-4 text-amber-500" />, enabled: isStagingEnv() && (isOfficial || currentUserRole === 'admin') },
     { id: 'top10', label: 'Top 10 Rankings', icon: <Trophy className="w-4 h-4" />, enabled: isOfficial || currentUserRole === 'admin' || myPermissions.canManageSpots || myPermissions.canManageCinema },
     { id: 'ynm', label: 'Your Next Move', icon: <Compass className="w-4 h-4" />, enabled: isOfficial || currentUserRole === 'admin' || myPermissions.canManageSpots },
     { id: 'pending_spots', label: 'Pending Spots', icon: <MapPin className="w-4 h-4" />, badge: pendingSpots.length, enabled: myPermissions.canManageSpots },
@@ -1393,6 +1396,10 @@ export function AdminDashboardModal({
                 }}
                 categorySyncToken={spotReviewSyncToken}
               />
+            )}
+
+            {tab === 'staging' && isStagingEnv() && (
+              <AdminStagingManagerPanel showToast={toast} currentUserEmail={currentUserEmail} />
             )}
 
             {tab === 'top10' && (

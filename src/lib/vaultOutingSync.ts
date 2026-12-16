@@ -4,12 +4,6 @@ import { isOutingHost } from './outingManagement';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
-const DEMO_VAULT_OUTING_ID_ALIASES: Record<string, string> = {
-  'demo-vault-plan-paint': 'demo-out-1',
-  'demo-vault-plan-sundowners': 'demo-out-2',
-  'demo-vault-plan-karura': 'demo-out-3',
-};
-
 export function outingVaultTicketId(outingId: string): string {
   return `outing-${String(outingId)}`;
 }
@@ -139,8 +133,6 @@ export function mergeOutingsIntoVaultTickets(
     if (!ticket?.id) continue;
     if (isOutingVaultTicket(ticket)) continue;
     const tid = String(ticket.id);
-    const demoAliasOutingId = DEMO_VAULT_OUTING_ID_ALIASES[tid];
-    if (demoAliasOutingId && derivedRawOutingIds.has(demoAliasOutingId)) continue;
     if (seenTicketIds.has(tid)) continue;
     seenTicketIds.add(tid);
     cleanPersonal.push(ticket);

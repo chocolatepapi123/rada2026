@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { Artist, EventItem, TicketTier } from '../types.ts';
 import type { ToastOptions } from './Toast.tsx';
+import { isStagingEnv } from '../lib/appEnv.ts';
 import { DynamicLocationSelector } from '../features-parked/merchant-hub/DynamicLocationSelector.tsx';
 import {
   readFilesAsDataUrls,
@@ -1312,7 +1313,13 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               {isEditing ? <Pencil className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
               <span>
                 {isEditing
-                  ? 'Save Event Changes'
+                  ? isStagingEnv()
+                    ? 'Save Staged Event Changes'
+                    : 'Save Event Changes'
+                  : isStagingEnv()
+                  ? isOnline
+                    ? 'Stage Publish Online Event'
+                    : 'Stage Publish Event'
                   : isOnline
                   ? 'Publish Online Event to RADAA'
                   : 'Publish Event to RADAA'}

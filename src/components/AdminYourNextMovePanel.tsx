@@ -57,6 +57,7 @@ import {
   type AdminTrendingRun,
 } from '../lib/trendingRpc.ts';
 import type { ToastOptions } from './Toast.tsx';
+import { isStagingEnv } from '../lib/appEnv.ts';
 
 interface AdminYourNextMovePanelProps {
   showToast?: (message: string, options?: ToastOptions) => void;
@@ -355,7 +356,9 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
         setConfirmAction(null);
         setDayPublishErrors({});
         toast(
-          res?.warnings?.length
+          isStagingEnv()
+            ? 'Stage Published week to staging only (NOT live on RADAA).'
+            : res?.warnings?.length
             ? `Published week live with ${res.warnings.length} warning(s).`
             : 'Published week live!',
           { type: 'success' }
@@ -364,12 +367,17 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
       } else if (confirmAction.kind === 'unpublish') {
         await adminYnmUnpublishWeek(confirmAction.week);
         setConfirmAction(null);
-        toast('Week unpublished.', { type: 'info' });
+        toast(isStagingEnv() ? 'Week unpublished on staging.' : 'Week unpublished.', { type: 'info' });
         await loadWeek(confirmAction.week);
       } else if (confirmAction.kind === 'publish-day') {
         await adminYnmPublishDay(confirmAction.week, confirmAction.dow);
         setConfirmAction(null);
-        toast(`${YNM_DAYS[confirmAction.dow - 1]} published live!`, { type: 'success' });
+        toast(
+          isStagingEnv()
+            ? `${YNM_DAYS[confirmAction.dow - 1]} stage-published (NOT live on RADAA).`
+            : `${YNM_DAYS[confirmAction.dow - 1]} published live!`,
+          { type: 'success' }
+        );
         await loadWeek(confirmAction.week);
       } else if (confirmAction.kind === 'unpublish-day') {
         await adminYnmUnpublishDay(confirmAction.week, confirmAction.dow);
@@ -814,7 +822,7 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
                   ) : (
                     <Send className="w-3.5 h-3.5" />
                   )}
-                  <span>Publish Week</span>
+                  <span>{isStagingEnv() ? 'Stage Publish Week' : 'Publish Week'}</span>
                 </button>
               </>
             )}
@@ -995,7 +1003,7 @@ export const AdminYourNextMovePanel: React.FC<AdminYourNextMovePanelProps> = ({ 
                   className="px-3.5 py-2 rounded-xl bg-[#FD550A] hover:bg-[#e04804] text-white text-xs font-black cursor-pointer disabled:opacity-45 transition flex items-center gap-1.5 shadow-xs"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Publish Day</span>
+                  <span>{isStagingEnv() ? 'Stage Publish Day' : 'Publish Day'}</span>
                 </button>
               )}
             </div>

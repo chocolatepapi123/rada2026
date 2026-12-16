@@ -5,6 +5,7 @@ import PlaceSearchInput from './PlaceSearchInput.tsx';
 import type { PlaceSelection } from '../lib/photon.ts';
 import { isSupportedVideoFile } from '../utils/mediaUtils.ts';
 import type { ToastOptions } from './Toast.tsx';
+import { isStagingEnv } from '../lib/appEnv.ts';
 
 const INPUT = 'w-full rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] px-4 py-3 text-[14px] outline-none focus:border-[#E0533C]';
 
@@ -127,6 +128,9 @@ const AskComposer: React.FC<Props> = ({ defaultArea, onClose, onPosted, showToas
         return;
       }
       console.info('[RADA Ask] composer:submit:success');
+      if (isStagingEnv()) {
+        showToast('Rada stage-published to staging only (NOT live on RADAA).', { type: 'success' });
+      }
       resetComposer();
       onPosted();
     } catch (e: any) {
@@ -255,7 +259,7 @@ const AskComposer: React.FC<Props> = ({ defaultArea, onClose, onPosted, showToas
             </div>
           )}
 
-          <button disabled={busy || !file || !selectedPlace} onClick={post} className="w-full py-3.5 rounded-full bg-[#E0533C] text-white text-[14px] font-extrabold cursor-pointer active:scale-95 disabled:opacity-60">{busy ? 'Posting…' : !file ? 'Add a photo or video to post' : !selectedPlace ? 'Pick a location to post' : 'Post to Rada'}</button>
+          <button disabled={busy || !file || !selectedPlace} onClick={post} className="w-full py-3.5 rounded-full bg-[#E0533C] text-white text-[14px] font-extrabold cursor-pointer active:scale-95 disabled:opacity-60">{busy ? (isStagingEnv() ? 'Staging…' : 'Posting…') : !file ? 'Add a photo or video to post' : !selectedPlace ? 'Pick a location to post' : isStagingEnv() ? 'Stage Publish Rada' : 'Post to Rada'}</button>
         </div>
       </div>
     </div>

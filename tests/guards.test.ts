@@ -36,10 +36,13 @@ test('legal text: version, contact and key promises are present', () => {
   assert.match(all, /18 or older|18 and older/);
 });
 
-test('demo mode cannot switch on in production by accident', () => {
-  const s = read('src/lib/demoMode.ts');
-  assert.match(s, /import\.meta\.env\.PROD/);
-  assert.match(s, /DEMO_ALLOWED/);
+test('demo mode and showcase runtime paths are removed from src/', () => {
+  for (const f of walk('src')) {
+    const s = read(f);
+    assert.ok(!/from\s+['"][^'"]*(?:demoMode|demoPersonas|demoData|demoVault|demoAsks|showcase)['"]/.test(s), `demo/showcase import found in ${f}`);
+    assert.ok(!/\bSHOWCASE_DEFAULT_ON\b|\bDEMO_GUEST_ID\b|\bisDemoMode\b|\bisShowcase\b|\bgetDemoPersona\b/.test(s), `demo/showcase symbol found in ${f}`);
+    assert.ok(!/[?&]demo=1|[?&]showcase=1/.test(s), `demo/showcase URL activation found in ${f}`);
+  }
 });
 
 test('only one admin email is hard-coded', () => {

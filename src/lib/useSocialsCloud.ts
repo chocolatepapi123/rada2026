@@ -24,21 +24,8 @@ import { DECLINED_DM_MESSAGE, type DirectChatRequestStatus } from './chatRequest
 import { canDeleteAllForEveryone, canEditMessage } from './chatActions';
 import { chatMediaResolver } from './chatMedia';
 import { getKnownLiveProfile } from './profileDirectory';
-import { isDemoMode } from './demoMode';
 import { syncUnreadChats } from './unreadChats';
 import { fetchBlockedIds, getCachedBlockedIds, onBlockedChanged } from './safety';
-import {
-  DEMO_PEOPLE,
-  buildDemoConversations,
-  buildDemoOutings,
-  buildDemoRequests,
-  buildGroupConversation,
-  buildDirectConversation,
-  buildOutingConversation,
-  demoReplyFor,
-  getDemoPerson,
-} from '../data/demoData';
-import { onDemoAskChat } from '../data/demoAsks';
 
 const previewOf = (m: OutgoingMessage): string => {
   switch (m.kind) {
@@ -140,17 +127,15 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
   handleRef.current = myHandle;
   uidRef.current = userId;
 
-  const demo = isDemoMode();
-
   // People this user has blocked: their DMs, requests and group messages are hidden.
   const [blockedIds, setBlockedIds] = useState<string[]>(() => getCachedBlockedIds());
   useEffect(() => {
-    if (!userId || demo) return;
+    if (!userId) return;
     let alive = true;
     fetchBlockedIds().then(ids => { if (alive) setBlockedIds(ids); });
     const off = onBlockedChanged(() => setBlockedIds(getCachedBlockedIds()));
     return () => { alive = false; off(); };
-  }, [userId, demo]);
+  }, [userId]);
   const visibleConversations = useMemo(() => {
     if (!blockedIds.length) return conversations;
     const blocked = new Set(blockedIds);
@@ -165,11 +150,11 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
   // feeds the unread badge on the Socials tab
   useEffect(() => {
     syncUnreadChats(
-      demo ? `demo-${userId || 'guest'}` : userId,
+      userId,
       visibleConversations.filter(c => c.requestStatus !== 'declined'),
       loaded
     );
-  }, [demo, userId, visibleConversations, loaded]);
+  }, [userId, visibleConversations, loaded]);
   const visibleRequests = useMemo(() => {
     if (!blockedIds.length) return requests;
     const blocked = new Set(blockedIds);
@@ -178,20 +163,18 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
 
   // Evict cached signed URLs when switching accounts, signing out, or losing conversation access
   useEffect(() => {
-    if (demo) return;
     chatMediaResolver.pruneUser(userId);
-  }, [userId, demo]);
+  }, [userId]);
 
   useEffect(() => {
-    if (demo || !userId) return;
+    if (!userId) return;
     const activeIds = conversations
       .filter(c => c.requestStatus !== 'declined')
       .map(c => c.id);
     chatMediaResolver.pruneConversations(userId, activeIds);
-  }, [conversations, userId, demo]);
+  }, [conversations, userId]);
 
   const refresh = useCallback(async () => {
-    if (demo) return; // Demo Mode keeps everything local
     const uid = uidRef.current;
     if (!uid || !isCloudReady()) return;
     try {
@@ -222,8 +205,10 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
     setConversations([]);
     setRequests([]);
     setLoaded(false);
-    if (demo) return; // seeded by the Demo Mode effect below
-    if (!userId || !isCloudReady()) return;
+    if (!userId || !isCloudReady()) {
+      setLoadError(userId ? 'Messaging is unavailable right now.' : null);
+      return;
+    }
     refresh();
 
     let timer: any = null;
@@ -350,23 +335,8 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
     };
   }, [userId, refresh]);
 
-  // Demo Mode: seed mock chats + requests (re-seeds only if the signed-in id or handle changes)
-  useEffect(() => {
-    if (!demo || !userId) return;
-    setConversations(buildDemoConversations(userId, myHandle));
-    setRequests(buildDemoRequests(userId, myHandle));
-    setLoaded(true);
-  }, [demo, userId, myHandle]);
-
-  // Demo Mode: accepting a reply on the Rada feed opens a private chat
-  useEffect(() => {
-    if (!demo) return;
-    return onDemoAskChat(conv => setConversations(prev => [conv, ...prev.filter(c => c.id !== conv.id)]));
-  }, [demo]);
-
   /** Full history when a chat is opened (the list only carries the most recent messages). */
   const loadHistory = useCallback(async (conversationId: string) => {
-    if (demo) return;
     const uid = uidRef.current;
     if (!uid) return;
     try {
@@ -408,41 +378,6 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
       ...(msg.kind === 'photo' ? { photos: optimisticPhotos } : {}),
       ...(msg.kind === 'date_invite' ? { dateInvite: msg.media?.dateInvite } : {}),
     };
-    if (demo) {
-      const sent: ChatMessage = { ...optimistic, id: `demo-msg-${clientId}` };
-      delete (sent as any).pending;
-      setConversations(prev => {
-        const idx = prev.findIndex(c => c.id === conversationId);
-        if (idx < 0) return prev;
-        const conv = prev[idx];
-        const updated = { ...conv, messages: [...conv.messages, sent], lastMessage: previewOf(msg) || conv.lastMessage };
-        (updated as any).lastMessageAt = nowIso;
-        return [updated, ...prev.filter((_, i) => i !== idx)];
-      });
-      // scripted reply so the chat feels alive on camera
-      setTimeout(() => {
-        setConversations(prev => {
-          const idx = prev.findIndex(c => c.id === conversationId);
-          if (idx < 0) return prev;
-          const conv = prev[idx];
-          const reply = demoReplyFor(conv, handleRef.current);
-          if (!reply) return prev;
-          const replyIso = new Date().toISOString();
-          const incoming: ChatMessage = {
-            id: `demo-reply-${Date.now()}`,
-            sender: 'them',
-            text: reply.text,
-            time: new Date(replyIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            createdAt: replyIso,
-          };
-          if (reply.senderHandle) (incoming as any).senderHandle = reply.senderHandle;
-          const updated = { ...conv, messages: [...conv.messages, incoming], lastMessage: reply.text };
-          (updated as any).lastMessageAt = replyIso;
-          return [updated, ...prev.filter((_, i) => i !== idx)];
-        });
-      }, 1500);
-      return null;
-    }
 
     const snapshots = optimisticRollbackRef.current;
     setConversations(prev => applyOptimisticMessage(prev, conversationId, optimistic, previewOf(msg), snapshots));
@@ -477,44 +412,13 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
       requestFrom?: string | null;
       error: string | null;
     }> => {
-      if (demo || !isCloudReady()) {
-        const existing = conversations.find(
-          c => c.type === 'direct' && ((c as any).otherUserId === person.id || c.name.toLowerCase() === `@${person.handle.replace(/^@/, '').toLowerCase()}`)
-        );
-        if (existing) {
-          if (existing.requestStatus === 'declined') {
-            return {
-              id: null,
-              status: 'declined',
-              requestFrom: existing.requestFrom ?? null,
-              error: DECLINED_DM_MESSAGE,
-            };
-          }
-          return {
-            id: existing.id,
-            status: (existing.requestStatus as DirectChatRequestStatus) || 'accepted',
-            requestFrom: existing.requestFrom ?? null,
-            error: null,
-          };
-        }
-        const cleanHandle = person.handle.startsWith('@') ? person.handle : `@${person.handle}`;
-        const known = getDemoPerson(person.id);
-        const conv: ChatConversation = known
-          ? buildDirectConversation(known)
-          : {
-              id: `dm-${person.id}`,
-              name: cleanHandle,
-              avatar: person.avatar || PLACEHOLDER_AVATAR,
-              type: 'direct',
-              lastMessage: 'Start planning a hangout or say hi!',
-              messages: [],
-              requestStatus: null,
-              requestFrom: null,
-            };
-        (conv as any).otherUserId = person.id;
-        (conv as any).lastMessageAt = new Date().toISOString();
-        setConversations(prev => [conv, ...prev.filter(c => c.id !== conv.id)]);
-        return { id: conv.id, status: 'accepted', requestFrom: null, error: null };
+      if (!isCloudReady()) {
+        return {
+          id: null,
+          status: null,
+          requestFrom: null,
+          error: 'Messaging is unavailable right now. Reconnect and try again.',
+        };
       }
 
       const res = await startDirectChat(person.id);
@@ -574,19 +478,11 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
         error: null,
       };
     },
-    [conversations, demo, refresh]
+    [refresh]
   );
 
   const respondToMessageRequest = useCallback(
     async (conversationId: string, accept: boolean): Promise<{ error: string | null }> => {
-      if (demo) {
-        setConversations(prev =>
-          prev.map(c =>
-            c.id === conversationId ? { ...c, requestStatus: accept ? null : 'declined' } : c
-          )
-        );
-        return { error: null };
-      }
       const res = await respondMessageRequest(conversationId, accept);
       if (res.error) return res;
       setConversations(prev =>
@@ -597,80 +493,45 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
       await refresh();
       return { error: null };
     },
-    [demo, refresh]
+    [refresh]
   );
 
   const sendRequest = useCallback(
     async (
       toUserId: string
     ): Promise<{ status: 'sent' | 'already_sent' | 'matched' | 'error'; conversationId?: string; error?: string }> => {
-      if (demo) {
-        const uid = uidRef.current;
-        const person = getDemoPerson(toUserId);
-        if (!uid || !person) return { status: 'error', error: 'Demo profile not found.' };
-        const conv = buildDirectConversation(person);
-        setConversations(prev => [conv, ...prev.filter(c => c.id !== conv.id)]);
-        return { status: 'matched', conversationId: conv.id };
-      }
       const res = await sendMatchRequest(toUserId);
       if (res.status !== 'error') refresh();
       return res;
     },
-    [demo, refresh]
+    [refresh]
   );
 
   const respondRequest = useCallback(
     async (requestId: string, accept: boolean): Promise<{ conversationId: string | null; error: string | null }> => {
-      if (demo) {
-        const key = requestId.replace('demo-req-in-', '');
-        const person = DEMO_PEOPLE.find(p => p.key === key);
-        if (!accept || !person) {
-          setRequests(prev => prev.map(r => (r.id === requestId ? { ...r, status: 'declined' as const } : r)));
-          return { conversationId: null, error: null };
-        }
-        const conv = buildDirectConversation(person);
-        setConversations(prev => [conv, ...prev.filter(c => c.id !== conv.id)]);
-        setRequests(prev => prev.map(r => (r.id === requestId ? { ...r, status: 'accepted' as const, conversationId: conv.id } : r)));
-        return { conversationId: conv.id, error: null };
-      }
       const res = await respondMatchRequest(requestId, accept);
       await refresh();
       return res;
     },
-    [demo, refresh]
+    [refresh]
   );
 
   const createGroup = useCallback(
     async (name: string, handles: string[], avatar?: string): Promise<{ id: string | null; missing: string[]; error: string | null }> => {
-      if (demo) {
-        const conv = buildGroupConversation(name, handles, handleRef.current);
-        setConversations(prev => [conv, ...prev]);
-        return { id: conv.id, missing: [], error: null };
-      }
       const res = await createGroupChat(name, handles, avatar);
       if (res.id) await refresh();
       return res;
     },
-    [demo, refresh]
+    [refresh]
   );
 
   const openOutingChat = useCallback(
     async (outingId: string): Promise<{ id: string | null; error: string | null }> => {
-      if (demo) {
-        const chatId = `grp-outing-${outingId}`;
-        const uid = uidRef.current;
-        setConversations(prev => {
-          if (prev.some(c => c.id === chatId)) return prev;
-          const title = (uid && buildDemoOutings(uid, { name: '', handle: handleRef.current, avatar: '' }).find(o => o.id === outingId)?.spotTitle) || 'Hosting chat';
-          return [buildOutingConversation(outingId, title, handleRef.current), ...prev];
-        });
-        return { id: chatId, error: null };
-      }
       const res = await unlockOutingChat(outingId);
       if (res.id) await refresh();
       return res;
     },
-    [demo, refresh]
+    [refresh]
   );
 
   const editMessage = useCallback(
@@ -683,7 +544,7 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
       if (!canEditMessage(target)) {
         return 'This message can no longer be edited.';
       }
-      if (demo || String(messageId).startsWith('tmp-') || String(messageId).startsWith('demo-')) {
+      if (String(messageId).startsWith('tmp-')) {
         const editedAt = new Date().toISOString();
         setConversations(prev =>
           prev.map(c => {
@@ -720,7 +581,7 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
       );
       return null;
     },
-    [conversations, demo]
+    [conversations]
   );
 
   const deleteMessagesForEveryone = useCallback(
@@ -746,8 +607,7 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
           c.id === conversationId ? { ...c, messages: nextMsgs, lastMessage: nextLast } : c
         )
       );
-      if (demo) return null;
-      const cloudIds = messageIds.filter(id => !String(id).startsWith('tmp-') && !String(id).startsWith('demo-'));
+      const cloudIds = messageIds.filter(id => !String(id).startsWith('tmp-'));
       if (cloudIds.length > 0) {
         const { error } = await deleteMessagesForEveryoneRows(cloudIds, uid);
         if (error) {
@@ -761,7 +621,7 @@ export function useSocialsCloud(userId: string | undefined, myHandle: string) {
       }
       return null;
     },
-    [conversations, demo]
+    [conversations]
   );
 
   return {

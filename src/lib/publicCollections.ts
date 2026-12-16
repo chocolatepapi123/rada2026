@@ -31,12 +31,27 @@ const LOCAL_KEY = 'rada_public_collections_v1';
 const isUuid = (v?: string | null): boolean =>
   Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
 
+function isLegacyId(id: unknown): boolean {
+  const s = String(id ?? '');
+  return s.startsWith('demo-') || s.startsWith('showcase-');
+}
+
 function readLocalMap(): Record<string, PublicUserCollections> {
   try {
     const raw = localStorage.getItem(LOCAL_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, PublicUserCollections> = {};
+    for (const [uid, col] of Object.entries(parsed)) {
+      if (isLegacyId(uid) || !col || typeof col !== 'object') continue;
+      const c = col as PublicUserCollections;
+      out[uid] = {
+        ...c,
+        items: Array.isArray(c.items) ? c.items.filter(it => it && !isLegacyId(it.id)) : [],
+      };
+    }
+    return out;
   } catch {
     return {};
   }
@@ -132,194 +147,8 @@ export async function publishMyPublicCollections(snapshot: PublicUserCollections
   }
 }
 
-const IMG = {
-  rooftop: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800&auto=format&fit=crop',
-  forest: 'https://images.unsplash.com/photo-1448375240586-882707db888b?w=800&auto=format&fit=crop',
-  cafe: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800&auto=format&fit=crop',
-  cocktail: 'https://images.unsplash.com/photo-1551024709-8f23befc6f87?w=800&auto=format&fit=crop',
-  art: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=800&auto=format&fit=crop',
-  food: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=800&auto=format&fit=crop',
-  concert: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=800&auto=format&fit=crop',
-};
-
-function fallbackCollectionForUser(userId: string): PublicUserCollections | null {
-  if (!userId) return null;
-  const lower = userId.toLowerCase();
-  const now = new Date().toISOString();
-
-  if (lower.includes('mwende') || lower.includes('wanjiru')) {
-    return {
-      userId,
-      folders: [
-        { id: 'f-coffee', name: 'Quiet Coffee & Walks', emoji: 'cafe', createdAt: now },
-        { id: 'f-sun', name: 'Sunset Spots', emoji: 'sun', createdAt: now },
-      ],
-      items: [
-        {
-          id: 2,
-          kind: 'spot',
-          title: 'Karura Forest Cafe',
-          subtitle: 'Karura · Nature & Coffee',
-          image: IMG.forest,
-          category: 'Outdoors & Nature',
-          folderId: 'f-coffee',
-          savedAt: now,
-        },
-        {
-          id: 1,
-          kind: 'spot',
-          title: 'The Alchemist Bar',
-          subtitle: 'Westlands · Music & Nightlife',
-          image: IMG.rooftop,
-          category: 'Clubs & Lounges',
-          folderId: 'f-sun',
-          savedAt: now,
-        },
-        {
-          id: 'showcase-ev-paint-sip',
-          kind: 'event',
-          title: 'Paint & Sip Terrace',
-          subtitle: 'Kilimani · Creative Social',
-          image: IMG.art,
-          category: 'Arts & Culture',
-          folderId: 'f-coffee',
-          savedAt: now,
-        },
-      ],
-      updatedAt: now,
-    };
-  }
-
-  if (lower.includes('tito') || lower.includes('brian') || lower.includes('dennis')) {
-    return {
-      userId,
-      folders: [
-        { id: 'f-food', name: 'Street Food & Brunch', emoji: 'food', createdAt: now },
-        { id: 'f-late', name: 'Late Night Sets', emoji: 'music', createdAt: now },
-      ],
-      items: [
-        {
-          id: 4,
-          kind: 'spot',
-          title: 'Nairobi Street Kitchen',
-          subtitle: 'Westlands · Food & Vibes',
-          image: IMG.cafe,
-          category: 'Restaurants',
-          folderId: 'f-food',
-          savedAt: now,
-        },
-        {
-          id: 3,
-          kind: 'spot',
-          title: 'K1 Klub House',
-          subtitle: 'Parklands · Brunch & Live Music',
-          image: IMG.food,
-          category: 'Restaurants',
-          folderId: 'f-food',
-          savedAt: now,
-        },
-        {
-          id: 'showcase-ev-sunset-rooftop',
-          kind: 'event',
-          title: 'Sunset Rooftop Sessions',
-          subtitle: 'Westlands · Nightlife',
-          image: IMG.cocktail,
-          category: 'Nightlife',
-          folderId: 'f-late',
-          savedAt: now,
-        },
-      ],
-      updatedAt: now,
-    };
-  }
-
-  if (lower.includes('amani') || lower.includes('showcase') || lower.includes('farida')) {
-    return {
-      userId,
-      folders: [
-        { id: 'f-sun', name: 'Sunset & Sundowners', emoji: 'sun', createdAt: now },
-        { id: 'f-coffee', name: 'Quiet Coffee Dates', emoji: 'cafe', createdAt: now },
-      ],
-      items: [
-        {
-          id: 1,
-          kind: 'spot',
-          title: 'The Alchemist Bar',
-          subtitle: 'Westlands · Music & Nightlife',
-          image: IMG.rooftop,
-          category: 'Clubs & Lounges',
-          folderId: 'f-sun',
-          savedAt: now,
-        },
-        {
-          id: 2,
-          kind: 'spot',
-          title: 'Karura Forest Cafe',
-          subtitle: 'Karura · Nature & Coffee',
-          image: IMG.forest,
-          category: 'Outdoors & Nature',
-          folderId: 'f-coffee',
-          savedAt: now,
-        },
-        {
-          id: 'showcase-ev-jazz-in-the-park',
-          kind: 'event',
-          title: 'Jazz in the Park',
-          subtitle: 'Karura Forest · Live Music',
-          image: IMG.concert,
-          category: 'Live Music',
-          folderId: 'f-sun',
-          savedAt: now,
-        },
-      ],
-      updatedAt: now,
-    };
-  }
-
-  return {
-    userId,
-    folders: [
-      { id: 'f-nairobi', name: 'Nairobi Favourites', emoji: 'heart', createdAt: now },
-      { id: 'f-weekend', name: 'Weekend Moves', emoji: 'party', createdAt: now },
-    ],
-    items: [
-      {
-        id: 3,
-        kind: 'spot',
-        title: 'K1 Klub House',
-        subtitle: 'Parklands · Brunch & Live Music',
-        image: IMG.food,
-        category: 'Restaurants',
-        folderId: 'f-nairobi',
-        savedAt: now,
-      },
-      {
-        id: 4,
-        kind: 'spot',
-        title: 'Nairobi Street Kitchen',
-        subtitle: 'Westlands · Food & Vibes',
-        image: IMG.cafe,
-        category: 'Restaurants',
-        folderId: 'f-weekend',
-        savedAt: now,
-      },
-      {
-        id: 'showcase-ev-jazz-in-the-park',
-        kind: 'event',
-        title: 'Jazz in the Park',
-        subtitle: 'Karura Forest · Live Music',
-        image: IMG.concert,
-        category: 'Live Music',
-        folderId: 'f-weekend',
-        savedAt: now,
-      },
-    ],
-    updatedAt: now,
-  };
-}
-
 export async function fetchPublicCollections(userId: string): Promise<PublicUserCollections | null> {
-  if (!userId) return null;
+  if (!userId || isLegacyId(userId)) return null;
 
   const localMap = readLocalMap();
   if (localMap[userId]) {
@@ -331,14 +160,18 @@ export async function fetchPublicCollections(userId: string): Promise<PublicUser
       const remoteData = await fetchUserData(userId);
       const col = (remoteData as any)?.publicCollections as PublicUserCollections | undefined;
       if (col && Array.isArray(col.items)) {
-        localMap[userId] = col;
+        const cleaned: PublicUserCollections = {
+          ...col,
+          items: col.items.filter(it => it && !isLegacyId(it.id)),
+        };
+        localMap[userId] = cleaned;
         writeLocalMap(localMap);
-        return col;
+        return cleaned;
       }
     } catch {
       // fall through
     }
   }
 
-  return fallbackCollectionForUser(userId);
+  return null;
 }

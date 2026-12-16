@@ -6,6 +6,8 @@ import { isDemoMode } from './demoMode';
 import { demoAcceptReply, demoCloseAsk, demoCreateAsk, demoDeclineReply, demoFetchAsks, demoFetchReplies, demoPassAsk, demoReplyToAsk, demoSearchPlans } from '../data/demoAsks';
 import { isSupportedImageFile, isSupportedVideoFile } from '../utils/mediaUtils';
 import { fetchLiveProfilesByIds, type LiveProfileFetcher } from './profileDirectory';
+import { isStagingEnv, makeStagingId, StagingSafetyError } from './appEnv';
+import { getStagingDocumentSync, overlayAsks, stageDeleteRecord, stageMediaFile, stageUpsertRecord } from './stagingStore';
 
 import type { PlaceSelection } from './photon';
 
@@ -152,6 +154,15 @@ export async function uploadAskMedia(
     sizeBytes: file.size,
   });
 
+  if (isStagingEnv()) {
+    if (isVideo) {
+      throw new Error('Video uploads are disabled on staging to protect production storage. Choose a JPG, PNG, WebP, or GIF image instead.');
+    }
+    const staged = await stageMediaFile(file);
+    logAskStage('upload:done', { bucket: 'staging', type: 'image' });
+    return { url: staged.url, type: 'image' };
+  }
+
   if (deps?.demo ?? isDemoMode()) {
     logAskStage('upload:done', { bucket: 'demo', type: isVideo ? 'video' : 'image' });
     return { url: URL.createObjectURL(file), type: isVideo ? 'video' : 'image' }; // Demo Mode: stays on this device
@@ -278,7 +289,11 @@ export async function fetchAsks(area: string, signal?: AbortSignal): Promise<Ask
     logAskStage('feed:fetch_error', { code: error.code ?? null, message: error.message }, 'warn');
     return null;
   }
-  return hydrateAskIdentities((data as Ask[]) || []);
+  const hydrated = await hydrateAskIdentities((data as Ask[]) || []);
+  if (isStagingEnv()) {
+    return overlayAsks(hydrated, getStagingDocumentSync());
+  }
+  return hydrated;
 }
 
 export interface CreateAskDeps {
@@ -307,6 +322,43 @@ export async function createAsk(
   if (validationErr) {
     logAskStage('validate:rejected', { reason: validationErr }, 'warn');
     return validationErr;
+  }
+
+  if (isStagingEnv()) {
+    try {
+      const stagedAsk: Ask = {
+        id: makeStagingId('asks'),
+        body: body.trim(),
+        area: cleanArea,
+        place_name: place?.name ?? null,
+        place_lat: place?.lat ?? null,
+        place_lng: place?.lng ?? null,
+        place_osm_id: place?.osm_id ?? null,
+        media_url: media?.url ?? null,
+        media_type: media?.type ?? null,
+        created_at: new Date().toISOString(),
+        expires_at: expiresAt.toISOString(),
+        user_id: 'staging-user',
+        handle: 'staging',
+        avatar: null,
+        verified: false,
+        trusted: true,
+        mine: true,
+        replies: 0,
+        replied: false,
+        plan_kind: plan?.kind ?? null,
+        plan_ref: plan?.ref ?? null,
+        plan_title: plan?.title ?? null,
+      };
+      await stageUpsertRecord('asks', stagedAsk, {
+        isNew: true,
+        refs: plan ? { planKind: plan.kind, planRef: plan.ref } : undefined,
+      });
+      logAskStage('rpc:create_ask:done', { outcome: 'staging' });
+      return null;
+    } catch (err: any) {
+      return clean(err?.message);
+    }
   }
 
   if (deps?.demo ?? isDemoMode()) {
@@ -374,7 +426,11 @@ export async function searchPlans(q: string): Promise<PlanHit[]> {
   const { data, error } = await supabase.rpc('ask_plan_search', { p_q: term });
   return error ? [] : ((data as PlanHit[]) || []);
 }
-export async function passAsk(id: string): Promise<void> { if (isDemoMode()) return demoPassAsk(id); await supabase.rpc('pass_ask', { p_ask: id }); }
+export async function passAsk(id: string): Promise<void> {
+  if (isStagingEnv()) throw new StagingSafetyError('passAsk');
+  if (isDemoMode()) return demoPassAsk(id);
+  await supabase.rpc('pass_ask', { p_ask: id });
+}
 /** Like an ask. Returns null on success (and leaves the deck) or a readable error message on failure. No count is shown to anyone. */
 export async function likeAsk(
   id: string,
@@ -384,6 +440,7 @@ export async function likeAsk(
     onDemoPass?: (askId: string) => Promise<void>;
   }
 ): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('likeAsk').message;
   const demo = deps?.demo ?? isDemoMode();
   if (demo) {
     await (deps?.onDemoPass ?? demoPassAsk)(id);
@@ -418,11 +475,20 @@ export function pullUpLineProblem(text: string): string | null {
   return null;
 }
 export async function closeAsk(id: string): Promise<string | null> {
+  if (isStagingEnv()) {
+    try {
+      await stageDeleteRecord('asks', id, { note: 'Closed rada in staging only' });
+      return null;
+    } catch (err: any) {
+      return clean(err?.message);
+    }
+  }
   if (isDemoMode()) { await demoCloseAsk(id); return null; }
   const { error } = await supabase.rpc('close_ask', { p_ask: id });
   return error ? clean(error.message) : null;
 }
 export async function replyToAsk(id: string, message: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('replyToAsk').message;
   if (isDemoMode()) { await demoReplyToAsk(id); return null; }
   const { error } = await supabase.rpc('reply_to_ask', { p_ask: id, p_message: message });
   return error ? clean(error.message) : null;
@@ -433,22 +499,26 @@ export async function fetchReplies(id: string): Promise<AskReply[]> {
   return hydrateAskIdentities((data as AskReply[]) || []);
 }
 export async function acceptReply(replyId: string): Promise<{ chatId: string | null; error: string | null }> {
+  if (isStagingEnv()) return { chatId: null, error: new StagingSafetyError('acceptReply').message };
   if (isDemoMode()) return demoAcceptReply(replyId);
   const { data, error } = await supabase.rpc('accept_ask_reply', { p_reply: replyId });
   return error ? { chatId: null, error: clean(error.message) } : { chatId: data as string, error: null };
 }
 export async function declineReply(replyId: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('declineReply').message;
   if (isDemoMode()) { await demoDeclineReply(replyId); return null; }
   const { error } = await supabase.rpc('decline_ask_reply', { p_reply: replyId });
   return error ? clean(error.message) : null;
 }
 export async function blockUser(userId: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('blockUser').message;
   if (isDemoMode()) return null;
   const { data: u } = await supabase.auth.getUser(); if (!u.user) return 'Sign in first.';
   const { error } = await supabase.from('user_blocks').insert({ blocker_id: u.user.id, blocked_id: userId });
   return error && !/duplicate/i.test(error.message) ? clean(error.message) : null;
 }
 export async function reportAsk(ask: Ask, reason: string): Promise<string | null> {
+  if (isStagingEnv()) return new StagingSafetyError('reportAsk').message;
   if (isDemoMode()) return null;
   const { data: u } = await supabase.auth.getUser(); if (!u.user) return 'Sign in first.';
   const { error } = await supabase.from('user_reports').insert({ reporter_id: u.user.id, reported_id: ask.user_id, context: 'other', context_id: `ask:${ask.id}`, reason, details: ask.body.slice(0, 300) });

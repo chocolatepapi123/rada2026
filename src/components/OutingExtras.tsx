@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BookmarkPlus, Clock, Trash2 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { isStagingEnv } from '../lib/appEnv';
 
 import { formatOutingActionError } from '../lib/outingBlocking';
 
@@ -110,6 +111,7 @@ export const TemplatePicker: React.FC<{ current: OutingTemplateData; onApply: (d
 
   const save = async () => {
     setErr('');
+    if (isStagingEnv()) return setErr('Outing templates cannot be saved to production in staging mode.');
     const { error } = await supabase.from('outing_templates').insert({ owner_id: userId, name: name.trim(), data: current });
     if (error) return setErr(error.message);
     setName('');
@@ -117,6 +119,7 @@ export const TemplatePicker: React.FC<{ current: OutingTemplateData; onApply: (d
     load();
   };
   const remove = async (id: string) => {
+    if (isStagingEnv()) return setErr('Outing templates cannot be deleted from production in staging mode.');
     await supabase.from('outing_templates').delete().eq('id', id);
     load();
   };

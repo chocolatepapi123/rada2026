@@ -32,6 +32,7 @@ import { spotMatchesSearchWithTags } from '../utils/spotTags.ts';
 import { spotSearchScore } from '../lib/searchTags.ts';
 import { AdminConfirmModal } from './AdminConfirmModal.tsx';
 import { deleteListing } from '../lib/cloudSync.ts';
+import { isStagingEnv } from '../lib/appEnv.ts';
 import { useActivePromotions, sortSpotsByCategoryPromotion } from '../lib/promotions.ts';
 import { useProgressiveCount } from '../lib/useProgressive.ts';
 import { logPlatformEvent } from '../lib/platformAnalytics';
@@ -151,7 +152,13 @@ export const SpotsTab: React.FC<SpotsTabProps> = ({
       if (onDeleteSpot) {
         await onDeleteSpot(spot);
       } else {
-        if (supabase) {
+        if (isStagingEnv()) {
+          const err = await deleteListing('spot', spot.id);
+          if (err) {
+            showToast?.(err, { type: 'error' });
+            return;
+          }
+        } else if (supabase) {
           const rawId = String(spot.id);
           const cleanId = rawId.replace('unclaimed-', '').replace('scraped-', '');
           try {

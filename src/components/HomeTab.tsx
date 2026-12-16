@@ -25,7 +25,8 @@ import { useOutsidePlacesFallback } from '../lib/outsideSpots.ts';
 import { OutsidePlacesSection, SpotCategoryPlaceholder } from './OutsidePlacesSection.tsx';
 import { OfferPoster } from './OfferPoster.tsx';
 import { isOfferActive, formatOfferTimeRange, findSpotForOffer, safeExternalUrl } from '../lib/offers.ts';
-import { hydrateReviewIdentities } from '../lib/cloudSync.ts';
+import { hydrateReviewIdentities, deleteListing } from '../lib/cloudSync.ts';
+import { isStagingEnv } from '../lib/appEnv.ts';
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { getStoredLanguage, translations, type AppLanguage } from '../utils/i18n.ts';
 import { supabase } from '../lib/supabase';
@@ -293,11 +294,17 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       showToast('Status post deleted.');
     } else if (actionType === 'delete_spot') {
       try {
-        if (supabase) {
+        if (isStagingEnv()) {
+          const err = await deleteListing('spot', target.id);
+          if (err) {
+            showToast(err);
+            return;
+          }
+        } else if (supabase) {
           await supabase.from('rada_listings').delete().eq('id', target.id);
         }
         setDbSpots(prev => prev.filter(s => String(s.id) !== String(target.id)));
-        showToast(`Spot "${target.name}" deleted.`);
+        showToast(isStagingEnv() ? `Spot "${target.name}" removed on staging only.` : `Spot "${target.name}" deleted.`);
         onRefreshFeed?.();
       } catch (err: any) {
         showToast(err?.message || 'Could not delete spot.');

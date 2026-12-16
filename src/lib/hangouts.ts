@@ -6,6 +6,7 @@ import { isDemoMode } from './demoMode';
 import { isSupportedImageFile, isSupportedVideoFile } from '../utils/mediaUtils';
 import { getCachedBlockedIds } from './safety';
 import { toHandle } from './cloudSync';
+import { isStagingEnv } from './appEnv';
 
 export type HangoutMediaKind = 'photo' | 'video';
 export type HangoutStatus = 'draft' | 'published';
@@ -106,7 +107,7 @@ export async function loadMyHangoutLimits(): Promise<MyHangoutLimits | null> {
 const BUCKET = 'hangout-media';
 const LOCAL_HANGOUTS_KEY = 'rada_hangouts_local_v1';
 const isLocalId = (id?: string) => !id || id.startsWith('demo-') || id.startsWith('showcase-') || id.startsWith('local-');
-const ready = (uidOrId?: string) => Boolean(isSupabaseConfigured && supabase && !isDemoMode() && !isLocalId(uidOrId));
+const ready = (uidOrId?: string) => Boolean(isSupabaseConfigured && supabase && !isDemoMode() && !isStagingEnv() && !isLocalId(uidOrId));
 
 function readLocalHangouts(): Hangout[] {
   try {
