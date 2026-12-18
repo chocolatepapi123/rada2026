@@ -29,7 +29,6 @@ import { AdminManualPayments } from './AdminManualPayments';
 import { AdminYourNextMovePanel } from './AdminYourNextMovePanel.tsx';
 import { AdminTopTenPanel } from './AdminTopTenPanel.tsx';
 import { AdminSpotReviewPanel, SpotCategoryEditorModal, type EditableSpotTarget } from './AdminSpotReviewPanel.tsx';
-import { TripadvisorDiscovery } from './admin/TripadvisorDiscovery.tsx';
 import { supabase } from '../lib/supabase';
 import { initialBusinesses } from '../data/initialData.ts';
 import type { ToastOptions } from './Toast.tsx';
@@ -38,7 +37,7 @@ import { SPOT_CATEGORIES as CANONICAL_SPOT_CATEGORIES, parseExtraCategories } fr
 import { SpotCategoryTile, SpotCategoryBadges } from './SpotCategoryBadge.tsx';
 
 type VerificationStatus = 'pending' | 'approved' | 'rejected';
-type TabId = 'overview' | 'top10' | 'ynm' | 'pending_spots' | 'spot_review' | 'claims' | 'verification' | 'spots' | 'cinema' | 'users' | 'subscriptions' | 'promotions' | 'payments' | 'reports' | 'tripadvisor' | 'health' | 'launch';
+type TabId = 'overview' | 'top10' | 'ynm' | 'pending_spots' | 'spot_review' | 'claims' | 'verification' | 'spots' | 'cinema' | 'users' | 'subscriptions' | 'promotions' | 'payments' | 'reports' | 'health' | 'launch';
 
 export interface AdminDashboardProps {
   businesses: BusinessAccount[];
@@ -576,7 +575,6 @@ export function AdminDashboardModal({
     { id: 'promotions', label: 'Promotions', icon: <CircleDollarSign className="w-4 h-4" />, enabled: isOfficial || myPermissions.canManageSubscriptions },
     { id: 'payments', label: 'Payments', icon: <CircleDollarSign className="w-4 h-4" />, enabled: isOfficial || myPermissions.canManageSubscriptions },
     { id: 'reports', label: 'Reports', icon: <Flag className="w-4 h-4" />, enabled: isOfficial || myPermissions.canManageUsers },
-    { id: 'tripadvisor', label: 'Tripadvisor', icon: <Globe className="w-4 h-4" />, enabled: isOfficial },
     { id: 'health', label: 'Health', icon: <LayoutDashboard className="w-4 h-4" />, enabled: isOfficial },
     { id: 'launch', label: 'Launch cleanup', icon: <ShieldCheck className="w-4 h-4" />, enabled: isOfficial },
   ];
@@ -1423,7 +1421,6 @@ export function AdminDashboardModal({
                 onContentModerated={onContentModerated}
               />
             )}
-            {tab === 'tripadvisor' && isOfficial && <TripadvisorDiscovery showToast={toast} />}
             {tab === 'health' && <AdminHealthPanel toast={toast} />}
             {tab === 'launch' && <AdminLaunchChecklistPanel toast={toast} />}
 
