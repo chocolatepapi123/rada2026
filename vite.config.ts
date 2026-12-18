@@ -43,12 +43,28 @@ export default defineConfig(({ mode }) => {
   // The public address of the site, used for share previews (og:image, canonical). Set VITE_PUBLIC_URL when you get a custom domain.
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   const publicUrl = String(process.env.VITE_PUBLIC_URL || env.VITE_PUBLIC_URL || 'https://radaa.app').replace(/\/+$/, '');
+  const isProdGtmEnabled =
+    mode === 'production' &&
+    /^https:\/\/(www\.)?radaa\.app$/i.test(publicUrl) &&
+    process.env.VITE_DISABLE_GTM !== 'true' &&
+    env.VITE_DISABLE_GTM !== 'true';
   return {
     plugins: [
       react(),
       tailwindcss(),
       serveCleanLegalPages(),
-      { name: 'rada-public-url', transformIndexHtml: (html: string) => html.replace(/__PUBLIC_URL__/g, publicUrl) },
+      {
+        name: 'rada-public-url',
+        transformIndexHtml: (html: string) => {
+          let out = html.replace(/__PUBLIC_URL__/g, publicUrl);
+          if (!isProdGtmEnabled) {
+            out = out
+              .replace(/\s*<!-- Google Tag Manager -->[\s\S]*?<!-- End Google Tag Manager -->/g, '')
+              .replace(/\s*<!-- Google Tag Manager \(noscript\) -->[\s\S]*?<!-- End Google Tag Manager \(noscript\) -->/g, '');
+          }
+          return out;
+        },
+      },
     ],
     resolve: {
       alias: {
