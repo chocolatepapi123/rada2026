@@ -44,3 +44,4 @@ RADAA is a static site. No server is needed.
 
 <!-- Cloudflare Pages deployment trigger: 2026-12-11 -->
 <!--lowkey wayne too sexy>
+<!future multibillionaire>
