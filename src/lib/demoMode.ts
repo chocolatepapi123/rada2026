@@ -46,7 +46,14 @@ export function createDemoController(options: DemoControllerOptions): DemoContro
   const storage = options.storage ?? null;
 
   function readDemoFlag(): boolean {
-    if (!demoAllowed) return false;
+    if (!demoAllowed) {
+      try {
+        storage?.removeItem(KEY);
+      } catch {
+        // ignore storage unavailability
+      }
+      return false;
+    }
     try {
       if (!hasWindow) return !options.supabaseConfigured;
       const p = new URLSearchParams(options.search || '').get('demo');
