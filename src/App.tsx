@@ -20,6 +20,7 @@ import {
 import { track } from './lib/tracking';
 import { logPlatformEvent } from './lib/platformAnalytics';
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense, memo } from 'react';
+import { MotionConfig } from 'motion/react';
 import { DEFAULT_APP_COLOR, applyAppColor } from './lib/appTheme';
 import { useTabSwipe } from './lib/useTabSwipe';
 import { useIntents } from './lib/userIntent';
@@ -3628,8 +3629,10 @@ export default function App() {
   }, [showSplash, authLoading, isPwaInstalled, suspensionReason]);
 
   return (
-    <ToastProvider>
-      <BusinessesProvider businesses={businesses}>
+    <MotionConfig reducedMotion={typeof document !== 'undefined' && document.documentElement.classList.contains('low-end') ? 'always' : 'user'}>
+      <ErrorBoundary>
+        <ToastProvider>
+          <BusinessesProvider businesses={businesses}>
         <div className="min-h-screen text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200 antialiased overflow-x-clip">
           {/* Primary Application Splash Screen */}
           {showSplash && <SplashScreen durationMs={1200} onDismiss={handleSplashDismiss} />}
@@ -4454,9 +4457,11 @@ export default function App() {
           />
         </>
       )}
-        </div>
-      </BusinessesProvider>
-    </ToastProvider>
+          </div>
+        </BusinessesProvider>
+      </ToastProvider>
+      </ErrorBoundary>
+    </MotionConfig>
   );
 }
  

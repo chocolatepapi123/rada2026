@@ -109,29 +109,38 @@ function onError(e: Event) {
   if (img instanceof HTMLImageElement) fallBack(img); // one retry with the original picture
 }
 
+let imageOptimizerStarted = false;
+
 export function startImageOptimizer() {
-  if (typeof window === 'undefined' || typeof MutationObserver === 'undefined') return;
-  document.addEventListener('error', onError, true);
+  try {
+    if (imageOptimizerStarted || typeof window === 'undefined' || typeof MutationObserver === 'undefined') return;
+    imageOptimizerStarted = true;
+    document.addEventListener('error', onError, true);
 
-  const scan = (root: ParentNode) => root.querySelectorAll?.('img').forEach((i) => process(i as HTMLImageElement));
-  scan(document);
+    const scan = (root: ParentNode) => root.querySelectorAll?.('img').forEach((i) => process(i as HTMLImageElement));
+    scan(document);
 
-  const mo = new MutationObserver((records) => {
-    for (const r of records) {
-      if (r.type === 'attributes') {
-        const t = r.target;
-        if (t instanceof HTMLImageElement) {
-          // React changed the picture: forget our old rewrite and do it again
-          if (t.dataset.radaDone && t.getAttribute('src') !== t.dataset.radaDone) { delete t.dataset.radaDone; delete t.dataset.radaFellBack; delete t.dataset.raw; }
-          process(t);
+    const mo = new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === 'attributes') {
+          const t = r.target;
+          if (t instanceof HTMLImageElement) {
+            // React changed the picture: forget our old rewrite and do it again
+            if (t.dataset.radaDone && t.getAttribute('src') !== t.dataset.radaDone) { delete t.dataset.radaDone; delete t.dataset.radaFellBack; delete t.dataset.raw; }
+            process(t);
+          }
+        } else {
+          r.addedNodes.forEach((n) => {
+            if (n instanceof HTMLImageElement) process(n);
+            else if (n instanceof HTMLElement) scan(n);
+          });
         }
-      } else {
-        r.addedNodes.forEach((n) => {
-          if (n instanceof HTMLImageElement) process(n);
-          else if (n instanceof HTMLElement) scan(n);
-        });
       }
+    });
+    if (document.documentElement) {
+      mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
     }
-  });
-  mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  } catch {
+    /* ignore image optimizer setup failures */
+  }
 }
