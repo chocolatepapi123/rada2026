@@ -1,0 +1,126 @@
+name: Timbuktu Accommodation Seeder
+
+# Manual-only workflow. No automatic schedule/cron is enabled by default.
+# Uses its own concurrency group and kill switch (`timbuktu_accommodation_seeder_enabled`),
+# completely separate from the existing general seeder workflows (`seed.yml`, `seed-stop.yml`).
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Execution mode (defaults to dry-run; automated extraction remains permission-gated)
+        type: choice
+        required: true
+        default: dry-run
+        options:
+          - dry-run
+          - discover
+          - enrich
+          - extract
+          - stop
+      region:
+        description: Optional region filter from seeder/institutions.csv
+        type: choice
+        required: false
+        default: all
+        options:
+          - all
+          - nairobi_west
+          - nairobi_north_east
+          - kiambu
+          - kajiado
+          - machakos
+      candidates_file:
+        description: Optional path to a manually supplied JSON candidate file
+        type: string
+        required: false
+        default: ""
+      max_properties:
+        description: Max properties to process in this run (0 = use default daily cap)
+        type: string
+        required: false
+        default: "25"
+      enable_switch:
+        description: Set independent kill switch ON before non-dry-run execution
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: rada-timbuktu-accommodation-seed
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET || 'rada-media' }}
+      R2_PUBLIC_BASE: ${{ secrets.R2_PUBLIC_BASE }}
+      SPOT_DETAILS_CRON_TOKEN: ${{ secrets.SPOT_DETAILS_CRON_TOKEN }}
+      # Permission gates remain DISABLED by default. Do not flip these to true without
+      # completing robots.txt review, terms review, and documented source authorization.
+      TIMBUKTU_AUTOMATED_EXTRACTION_ENABLED: ${{ vars.TIMBUKTU_AUTOMATED_EXTRACTION_ENABLED || 'false' }}
+      TIMBUKTU_ROBOTS_REVIEWED: ${{ vars.TIMBUKTU_ROBOTS_REVIEWED || 'false' }}
+      TIMBUKTU_TERMS_REVIEWED: ${{ vars.TIMBUKTU_TERMS_REVIEWED || 'false' }}
+      TIMBUKTU_AUTHORIZATION_REF: ${{ secrets.TIMBUKTU_AUTHORIZATION_REF }}
+      TIMBUKTU_AUTHORIZED_BY: ${{ vars.TIMBUKTU_AUTHORIZED_BY || '' }}
+      TIMBUKTU_AUTHORIZED_AT: ${{ vars.TIMBUKTU_AUTHORIZED_AT || '' }}
+      TIMBUKTU_ALLOW_IMAGES: ${{ vars.TIMBUKTU_ALLOW_IMAGES || 'false' }}
+      TIMBUKTU_ALLOW_COPY: ${{ vars.TIMBUKTU_ALLOW_COPY || 'false' }}
+      OFFICIAL_SITE_EXTRACTION_ENABLED: ${{ vars.OFFICIAL_SITE_EXTRACTION_ENABLED || 'false' }}
+      TIMBUKTU_MAX_DAILY_PROPERTIES: ${{ inputs.max_properties || '25' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        if: inputs.mode != 'stop'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r seeder/requirements.txt
+
+      - name: Stop Timbuktu accommodation seeder
+        if: inputs.mode == 'stop'
+        run: python seeder/timbuktu_accommodation_seed.py --stop
+
+      - name: Run Timbuktu accommodation seeder
+        if: inputs.mode != 'stop'
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_REGION: ${{ inputs.region }}
+          INPUT_CANDIDATES_FILE: ${{ inputs.candidates_file }}
+          INPUT_ENABLE_SWITCH: ${{ inputs.enable_switch }}
+        run: |
+          args=(--mode "$INPUT_MODE" --output-report "timbuktu-run-report.json")
+          if [ "$INPUT_REGION" != "all" ] && [ -n "$INPUT_REGION" ]; then
+            args+=(--region "$INPUT_REGION")
+          fi
+          if [ -n "$INPUT_CANDIDATES_FILE" ]; then
+            args+=(--input "$INPUT_CANDIDATES_FILE")
+          fi
+          if [ "$INPUT_ENABLE_SWITCH" = "true" ] && [ "$INPUT_MODE" != "dry-run" ]; then
+            args+=(--enable)
+          fi
+          python seeder/timbuktu_accommodation_seed.py "${args[@]}"
+
+      - name: Upload run report artifact
+        if: always() && inputs.mode != 'stop'
+        uses: actions/upload-artifact@v4
+        with:
+          name: timbuktu-accommodation-report-${{ github.run_id }}
+          path: timbuktu-run-report.json
+          if-no-files-found: ignore
+          retention-days: 30
