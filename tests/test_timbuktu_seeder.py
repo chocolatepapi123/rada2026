@@ -1,8 +1,11 @@
 import csv
+import http.server
 import json
 import re
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
@@ -305,12 +308,52 @@ class TestPermissionsRobotsAndUrlSafety(unittest.TestCase):
             adapter_429.fetch_page("https://trips.timbuktutravel.com/kenya/lodge")
         self.assertEqual(ctx2.exception.status_code, 429)
 
-    def test_manual_urls_enter_pipeline_without_scraping(self):
+    def test_manual_urls_never_infer_name_or_location_from_slug(self):
         adapter = tas.TimbuktuSourceAdapter(cfg.SourcePermissionConfig())
-        cands = adapter.build_manual_url_candidates(["https://trips.timbuktutravel.com/kenya/hemingways-nairobi"])
+        cands = adapter.build_manual_url_candidates(["https://trips.timbuktutravel.com/kenya/karen-hemingways-nairobi"])
         self.assertEqual(len(cands), 1)
         self.assertEqual(cands[0]["source_provider"], cfg.SOURCE_PROVIDER_TIMBUKTU)
+        self.assertIsNone(cands[0]["property_name"])
+        self.assertIsNone(cands[0]["county"])
+        self.assertIsNone(cands[0].get("area"))
+        self.assertIsNone(cands[0].get("town"))
         self.assertIsNone(cands[0]["official_website"])
+        self.assertTrue(cands[0]["manual_url_only"])
+
+        report = tas.run_pipeline(mode="dry-run", candidates=cands)
+        self.assertEqual(report.candidates_ingested_count, 0)
+        self.assertEqual(report.actual_website_enrichment_count, 0)
+        self.assertEqual(report.candidates_missing_info_count, 1)
+        entry = report.candidates_missing_info[0]
+        self.assertEqual(entry["source_url"], "https://trips.timbuktutravel.com/kenya/karen-hemingways-nairobi")
+        self.assertEqual(entry["missing_fields"], ["property_name", "location"])
+        self.assertEqual(entry["reason"], "missing_property_name_and_location")
+
+    def test_manual_json_candidate_with_valid_location_distinguished_from_enrichment(self):
+        cands = [{
+            "property_name": "Hemingways Nairobi",
+            "property_type": "Boutique Hotel",
+            "country": "Kenya",
+            "county": "Nairobi",
+            "area": "Karen",
+            "source_url": "https://trips.timbuktutravel.com/kenya/hemingways-nairobi",
+            "source_provider": cfg.SOURCE_PROVIDER_TIMBUKTU,
+            "official_website": "https://hemingways-collection.example.com/nairobi",
+        }]
+        report = tas.run_pipeline(mode="dry-run", candidates=cands)
+        payload = report.to_dict()
+        self.assertEqual(payload["candidates_ingested_count"], 1)
+        self.assertEqual(payload["candidates_missing_info_count"], 0)
+        self.assertEqual(payload["actual_website_enrichment_count"], 0)
+        self.assertFalse(payload["website_enrichment_performed"])
+        self.assertEqual(payload["enriched_count"], 0)
+        self.assertEqual(payload["stage_summary"]["candidate_ingestion"]["accepted"], 1)
+        self.assertFalse(payload["stage_summary"]["website_enrichment"]["performed"])
+        preview = payload["records_preview"][0]
+        self.assertEqual(preview["region"], "nairobi_west")
+        self.assertEqual(preview["area"], "Karen")
+        self.assertEqual(preview["stage"], "candidate_ingestion")
+        self.assertFalse(preview["website_enriched"])
 
     def test_url_safety_blocks_private_loopback_and_metadata_urls(self):
         blocked = [
@@ -477,7 +520,9 @@ class TestPipelineDryRunAndStop(unittest.TestCase):
             s3_client=s3,
         )
         self.assertTrue(report.dry_run)
-        self.assertEqual(report.enriched_count, 1)
+        self.assertEqual(report.candidates_ingested_count, 1)
+        self.assertEqual(report.actual_website_enrichment_count, 0)
+        self.assertEqual(report.enriched_count, 0)
         self.assertEqual(report.verified_protected_count, 1)
         self.assertEqual(report.images_accepted, 1)
         self.assertEqual(report.images_blocked, 1)
@@ -487,6 +532,7 @@ class TestPipelineDryRunAndStop(unittest.TestCase):
         payload = report.to_dict()
         self.assertEqual(payload["kill_switch_key"], "timbuktu_accommodation_seeder_enabled")
         self.assertFalse(payload["permission_gate_state"]["automated_extraction_permitted"])
+        self.assertFalse(payload["website_enrichment_performed"])
         json.dumps(payload)  # Must be JSON-serializable
 
     def test_stop_only_disables_accommodation_kill_switch(self):
@@ -495,6 +541,72 @@ class TestPipelineDryRunAndStop(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertFalse(sb.switches[cfg.KILL_SWITCH_KEY])
         self.assertTrue(sb.switches["seeder_enabled"], "General seeder switch must remain completely untouched")
+
+    def test_stop_command_works_on_clean_runner_without_third_party_packages(self):
+        switches = {
+            "seeder_enabled": True,
+            cfg.KILL_SWITCH_KEY: True,
+        }
+        requests_seen = []
+
+        class MockSupabaseHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                requests_seen.append(("POST", self.path, body))
+                for row in body:
+                    switches[row["key"]] = bool(row["enabled"])
+                self.send_response(204)
+                self.end_headers()
+
+            def do_GET(self):
+                requests_seen.append(("GET", self.path, None))
+                enabled = switches.get(cfg.KILL_SWITCH_KEY, False)
+                resp_bytes = json.dumps([{"enabled": enabled}]).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), MockSupabaseHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            script = (
+                "import sys; "
+                "sys.modules['requests'] = None; "
+                "sys.modules['boto3'] = None; "
+                "sys.modules['cv2'] = None; "
+                "sys.path.insert(0, 'seeder'); "
+                "import timbuktu_accommodation_seed as tas; "
+                "sys.exit(tas.main(['--stop']))"
+            )
+            env = {
+                "PATH": "",
+                "SUPABASE_URL": f"http://127.0.0.1:{port}",
+                "SUPABASE_SERVICE_ROLE_KEY": "test-service-key",
+            }
+            proc = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=str(ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr} stdout={proc.stdout}")
+            self.assertFalse(switches[cfg.KILL_SWITCH_KEY])
+            self.assertTrue(switches["seeder_enabled"])
+            self.assertIn("timbuktu_accommodation_seeder_enabled = false (confirmed)", proc.stdout)
+            self.assertTrue(any(m == "POST" and "feature_switches" in p for m, p, _ in requests_seen))
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_cli_dry_run_exits_zero_and_writes_report(self):
         with tempfile.TemporaryDirectory() as td:
@@ -514,7 +626,10 @@ class TestPipelineDryRunAndStop(unittest.TestCase):
             self.assertEqual(rc, 0)
             data = json.loads(out_file.read_text(encoding="utf-8"))
             self.assertTrue(data["dry_run"])
-            self.assertEqual(data["enriched_count"], 1)
+            self.assertEqual(data["candidates_ingested_count"], 1)
+            self.assertEqual(data["actual_website_enrichment_count"], 0)
+            self.assertFalse(data["website_enrichment_performed"])
+            self.assertEqual(data["enriched_count"], 0)
             self.assertEqual(data["records_preview"][0]["region"], "kiambu")
 
 

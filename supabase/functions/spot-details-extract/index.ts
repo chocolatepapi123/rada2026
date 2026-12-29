@@ -35,8 +35,19 @@ class AccessDeniedError extends Error {
   }
 }
 
-const ACCOMMODATION_CATEGORIES = new Set(["Hotels & Stays", "Getaways & Resorts"]);
+const ACCOMMODATION_CATEGORY_LIST = ["Hotels & Stays", "Getaways & Resorts"] as const;
+const ACCOMMODATION_CATEGORIES = new Set<string>(ACCOMMODATION_CATEGORY_LIST);
 const BOT_USER_AGENT = "RADA-bot/1.0";
+
+function isAccommodationCategory(category: unknown): boolean {
+  return typeof category === "string" && ACCOMMODATION_CATEGORIES.has(category);
+}
+
+function isEligibleForExtraction(spot: { category?: unknown } | null | undefined, accommodationMode: boolean): boolean {
+  if (!spot) return false;
+  if (!accommodationMode) return true;
+  return isAccommodationCategory(spot.category);
+}
 
 const SOCIAL_HOSTS = new Set([
   "instagram.com", "facebook.com", "m.facebook.com", "fb.com", "fb.me", "tiktok.com", "linktr.ee",
@@ -520,6 +531,9 @@ async function allIds(table: string, col: string, filter?: (q: any) => any): Pro
 }
 
 async function processSpot(spot: any, force: boolean, accommodationMode = false): Promise<{ status: string; detail?: string }> {
+  if (accommodationMode && !isAccommodationCategory(spot?.category)) {
+    return { status: "skipped", detail: `category "${spot?.category ?? "unknown"}" is not eligible when accommodation_mode is true` };
+  }
   const base = { spot_id: spot.id, source: "website", source_urls: [spot.website] as string[], verified: false };
   const save = async (fields: Record<string, unknown>) => {
     const { error } = await admin.from("spot_details").upsert({ ...base, ...fields }, { onConflict: "spot_id", ignoreDuplicates: !force });
@@ -607,13 +621,35 @@ Deno.serve(async (req) => {
     if (force) {
       const { data: existing } = await admin.from("spot_details").select("verified").eq("spot_id", body.spot_id).maybeSingle();
       if (existing?.verified) return json({ error: "that spot is verified; not overwriting" }, 409);
-      const { data } = await admin.from("unclaimedspots").select("id,name,category,website").eq("id", body.spot_id).not("website", "is", null).neq("website", "");
-      queue = data ?? [];
+      const { data: targetSpot } = await admin.from("unclaimedspots").select("id,name,category,website").eq("id", body.spot_id).maybeSingle();
+      if (accommodationMode && targetSpot && !isAccommodationCategory(targetSpot.category)) {
+        return json({
+          error: `spot category "${targetSpot.category ?? "unknown"}" is not allowed in accommodation_mode (allowed: Hotels & Stays, Getaways & Resorts)`,
+          processed: 0,
+          remaining: 0,
+          results: [{ name: targetSpot.name, status: "skipped", detail: "ineligible category for accommodation_mode" }],
+        }, 422);
+      }
+      if (targetSpot && typeof targetSpot.website === "string" && targetSpot.website.trim()) {
+        queue = [targetSpot];
+      } else {
+        queue = [];
+      }
       remainingBefore = queue.length;
     } else {
-      const spots = await allIds("unclaimedspots", "id,name,category,website", (q) => q.not("website", "is", null).neq("website", ""));
+      const spots = await allIds(
+        "unclaimedspots",
+        "id,name,category,website",
+        (q) => {
+          let filtered = q.not("website", "is", null).neq("website", "");
+          if (accommodationMode) {
+            filtered = filtered.in("category", [...ACCOMMODATION_CATEGORY_LIST]);
+          }
+          return filtered;
+        },
+      );
       const done = new Set((await allIds("spot_details", "spot_id")).map((r) => r.spot_id));
-      const todo = spots.filter((s) => !done.has(s.id));
+      const todo = spots.filter((s) => !done.has(s.id) && isEligibleForExtraction(s, accommodationMode));
       remainingBefore = todo.length;
       for (let i = todo.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -640,5 +676,5 @@ Deno.serve(async (req) => {
   }
 
   const processed = results.filter((r) => r.status === "saved" || r.status === "empty").length;
-  return json({ processed, remaining: Math.max(remainingBefore - processed, 0), stopped, results });
+  return json({ processed, remaining: Math.max(remainingBefore - processed, 0), accommodation_mode: accommodationMode, stopped, results });
 });

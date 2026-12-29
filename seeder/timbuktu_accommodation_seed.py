@@ -1034,7 +1034,8 @@ class TimbuktuSourceAdapter:
     def build_manual_url_candidates(self, urls: list[str], *, default_county: str = "") -> list[dict]:
         """
         Accept manually supplied property URLs (Timbuktu references or official property URLs)
-        so they enter the exact same normalization, location resolution, and enrichment pipeline.
+        so they enter the exact same validation and reporting pipeline.
+        Never infers a property name or geographic location from the URL slug.
         """
         candidates: list[dict] = []
         for raw_url in urls:
@@ -1045,17 +1046,15 @@ class TimbuktuSourceAdapter:
             if not ok:
                 raise ValueError(f"Invalid manual URL '{cleaned}': {reason}")
             timbuktu_ref = is_timbuktu_url(cleaned)
-            parsed = urlparse(cleaned)
-            slug = parsed.path.rstrip("/").split("/")[-1]
-            inferred_name = re.sub(r"[-_]+", " ", slug).strip().title() if slug else ""
             candidates.append({
-                "property_name": inferred_name or parsed.netloc,
+                "property_name": None,
                 "country": "Kenya",
                 "county": default_county or None,
                 "source_provider": SOURCE_PROVIDER_TIMBUKTU if timbuktu_ref else SOURCE_PROVIDER_MANUAL,
                 "source_url": cleaned,
                 "official_website": None if timbuktu_ref else cleaned,
                 "extraction_method": "manual_url_reference",
+                "manual_url_only": True,
                 "images": [],
             })
         return candidates
@@ -1265,21 +1264,41 @@ class SupabaseClient:
         self.key = service_role_key
 
     def request(self, method: str, path: str, *, json_body: Any = None, prefer: str = "") -> Any:
-        import requests
+        parsed_base = urlparse(self.base_url)
+        if parsed_base.scheme.lower() not in {"http", "https"} or not parsed_base.netloc:
+            raise SeederError(f"Invalid Supabase URL configured: {self.base_url}")
 
         headers = {
             "apikey": self.key,
             "Authorization": f"Bearer {self.key}",
             "Content-Type": "application/json",
+            "Accept": "application/json",
         }
         if prefer:
             headers["Prefer"] = prefer
-        resp = requests.request(method, f"{self.base_url}/rest/v1/{path}", headers=headers, json=json_body, timeout=30)
-        if resp.status_code >= 400:
-            raise SeederError(f"Supabase {method} {path} failed ({resp.status_code}): {resp.text[:300]}")
-        if not resp.text:
+
+        data_bytes: Optional[bytes] = None
+        if json_body is not None:
+            data_bytes = json.dumps(json_body).encode("utf-8")
+
+        url = f"{self.base_url}/rest/v1/{path}"
+        req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method.upper())
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                raw_text = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as err:
+            err_text = ""
+            try:
+                err_text = err.read(65536).decode("utf-8", errors="replace")
+            except Exception:  # noqa: BLE001
+                pass
+            raise SeederError(f"Supabase {method} {path} failed ({err.code}): {err_text[:300]}") from err
+        except urllib.error.URLError as err:
+            raise SeederError(f"Supabase {method} {path} network error: {err.reason}") from err
+
+        if not raw_text.strip():
             return None
-        return resp.json()
+        return json.loads(raw_text)
 
     def switch_enabled(self) -> bool:
         rows = self.request("GET", f"feature_switches?key=eq.{KILL_SWITCH_KEY}&select=enabled")
@@ -1423,6 +1442,9 @@ class RunReport:
     anchors_loaded: int = 0
     zones_loaded: int = 0
     discovered_count: int = 0
+    candidates_ingested_count: int = 0
+    candidates_missing_info_count: int = 0
+    actual_website_enrichment_count: int = 0
     enriched_count: int = 0
     inserted_count: int = 0
     updated_count: int = 0
@@ -1433,12 +1455,32 @@ class RunReport:
     images_blocked: int = 0
     errors: list[str] = field(default_factory=list)
     skipped_reasons: dict[str, int] = field(default_factory=dict)
+    candidates_missing_info: list[dict[str, Any]] = field(default_factory=list)
     permission_gate_state: dict[str, Any] = field(default_factory=dict)
     records_preview: list[dict[str, Any]] = field(default_factory=list)
 
     def skip(self, reason: str) -> None:
         self.skipped_count += 1
         self.skipped_reasons[reason] = self.skipped_reasons.get(reason, 0) + 1
+
+    def record_missing_info(
+        self,
+        *,
+        source_url: Optional[str],
+        property_name: Optional[str],
+        missing_fields: list[str],
+        reason: str,
+        extraction_method: Optional[str] = None,
+    ) -> None:
+        self.candidates_missing_info_count += 1
+        self.candidates_missing_info.append({
+            "source_url": source_url,
+            "property_name": property_name,
+            "missing_fields": missing_fields,
+            "reason": reason,
+            "extraction_method": extraction_method or "structured_input",
+        })
+        self.skip(reason)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1451,6 +1493,10 @@ class RunReport:
             "anchors_loaded": self.anchors_loaded,
             "zones_loaded": self.zones_loaded,
             "discovered_count": self.discovered_count,
+            "candidates_ingested_count": self.candidates_ingested_count,
+            "candidates_missing_info_count": self.candidates_missing_info_count,
+            "actual_website_enrichment_count": self.actual_website_enrichment_count,
+            "website_enrichment_performed": self.actual_website_enrichment_count > 0,
             "enriched_count": self.enriched_count,
             "inserted_count": self.inserted_count,
             "updated_count": self.updated_count,
@@ -1458,8 +1504,19 @@ class RunReport:
             "verified_protected_count": self.verified_protected_count,
             "skipped_count": self.skipped_count,
             "skipped_reasons": self.skipped_reasons,
+            "candidates_missing_info": self.candidates_missing_info[:50],
             "images_accepted": self.images_accepted,
             "images_blocked": self.images_blocked,
+            "stage_summary": {
+                "candidate_ingestion": {
+                    "accepted": self.candidates_ingested_count,
+                    "missing_info": self.candidates_missing_info_count,
+                },
+                "website_enrichment": {
+                    "performed": self.actual_website_enrichment_count > 0,
+                    "enriched": self.actual_website_enrichment_count,
+                },
+            },
             "error_count": len(self.errors),
             "errors": self.errors,
             "permission_gate_state": self.permission_gate_state,
@@ -1529,18 +1586,36 @@ def run_pipeline(
             continue
 
         name = _clean_str(item.get("property_name") or item.get("name"))
-        if not name:
-            report.skip("missing_property_name")
-            continue
+        source_url = _clean_str(item.get("source_url")) or _clean_str(item.get("official_website"))
+        extraction_method = _clean_str(item.get("extraction_method")) or "structured_input"
 
         if not _is_kenya(item):
             report.skip("non_kenya_property")
             continue
 
         loc = resolve_location(item, anchors)
+        missing_fields: list[str] = []
+        if not name:
+            missing_fields.append("property_name")
         if not loc["resolved"]:
-            report.skip(loc["reason"])
+            missing_fields.append("location")
+
+        if missing_fields:
+            if missing_fields == ["property_name", "location"]:
+                reason = "missing_property_name_and_location"
+            elif missing_fields == ["property_name"]:
+                reason = "missing_property_name"
+            else:
+                reason = loc["reason"]
+            report.record_missing_info(
+                source_url=source_url,
+                property_name=name,
+                missing_fields=missing_fields,
+                reason=reason,
+                extraction_method=extraction_method,
+            )
             continue
+
         if region and loc["region"] != region:
             report.skip("outside_requested_region")
             continue
@@ -1609,12 +1684,17 @@ def run_pipeline(
             else:
                 report.inserted_count += 1
 
-        report.enriched_count += 1
+        website_enriched = False
+        report.candidates_ingested_count += 1
+        if website_enriched:
+            report.actual_website_enrichment_count += 1
+        report.enriched_count = report.actual_website_enrichment_count
         processed += 1
         known_spots.append(spot_row)
         report.records_preview.append({
             "spot_id": spot_id,
             "property_name": name,
+            "source_url": record["provenance"].get("source_url"),
             "primary_category": primary_cat,
             "extra_categories": extra_cats,
             "region": loc["region"],
@@ -1622,6 +1702,8 @@ def run_pipeline(
             "anchor_name": loc["anchor_name"],
             "match_precision": loc["match_precision"],
             "confidence": record["confidence"],
+            "stage": "website_enrichment" if website_enriched else "candidate_ingestion",
+            "website_enriched": website_enriched,
             "action": "dry_run_preview" if dry_run else ("update" if existing_spot_id else "insert"),
             "accepted_images": len(accepted_imgs),
             "blocked_images": len(blocked_imgs),
@@ -1727,7 +1809,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "finished_at": report.finished_at,
                 "permission_gate_state": report.permission_gate_state,
                 "discovered_count": report.discovered_count,
-                "enriched_count": report.enriched_count,
+                "enriched_count": report.actual_website_enrichment_count,
                 "inserted_count": report.inserted_count,
                 "updated_count": report.updated_count,
                 "duplicate_count": report.duplicate_count,

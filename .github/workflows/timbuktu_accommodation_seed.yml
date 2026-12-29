@@ -94,7 +94,9 @@ jobs:
 
       - name: Stop Timbuktu accommodation seeder
         if: inputs.mode == 'stop'
-        run: python seeder/timbuktu_accommodation_seed.py --stop
+        run: |
+          # Uses Python standard library only (urllib) so stop works on a fresh runner without pip install.
+          python seeder/timbuktu_accommodation_seed.py --stop
 
       - name: Run Timbuktu accommodation seeder
         if: inputs.mode != 'stop'
