@@ -2,7 +2,6 @@
 // Drafts are private to the owner; published hangouts are visible to everyone signed in.
 // Other people can only do hangout-specific things: join next time, plan it, save the spot, say hi.
 import { supabase, isSupabaseConfigured } from './supabase';
-import { isDemoMode } from './demoMode';
 import { isSupportedImageFile, isSupportedVideoFile } from '../utils/mediaUtils';
 import { getCachedBlockedIds } from './safety';
 import { toHandle } from './cloudSync';
@@ -107,7 +106,7 @@ export async function loadMyHangoutLimits(): Promise<MyHangoutLimits | null> {
 const BUCKET = 'hangout-media';
 const LOCAL_HANGOUTS_KEY = 'rada_hangouts_local_v1';
 const isLocalId = (id?: string) => !id || id.startsWith('demo-') || id.startsWith('showcase-') || id.startsWith('local-');
-const ready = (uidOrId?: string) => Boolean(isSupabaseConfigured && supabase && !isDemoMode() && !isStagingEnv() && !isLocalId(uidOrId));
+const ready = (uidOrId?: string) => Boolean(isSupabaseConfigured && supabase && !isStagingEnv() && !isLocalId(uidOrId));
 
 function readLocalHangouts(): Hangout[] {
   try {
@@ -126,118 +125,6 @@ function writeLocalHangouts(items: Hangout[]): void {
   } catch {
     // ignore storage quota errors
   }
-}
-
-function seedDemoHangoutsFor(userId: string): Hangout[] {
-  if (!userId.startsWith('demo-') && !userId.startsWith('showcase-')) return [];
-  const d1 = new Date(Date.now() - 8 * 86400000).toISOString().slice(0, 10);
-  const d2 = new Date(Date.now() - 24 * 86400000).toISOString().slice(0, 10);
-  const d3 = new Date(Date.now() - 48 * 86400000).toISOString().slice(0, 10);
-  const lower = userId.toLowerCase();
-
-  if (lower.includes('mwende')) {
-    return [
-      {
-        id: `local-ho-${userId}-1`,
-        userId,
-        status: 'published',
-        caption: 'Early Saturday loops in Karura followed by iced matcha on the deck.',
-        spotId: '2',
-        spotTitle: 'Karura Forest Cafe',
-        area: 'Karura, Nairobi',
-        happenedOn: d1,
-        createdAt: new Date(Date.now() - 8 * 86400000).toISOString(),
-        publishedAt: new Date(Date.now() - 8 * 86400000).toISOString(),
-        media: [{ id: `local-hm-${userId}-1`, kind: 'photo', url: 'https://images.unsplash.com/photo-1448375240586-882707db888b?w=800&auto=format&fit=crop', path: 'local/mw1.jpg', position: 0 }],
-      },
-      {
-        id: `local-ho-${userId}-2`,
-        userId,
-        status: 'published',
-        caption: 'Golden hour cocktails before the live DJ set picked up.',
-        spotId: '1',
-        spotTitle: 'The Alchemist Bar',
-        area: 'Westlands, Nairobi',
-        happenedOn: d2,
-        createdAt: new Date(Date.now() - 24 * 86400000).toISOString(),
-        publishedAt: new Date(Date.now() - 24 * 86400000).toISOString(),
-        media: [{ id: `local-hm-${userId}-2`, kind: 'photo', url: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800&auto=format&fit=crop', path: 'local/mw2.jpg', position: 0 }],
-      },
-    ];
-  }
-
-  if (lower.includes('tito') || lower.includes('brian') || lower.includes('dennis')) {
-    return [
-      {
-        id: `local-ho-${userId}-1`,
-        userId,
-        status: 'published',
-        caption: 'Sunday brunch platters and acoustic covers out on the courtyard.',
-        spotId: '3',
-        spotTitle: 'K1 Klub House',
-        area: 'Parklands, Nairobi',
-        happenedOn: d1,
-        createdAt: new Date(Date.now() - 10 * 86400000).toISOString(),
-        publishedAt: new Date(Date.now() - 10 * 86400000).toISOString(),
-        media: [{ id: `local-hm-${userId}-1`, kind: 'photo', url: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=800&auto=format&fit=crop', path: 'local/tb1.jpg', position: 0 }],
-      },
-      {
-        id: `local-ho-${userId}-2`,
-        userId,
-        status: 'published',
-        caption: 'Taco runs and street market plates with the crew on Friday night.',
-        spotId: '4',
-        spotTitle: 'Nairobi Street Kitchen',
-        area: 'Westlands, Nairobi',
-        happenedOn: d3,
-        createdAt: new Date(Date.now() - 32 * 86400000).toISOString(),
-        publishedAt: new Date(Date.now() - 32 * 86400000).toISOString(),
-        media: [{ id: `local-hm-${userId}-2`, kind: 'photo', url: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=800&auto=format&fit=crop', path: 'local/tb2.jpg', position: 0 }],
-      },
-    ];
-  }
-
-  return [
-    {
-      id: `local-ho-${userId}-1`,
-      userId,
-      status: 'published',
-      caption: 'Sundowners and Afrobeats above Westlands. Best golden hour energy.',
-      spotId: '1',
-      spotTitle: 'The Alchemist Bar',
-      area: 'Westlands, Nairobi',
-      happenedOn: d1,
-      createdAt: new Date(Date.now() - 14 * 86400000).toISOString(),
-      publishedAt: new Date(Date.now() - 14 * 86400000).toISOString(),
-      media: [{ id: `local-hm-${userId}-1`, kind: 'photo', url: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800&auto=format&fit=crop', path: 'local/1.jpg', position: 0 }],
-    },
-    {
-      id: `local-ho-${userId}-2`,
-      userId,
-      status: 'published',
-      caption: 'Morning hike through Karura and hot chai after.',
-      spotId: '2',
-      spotTitle: 'Karura Forest Cafe',
-      area: 'Limuru Road, Nairobi',
-      happenedOn: d2,
-      createdAt: new Date(Date.now() - 40 * 86400000).toISOString(),
-      publishedAt: new Date(Date.now() - 40 * 86400000).toISOString(),
-      media: [{ id: `local-hm-${userId}-2`, kind: 'photo', url: 'https://images.unsplash.com/photo-1448375240586-882707db888b?w=800&auto=format&fit=crop', path: 'local/2.jpg', position: 0 }],
-    },
-    {
-      id: `local-ho-${userId}-3`,
-      userId,
-      status: 'published',
-      caption: 'Slow coffee and courtyard bites before heading home.',
-      spotId: '4',
-      spotTitle: 'Nairobi Street Kitchen',
-      area: 'Westlands, Nairobi',
-      happenedOn: d3,
-      createdAt: new Date(Date.now() - 55 * 86400000).toISOString(),
-      publishedAt: new Date(Date.now() - 55 * 86400000).toISOString(),
-      media: [{ id: `local-hm-${userId}-3`, kind: 'photo', url: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800&auto=format&fit=crop', path: 'local/3.jpg', position: 0 }],
-    },
-  ];
 }
 
 const rowToHangout = (r: any): Hangout => ({
@@ -272,8 +159,7 @@ export async function listHangouts(
   const mode = opts.drafts || 'exclude';
   const readLocalList = () => {
     const local = readLocalHangouts().filter((h) => h.userId === userId);
-    const all = local.length > 0 ? local : seedDemoHangoutsFor(userId);
-    return all
+    return local
       .filter((h) => (mode === 'only' ? h.status === 'draft' : mode === 'exclude' ? h.status === 'published' : true))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   };
@@ -332,36 +218,14 @@ export function matchesSpotId(
   return variants.some((v) => v === candidate || v.replace(/^unclaimed-/i, '') === candidateBare);
 }
 
-const DEMO_DIARY_PROFILES: Record<string, SpotDiaryAuthor> = {
-  'demo-mwende': {
-    id: 'demo-mwende',
-    handle: '@mwende_n',
-    name: 'Mwende',
-    avatar: '',
-    verified: true,
-  },
-  'demo-tito': {
-    id: 'demo-tito',
-    handle: '@tito_ke',
-    name: 'Tito',
-    avatar: '',
-    verified: false,
-  },
-};
-
 function getLocalSpotDiaryEntries(spotId: string | number, blockedIds: Set<string>): SpotDiaryEntry[] {
   const local = readLocalHangouts().filter(
     (h) => h.status === 'published' && matchesSpotId(h.spotId, spotId) && !blockedIds.has(h.userId)
   );
-  const demoEntries: Hangout[] = isDemoMode()
-    ? ['demo-mwende', 'demo-tito'].flatMap((uid) =>
-        seedDemoHangoutsFor(uid).filter((h) => h.status === 'published' && matchesSpotId(h.spotId, spotId))
-      )
-    : [];
 
   const merged: Hangout[] = [];
   const seen = new Set<string>();
-  for (const h of [...local, ...demoEntries]) {
+  for (const h of local) {
     if (seen.has(h.id) || blockedIds.has(h.userId)) continue;
     seen.add(h.id);
     merged.push(h);
@@ -371,7 +235,7 @@ function getLocalSpotDiaryEntries(spotId: string | number, blockedIds: Set<strin
     .sort((a, b) => (b.publishedAt || b.createdAt).localeCompare(a.publishedAt || a.createdAt))
     .map((h) => ({
       ...h,
-      author: DEMO_DIARY_PROFILES[h.userId] || {
+      author: {
         id: h.userId,
         handle: '@radaa_member',
         name: 'RADAA Member',
@@ -400,12 +264,12 @@ export async function listSpotDiaryEntries(params: {
 
   const localFallback = getLocalSpotDiaryEntries(params.spotId, blockedIds);
 
-  if (!isSupabaseConfigured || !supabase || isDemoMode()) {
+  if (!isSupabaseConfigured || !supabase) {
     const slice = localFallback.slice(offset, offset + limit);
     return {
       items: slice,
       hasMore: offset + slice.length < localFallback.length,
-      error: null,
+      error: slice.length === 0 ? 'Diary entries are unavailable right now.' : null,
     };
   }
 

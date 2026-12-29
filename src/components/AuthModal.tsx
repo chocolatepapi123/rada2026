@@ -69,6 +69,66 @@ const primaryBtnCls =
   'w-full mt-2 py-3.5 bg-[#E0533C] hover:bg-[#cf4a35] active:scale-[0.99] font-black text-white rounded-2xl flex items-center justify-center gap-2 transition shadow-lg shadow-[#E0533C]/25 disabled:opacity-50 cursor-pointer text-sm';
 const linkBtnCls = 'text-[#E0533C] font-bold hover:underline cursor-pointer disabled:opacity-50 disabled:no-underline';
 
+export const AUTH_NOT_CONFIGURED_ERROR =
+  'Sign-in is currently unavailable because authentication is not configured. Please try again later.';
+
+export async function runConfiguredAuthTask(params: {
+  configured: boolean;
+  task: () => Promise<void>;
+  setLoading: (v: boolean) => void;
+  setErrorMsg: (msg: string) => void;
+  formatError: (err: unknown) => string;
+}): Promise<boolean> {
+  const { configured, task, setLoading, setErrorMsg, formatError } = params;
+  setLoading(true);
+  setErrorMsg('');
+
+  if (!configured) {
+    setLoading(false);
+    setErrorMsg(AUTH_NOT_CONFIGURED_ERROR);
+    return false;
+  }
+
+  try {
+    await task();
+    return true;
+  } catch (err) {
+    setErrorMsg(formatError(err));
+    return false;
+  } finally {
+    setLoading(false);
+  }
+}
+
+export async function startConfiguredGoogleAuth(params: {
+  configured: boolean;
+  startOAuth: () => Promise<void>;
+  clearConsent: () => void;
+  setGoogleLoading: (v: boolean) => void;
+  setErrorMsg: (msg: string) => void;
+  formatError: (err: unknown) => string;
+}): Promise<boolean> {
+  const { configured, startOAuth, clearConsent, setGoogleLoading, setErrorMsg, formatError } = params;
+  setGoogleLoading(true);
+  setErrorMsg('');
+
+  if (!configured) {
+    setGoogleLoading(false);
+    setErrorMsg(AUTH_NOT_CONFIGURED_ERROR);
+    return false;
+  }
+
+  try {
+    await startOAuth();
+    return true;
+  } catch (err) {
+    clearConsent();
+    setErrorMsg(formatError(err));
+    setGoogleLoading(false);
+    return false;
+  }
+}
+
 export function AuthModal({
   isOpen,
   onSuccess,
@@ -129,25 +189,13 @@ export function AuthModal({
 
   // ---------- helpers ----------
   async function run(task: () => Promise<void>) {
-    setLoading(true);
-    setErrorMsg('');
-
-    if (!isSupabaseConfigured) {
-      // Offline/local mock mode keeps the old behaviour
-      setTimeout(() => {
-        setLoading(false);
-        onSuccess();
-      }, 400);
-      return;
-    }
-
-    try {
-      await task();
-    } catch (err) {
-      setErrorMsg(friendlyAuthError(err));
-    } finally {
-      setLoading(false);
-    }
+    await runConfiguredAuthTask({
+      configured: isSupabaseConfigured,
+      task,
+      setLoading,
+      setErrorMsg,
+      formatError: friendlyAuthError,
+    });
   }
 
   function goTo(next: View) {
@@ -183,29 +231,22 @@ export function AuthModal({
         return;
       }
     }
-    setGoogleLoading(true);
-    setErrorMsg('');
 
-    if (!isSupabaseConfigured) {
-      setTimeout(() => {
-        setGoogleLoading(false);
-        onSuccess();
-      }, 400);
-      return;
-    }
-
-    try {
-      if (isSignUp) {
-        savePendingGoogleConsent(LEGAL_VERSION);
-      } else {
-        clearPendingGoogleConsent();
-      }
-      await signInWithGoogle();
-    } catch (err) {
-      clearPendingGoogleConsent();
-      setErrorMsg(friendlyAuthError(err));
-      setGoogleLoading(false);
-    }
+    await startConfiguredGoogleAuth({
+      configured: isSupabaseConfigured,
+      setGoogleLoading,
+      setErrorMsg,
+      clearConsent: clearPendingGoogleConsent,
+      formatError: friendlyAuthError,
+      startOAuth: async () => {
+        if (isSignUp) {
+          savePendingGoogleConsent(LEGAL_VERSION);
+        } else {
+          clearPendingGoogleConsent();
+        }
+        await signInWithGoogle();
+      },
+    });
   }
 
   async function handleGoogleConsentSubmit(e: React.FormEvent) {

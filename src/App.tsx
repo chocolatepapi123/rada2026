@@ -20,6 +20,7 @@ import {
 import { track } from './lib/tracking';
 import { logPlatformEvent } from './lib/platformAnalytics';
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense, memo } from 'react';
+import { MotionConfig } from 'motion/react';
 import { DEFAULT_APP_COLOR, applyAppColor } from './lib/appTheme';
 import { useTabSwipe } from './lib/useTabSwipe';
 import { useIntents } from './lib/userIntent';
@@ -88,11 +89,8 @@ import type { ModeratedContentKind } from './lib/moderation';
 
 import { fetchCinemaShowings, CINEMA_UPDATED_EVENT } from './lib/cinema.ts';
 import { fetchSeededCinema } from './lib/cinemaDb.ts';
-import { readJSON, writeJSON, writeJSONDebounced, purgeSeedData } from './lib/storage.ts';
+import { readJSON, writeJSON, writeJSONDebounced, purgeSeedData, isLegacyDemoId } from './lib/storage.ts';
 import { useSocialsCloud } from './lib/useSocialsCloud.ts';
-import { isDemoMode, isDemoId, setDemoAccountEmail, demoAwareUserId, setDemoGuest } from './lib/demoMode.ts';
-import { buildDemoOutings } from './data/demoData.ts';
-import { buildDemoVaultTickets } from './data/demoVault.ts';
 import { useUnclaimedSpots, mergeSpots, evictUnclaimedSpot, unclaimedRowToSpot } from './lib/spotsFeed.ts';
 import { persistOutsideSpot } from './lib/outsideSpots.ts';
 import { resolveNearestNeighborhood } from './lib/geo.ts';
@@ -365,12 +363,9 @@ const tabSlideDir = (tab: string): number => {
 
 export default function App() {
   const [session, setSession] = useState<any>(null);
-  // Demo accounts (see lib/demoPersonas.ts) open in Demo Mode automatically. Must run before anything reads isDemoMode().
-  setDemoAccountEmail(session?.user?.email);
   const [authLoading, setAuthLoading] = useState(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isGuestMode, setIsGuestMode] = useState<boolean>(false);
-  setDemoGuest(!session?.user?.id || isGuestMode); // guests get the pitch demo (see demoMode.ts)
   const [legalConsentStatus, setLegalConsentStatus] = useState<'unknown' | 'checking' | 'accepted' | 'required' | 'error'>('unknown');
   const [legalConsentError, setLegalConsentError] = useState<string>('');
   const legalConsentStatusRef = useRef<'unknown' | 'checking' | 'accepted' | 'required' | 'error'>('unknown');
@@ -863,7 +858,7 @@ export default function App() {
   };
 
   const requireAuth = (actionName: string, actionCallback: () => void) => {
-    if ((!session || isGuestMode) && !isDemoMode()) {
+    if (!session || isGuestMode) {
       setAuthModalMessage(`Please log in or create an account to ${actionName}.`);
       setIsAuthModalOpen(true);
       return;
@@ -1069,7 +1064,7 @@ export default function App() {
       const parsed = JSON.parse(saved);
 
       if (Array.isArray(parsed)) {
-        return parsed.filter((b: any) => b && b?.category !== 'thrift_store' && !LEGACY_BIZ_IDS.has(String(b.id)) && !isDemoId(b.id));
+        return parsed.filter((b: any) => b && b?.category !== 'thrift_store' && !LEGACY_BIZ_IDS.has(String(b.id)) && !isLegacyDemoId(b.id));
       }
     } catch (e) {
       console.error('Failed to load businesses:', e);
@@ -1199,20 +1194,13 @@ export default function App() {
   // Outings & Public Plans State
   const [outings, setOutings] = useState<OutingPlan[]>(() => {
     return readJSON<OutingPlan[]>('rada_outings_cache', initialOutings, Array.isArray)
-      .filter((o: any) => o && !isDemoId(o.id) && !String(o.id).startsWith('showcase-out-'));
+      .filter((o: any) => o && !isLegacyDemoId(o.id) && !String(o.id).startsWith('showcase-out-'));
   });
   const lastOutingsFetchRef = useRef<number>(0);
-  // Demo Mode only: mock hostings + anything created while recording. Never saved to Supabase or the cache.
-  const [demoOutings, setDemoOutings] = useState<OutingPlan[]>([]);
-  const allOutings = useMemo(
-    () => (isDemoMode()
-      ? [...demoOutings, ...outings.filter(o => !isDemoId(o.id))]
-      : outings),
-    [demoOutings, outings, session?.user?.email, isGuestMode]
-  );
+  const allOutings = outings;
 
   const currentVaultUserId = useMemo(
-    () => demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined),
+    () => (session?.user?.id && !isGuestMode ? session.user.id : undefined),
     [session?.user?.id, isGuestMode]
   );
 
@@ -1688,7 +1676,7 @@ export default function App() {
   // Restore outings and subscribe to live updates (approvals, revocations, date edits)
   useEffect(() => {
     void refreshOutings(true);
-    if (!session?.user?.id || isGuestMode || isDemoMode()) return;
+    if (!session?.user?.id || isGuestMode) return;
     return cloud.subscribeOutings(() => {
       void refreshOutings(true);
     });
@@ -1696,17 +1684,12 @@ export default function App() {
 
   // Refresh outings when switching into Outings, Vault, or Socials so cross-account updates appear immediately
   useEffect(() => {
-    if (isDemoMode()) return;
     if (paneTab === 'vault' || paneTab === 'outings' || paneTab === 'socials') {
       void refreshOutings(false);
     }
   }, [paneTab, refreshOutings]);
 
   const handleCreateOuting = async (newPlan: OutingPlan) => {
-    if (isDemoMode()) {
-      setDemoOutings(prev => [{ ...newPlan, id: newPlan.id.startsWith('demo-') ? newPlan.id : `demo-new-${newPlan.id}` }, ...prev]);
-      return;
-    }
     setOutings(prev => [newPlan, ...prev.filter(o => o.id !== newPlan.id)]);
     const res = await cloud.createOuting(newPlan);
     if (!res.error) logPlatformEvent('outing_host');
@@ -1721,11 +1704,6 @@ export default function App() {
   };
 
   const handleRequestJoin = async (outingId: string, attendee: OutingAttendee): Promise<boolean> => {
-    if (isDemoMode() && isDemoId(outingId)) {
-      setDemoOutings(prev => applyOptimisticJoinRequest(prev, outingId, attendee).updated);
-      return true;
-    }
-
     const matched = outings.find(o => o.id === outingId);
     let previousOuting: OutingPlan | null = matched ? cloneOutingSnapshot(matched) : null;
 
@@ -1757,12 +1735,6 @@ export default function App() {
     attendeeId: string,
     status: 'approved' | 'declined'
   ): Promise<boolean> => {
-    if (isDemoMode() && isDemoId(outingId)) {
-      setDemoOutings(prev => applyOptimisticAttendeeStatus(prev, outingId, attendeeId, status).updated);
-      if (status === 'approved') await socials.openOutingChat(outingId);
-      return true;
-    }
-
     const matched = outings.find(o => o.id === outingId);
     let previousOuting: OutingPlan | null = matched ? cloneOutingSnapshot(matched) : null;
     const matchedAtt = matched?.attendees?.find(a => a.id === attendeeId);
@@ -1826,22 +1798,7 @@ export default function App() {
   };
 
   const handleLeaveOuting = async (outingId: string, attendeeId: string) => {
-    const uid = demoAwareUserId(session?.user?.id);
-    if (isDemoMode() && isDemoId(outingId)) {
-      setDemoOutings(prev => prev.map(o => {
-        if (o.id !== outingId) return o;
-        const atts = (o.attendees || []).filter(
-          a => a.id !== attendeeId && (!uid || a.userId !== uid)
-        );
-        return {
-          ...o,
-          attendees: atts,
-          currentAttendeesCount: atts.filter(a => a.status === 'joined' || a.status === 'approved').length + 1,
-        };
-      }));
-      showToast('You left this outing.');
-      return;
-    }
+    const uid = session?.user?.id;
 
     const previousAttendees = outings.find(o => o.id === outingId)?.attendees;
     setOutings(prev => {
@@ -1889,14 +1846,6 @@ export default function App() {
     outingId: string,
     attendeeUserId: string
   ): Promise<void> => {
-    if (isDemoMode() && isDemoId(outingId)) {
-      setDemoOutings(prev =>
-        prev.map(o => (o.id === outingId ? applyRevokedAttendeeToOuting(o, attendeeUserId) : o))
-      );
-      showToast('Approval revoked.');
-      return;
-    }
-
     await cloud.revokeOutingAttendee(outingId, attendeeUserId);
 
     setOutings(prev => {
@@ -1922,13 +1871,6 @@ export default function App() {
     const params = buildUpdateOutingPayload(original, draft);
     if (!params) return original;
 
-    if (isDemoMode() && isDemoId(original.id)) {
-      const updatedDemo = mapUpdatedOutingResponse(null, original, fallbackSpot, draft);
-      setDemoOutings(prev => prev.map(o => (o.id === original.id ? updatedDemo : o)));
-      showToast('Outing updated.');
-      return updatedDemo;
-    }
-
     const rpcData = await cloud.updateOuting(params);
     const updatedOuting = mapUpdatedOutingResponse(rpcData, original, fallbackSpot, draft);
 
@@ -1944,12 +1886,6 @@ export default function App() {
   };
 
   const handleDeleteOuting = async (outingId: string): Promise<void> => {
-    if (isDemoMode() && isDemoId(outingId)) {
-      setDemoOutings(prev => prev.filter(o => o.id !== outingId));
-      showToast('Outing deleted.');
-      return;
-    }
-
     await cloud.deleteOuting(outingId);
 
     setOutings(prev => {
@@ -2039,7 +1975,7 @@ export default function App() {
 
 
   const persistStatusesCache = useCallback((list: StatusPost[]) => {
-    writeJSON('rada_statuses', list.filter(s => !isDemoId(s.id) && !String(s.id).startsWith('demo-st-')));
+    writeJSON('rada_statuses', list.filter(s => !isLegacyDemoId(s.id) && !String(s.id).startsWith('demo-st-')));
   }, []);
 
   const applyRemoteStatuses = useCallback((remoteStatuses: StatusPost[] | null) => {
@@ -2128,7 +2064,7 @@ export default function App() {
 
   // Sync state to localStorage
   useEffect(() => {
-    writeJSONDebounced('rada_businesses', businesses.filter(b => !isDemoId(b.id)), { stripImages: true });
+    writeJSONDebounced('rada_businesses', businesses.filter(b => !isLegacyDemoId(b.id)), { stripImages: true });
   }, [businesses]);
 
   useEffect(() => {
@@ -2163,7 +2099,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    writeJSONDebounced('rada_statuses', statuses.filter(s => !isDemoId(s.id) && !String(s.id).startsWith('demo-st-')));
+    writeJSONDebounced('rada_statuses', statuses.filter(s => !isLegacyDemoId(s.id) && !String(s.id).startsWith('demo-st-')));
   }, [statuses]);
 
   // Status lifecycle: every minute, and when the app comes back to the foreground,
@@ -2214,7 +2150,7 @@ export default function App() {
     try { localStorage.removeItem('rada_conversations'); localStorage.removeItem('rada_pending_requests'); localStorage.removeItem('rada_sent_requests'); } catch {}
   }, []);
   const socials = useSocialsCloud(
-    demoAwareUserId(session?.user?.id && !isGuestMode && !isConsentBlocked ? session.user.id : undefined),
+    session?.user?.id && !isGuestMode && !isConsentBlocked ? session.user.id : undefined,
     currentUserProfile?.handle || ''
   );
   const conversations = socials.conversations;
@@ -2301,24 +2237,6 @@ export default function App() {
       }
     };
   }, [navigateToTab]);
-
-  // Demo Mode: seed mock hostings once signed in (re-seeds only if your profile changes; anything you create is kept)
-  const demoUid = demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined);
-  useEffect(() => {
-    if (!isDemoMode() || !demoUid) return;
-    const seed = buildDemoOutings(demoUid, {
-      name: currentUserProfile?.name || 'You',
-      handle: currentUserProfile?.handle || '@you',
-      avatar: currentUserProfile?.avatar || '',
-    });
-    setDemoOutings(prev => [...seed.filter(o => !!(o.spotImage && String(o.spotImage).trim())), ...prev.filter(o => !/^demo-out-\d+$/.test(String(o.id)) && !String(o.id).startsWith('demo-past-') && !String(o.id).startsWith('showcase-out-'))]);
-  }, [demoUid, session?.user?.email, currentUserProfile?.handle, currentUserProfile?.name, currentUserProfile?.avatar]);
-
-  // Demo Mode: saved plans in the Vault (never saved to the device)
-  useEffect(() => {
-    if (!isDemoMode() || !demoUid) return;
-    setTickets(prev => [...buildDemoVaultTickets(), ...prev.filter(t => !String(t.id).startsWith('demo-vault-'))]);
-  }, [demoUid]);
 
   const [planDateChatId, setPlanDateChatId] = useState<string | null>(null);
 
@@ -3409,7 +3327,7 @@ export default function App() {
     setStatuses(prev => {
       const { updated, changed } = cloud.patchIdentityInStatuses(prev, uid, patch);
       if (changed) {
-        writeJSON('rada_statuses', updated.filter(s => !isDemoId(s.id) && !String(s.id).startsWith('demo-st-')));
+        writeJSON('rada_statuses', updated.filter(s => !isLegacyDemoId(s.id) && !String(s.id).startsWith('demo-st-')));
       }
       return updated;
     });
@@ -3673,9 +3591,11 @@ export default function App() {
   }, [showSplash, authLoading, isPwaInstalled, suspensionReason]);
 
   return (
-    <ToastProvider>
-      <BusinessesProvider businesses={businesses}>
-        <div className="min-h-screen text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200 antialiased overflow-x-clip">
+    <MotionConfig reducedMotion={typeof document !== 'undefined' && document.documentElement.classList.contains('low-end') ? 'always' : 'user'}>
+      <ErrorBoundary>
+        <ToastProvider>
+          <BusinessesProvider businesses={businesses}>
+            <div className="min-h-screen text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200 antialiased overflow-x-clip">
           {isStagingEnv() && (
             <div
               role="status"
@@ -3903,8 +3823,8 @@ export default function App() {
                 outings={allOutings}
                 spots={spots}
                 currentUserProfile={currentUserProfile}
-                currentUserId={demoAwareUserId(session?.user?.id)}
-                isUserSignedIn={Boolean(session?.user?.id) || isDemoMode()}
+                currentUserId={session?.user?.id}
+                isUserSignedIn={Boolean(session?.user?.id)}
                 onOpenAuth={() => setIsAuthModalOpen(true)}
                 onCreateOuting={handleCreateOuting}
                 onOpenPlans={() => setIsProfilePageOpen(true)}
@@ -3933,7 +3853,7 @@ export default function App() {
                 discoveryProfiles={discoveryProfiles}
                 conversations={conversations}
                 currentUserProfile={currentUserProfile}
-                myUserId={demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined)}
+                myUserId={session?.user?.id && !isGuestMode ? session.user.id : undefined}
                 onSendMessage={socials.sendMessage}
                 onEditMessage={socials.editMessage}
                 onDeleteMessagesForEveryone={socials.deleteMessagesForEveryone}
@@ -4137,9 +4057,9 @@ export default function App() {
               savedItems={savedItems}
               onToggleSave={handleToggleSave}
               onNavigateToCalendar={handleNavigateToCalendar}
-              currentUserId={demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined)}
+              currentUserId={session?.user?.id && !isGuestMode ? session.user.id : undefined}
               authenticatedUserId={session?.user?.id && !isGuestMode ? session.user.id : null}
-              isUserSignedIn={Boolean(session?.user?.id && !isGuestMode) || isDemoMode()}
+              isUserSignedIn={Boolean(session?.user?.id && !isGuestMode)}
               onDeleteReview={handleDeleteReview}
               onViewUserProfile={(profile) => setViewingProfile(profile)}
               onUpdateAttendeeStatus={handleUpdateAttendeeStatus}
@@ -4189,13 +4109,13 @@ export default function App() {
                         setViewingProfile(null);
                         resolve(true);
                       });
-                      if ((!session || isGuestMode) && !isDemoMode()) resolve(false);
+                      if (!session || isGuestMode) resolve(false);
                     })
                   }
                   showToast={showToast}
                   onOpenSavedItems={() => requireAuth('view saved collections', () => setIsSavedModalOpen(true))}
                   onOpenAccountSettings={() => setIsProfilePageOpen(true)}
-                  currentUserId={demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined)}
+                  currentUserId={session?.user?.id && !isGuestMode ? session.user.id : undefined}
                   onOpenAuth={() => setIsAuthModalOpen(true)}
                   spots={allMergedSpots}
                   events={allEvents}
@@ -4271,7 +4191,7 @@ export default function App() {
                   onOpenAuth={() => setIsAuthModalOpen(true)}
                   onProfileChange={handleOwnProfileChange}
                   outings={allOutings}
-                  myBusinesses={session?.user?.id ? businesses.filter(b => b.ownerId === session.user.id && !isDemoId(b.id)) : []}
+                  myBusinesses={session?.user?.id ? businesses.filter(b => b.ownerId === session.user.id && !isLegacyDemoId(b.id)) : []}
                   savedCount={savedItems.length}
                   onOpenSaved={() => setIsSavedModalOpen(true)}
                   isDarkMode={isDarkMode}
@@ -4379,7 +4299,7 @@ export default function App() {
                 onDeleteEvent={handleDeleteEvent}
                 initialTitle={createEventInitialTitle}
                 hostName={currentUserProfile?.handle || currentUserProfile?.name}
-                currentUserId={demoAwareUserId(session?.user?.id && !isGuestMode ? session.user.id : undefined)}
+                currentUserId={session?.user?.id && !isGuestMode ? session.user.id : undefined}
                 showToast={showToast}
               />
             </ErrorBoundary>
@@ -4507,9 +4427,11 @@ export default function App() {
           />
         </>
       )}
-        </div>
-      </BusinessesProvider>
-    </ToastProvider>
+            </div>
+          </BusinessesProvider>
+        </ToastProvider>
+      </ErrorBoundary>
+    </MotionConfig>
   );
 }
  

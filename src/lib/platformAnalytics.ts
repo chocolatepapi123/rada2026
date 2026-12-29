@@ -30,12 +30,12 @@ function sessionId(): string {
 let openedThisSession = false;
 
 export function logPlatformEvent(event: PlatformEvent, term?: string): void {
-  if (!isSupabaseConfigured) return;
-  if (event === 'app_open') {
-    if (openedThisSession) return;
-    openedThisSession = true;
-  }
   try {
+    if (!isSupabaseConfigured) return;
+    if (event === 'app_open') {
+      if (openedThisSession) return;
+      openedThisSession = true;
+    }
     void supabase
       .rpc('log_platform_event', { p_event: event, p_session: sessionId(), p_term: term ?? null })
       .then(() => undefined, () => undefined);

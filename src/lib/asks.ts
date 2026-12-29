@@ -2,8 +2,6 @@
 import { supabase } from './supabase';
 import { isCloudReady } from './socialsCloud';
 import { readVideoSeconds } from './hostVideos';
-import { isDemoMode } from './demoMode';
-import { demoAcceptReply, demoCloseAsk, demoCreateAsk, demoDeclineReply, demoFetchAsks, demoFetchReplies, demoPassAsk, demoReplyToAsk, demoSearchPlans } from '../data/demoAsks';
 import { isSupportedImageFile, isSupportedVideoFile } from '../utils/mediaUtils';
 import { fetchLiveProfilesByIds, type LiveProfileFetcher } from './profileDirectory';
 import { isStagingEnv, makeStagingId, StagingSafetyError } from './appEnv';
@@ -163,9 +161,9 @@ export async function uploadAskMedia(
     return { url: staged.url, type: 'image' };
   }
 
-  if (deps?.demo ?? isDemoMode()) {
+  if (deps?.demo) {
     logAskStage('upload:done', { bucket: 'demo', type: isVideo ? 'video' : 'image' });
-    return { url: URL.createObjectURL(file), type: isVideo ? 'video' : 'image' }; // Demo Mode: stays on this device
+    return { url: URL.createObjectURL(file), type: isVideo ? 'video' : 'image' };
   }
 
   if (!(deps?.cloudReady ?? isCloudReady())) {
@@ -279,8 +277,7 @@ export async function hydrateAskIdentities<T extends { user_id?: string | null; 
 
 /** Returns null when the request was cancelled or failed, so callers can keep what is already on screen. */
 export async function fetchAsks(area: string, signal?: AbortSignal): Promise<Ask[] | null> {
-  if (isDemoMode()) return demoFetchAsks(area);
-  if (!isCloudReady()) return [];
+  if (!isCloudReady()) return null;
   let q = supabase.rpc('asks_feed', { p_area: area || null });
   if (signal) q = q.abortSignal(signal);
   const { data, error } = await q;
@@ -361,12 +358,6 @@ export async function createAsk(
     }
   }
 
-  if (deps?.demo ?? isDemoMode()) {
-    await demoCreateAsk(body, cleanArea, expiresAt, media, plan, place);
-    logAskStage('rpc:create_ask:done', { outcome: 'demo' });
-    return null;
-  }
-
   if (!(deps?.cloudReady ?? isCloudReady())) {
     logAskStage('rpc:create_ask:error', { reason: 'cloud_not_configured' }, 'error');
     return 'Could not post rada: cloud connection is not configured.';
@@ -422,13 +413,11 @@ export async function createAsk(
 export async function searchPlans(q: string): Promise<PlanHit[]> {
   const term = q.trim();
   if (term.length < 2) return [];
-  if (isDemoMode()) return demoSearchPlans(term);
   const { data, error } = await supabase.rpc('ask_plan_search', { p_q: term });
   return error ? [] : ((data as PlanHit[]) || []);
 }
 export async function passAsk(id: string): Promise<void> {
   if (isStagingEnv()) throw new StagingSafetyError('passAsk');
-  if (isDemoMode()) return demoPassAsk(id);
   await supabase.rpc('pass_ask', { p_ask: id });
 }
 /** Like an ask. Returns null on success (and leaves the deck) or a readable error message on failure. No count is shown to anyone. */
@@ -441,9 +430,8 @@ export async function likeAsk(
   }
 ): Promise<string | null> {
   if (isStagingEnv()) return new StagingSafetyError('likeAsk').message;
-  const demo = deps?.demo ?? isDemoMode();
-  if (demo) {
-    await (deps?.onDemoPass ?? demoPassAsk)(id);
+  if (deps?.demo && deps?.onDemoPass) {
+    await deps.onDemoPass(id);
     return null;
   }
   try {
@@ -483,43 +471,36 @@ export async function closeAsk(id: string): Promise<string | null> {
       return clean(err?.message);
     }
   }
-  if (isDemoMode()) { await demoCloseAsk(id); return null; }
   const { error } = await supabase.rpc('close_ask', { p_ask: id });
   return error ? clean(error.message) : null;
 }
 export async function replyToAsk(id: string, message: string): Promise<string | null> {
   if (isStagingEnv()) return new StagingSafetyError('replyToAsk').message;
-  if (isDemoMode()) { await demoReplyToAsk(id); return null; }
   const { error } = await supabase.rpc('reply_to_ask', { p_ask: id, p_message: message });
   return error ? clean(error.message) : null;
 }
 export async function fetchReplies(id: string): Promise<AskReply[]> {
-  if (isDemoMode()) return demoFetchReplies(id);
   const { data } = await supabase.rpc('ask_replies_for', { p_ask: id });
   return hydrateAskIdentities((data as AskReply[]) || []);
 }
 export async function acceptReply(replyId: string): Promise<{ chatId: string | null; error: string | null }> {
   if (isStagingEnv()) return { chatId: null, error: new StagingSafetyError('acceptReply').message };
-  if (isDemoMode()) return demoAcceptReply(replyId);
   const { data, error } = await supabase.rpc('accept_ask_reply', { p_reply: replyId });
   return error ? { chatId: null, error: clean(error.message) } : { chatId: data as string, error: null };
 }
 export async function declineReply(replyId: string): Promise<string | null> {
   if (isStagingEnv()) return new StagingSafetyError('declineReply').message;
-  if (isDemoMode()) { await demoDeclineReply(replyId); return null; }
   const { error } = await supabase.rpc('decline_ask_reply', { p_reply: replyId });
   return error ? clean(error.message) : null;
 }
 export async function blockUser(userId: string): Promise<string | null> {
   if (isStagingEnv()) return new StagingSafetyError('blockUser').message;
-  if (isDemoMode()) return null;
   const { data: u } = await supabase.auth.getUser(); if (!u.user) return 'Sign in first.';
   const { error } = await supabase.from('user_blocks').insert({ blocker_id: u.user.id, blocked_id: userId });
   return error && !/duplicate/i.test(error.message) ? clean(error.message) : null;
 }
 export async function reportAsk(ask: Ask, reason: string): Promise<string | null> {
   if (isStagingEnv()) return new StagingSafetyError('reportAsk').message;
-  if (isDemoMode()) return null;
   const { data: u } = await supabase.auth.getUser(); if (!u.user) return 'Sign in first.';
   const { error } = await supabase.from('user_reports').insert({ reporter_id: u.user.id, reported_id: ask.user_id, context: 'other', context_id: `ask:${ask.id}`, reason, details: ask.body.slice(0, 300) });
   return error ? clean(error.message) : null;

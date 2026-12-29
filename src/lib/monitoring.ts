@@ -9,7 +9,7 @@
  */
 import { supabase, isSupabaseConfigured } from './supabase';
 
-export const APP_VERSION: string = (import.meta.env.VITE_APP_VERSION as string | undefined) || 'rc-2026-11';
+export const APP_VERSION: string = (import.meta.env?.VITE_APP_VERSION as string | undefined) || 'rc-2026-11';
 
 const SESSION_KEY = 'rada_session_id';
 
@@ -87,14 +87,18 @@ export function reportError(kind: ErrorKind, error: unknown, extra?: string): vo
 
 let started = false;
 
-/** Call once, before React renders. */
+/** Call once, before or after React renders. Never throws. */
 export function initMonitoring(): void {
-  if (started || typeof window === 'undefined') return;
-  started = true;
-  window.addEventListener('error', (ev) => {
-    reportError('js', ev.error || ev.message);
-  });
-  window.addEventListener('unhandledrejection', (ev) => {
-    reportError('promise', ev.reason);
-  });
+  try {
+    if (started || typeof window === 'undefined') return;
+    started = true;
+    window.addEventListener('error', (ev) => {
+      reportError('js', ev.error || ev.message);
+    });
+    window.addEventListener('unhandledrejection', (ev) => {
+      reportError('promise', ev.reason);
+    });
+  } catch {
+    /* ignore monitoring initialization errors */
+  }
 }
