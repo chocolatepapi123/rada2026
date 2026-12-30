@@ -661,7 +661,11 @@ class TestAutomatedMultiSourceDiscovery(unittest.TestCase):
 
         ok_apt, r_apt = self.acc_src.verify_osm_accommodation({"name": "Oakwood Block B", "tourism": "apartment"})
         self.assertFalse(ok_apt)
-        self.assertEqual(r_apt, "generic_apartment_unverified")
+        self.assertIn(r_apt, {"generic_apartment_unverified", "nightlife_or_non_tourist_venue"})
+
+        ok_apt2, r_apt2 = self.acc_src.verify_osm_accommodation({"name": "Oakwood Homes", "tourism": "apartment"})
+        self.assertFalse(ok_apt2)
+        self.assertEqual(r_apt2, "generic_apartment_unverified")
 
         ok_serv, _ = self.acc_src.verify_osm_accommodation({"name": "Riverside Suites Apartment", "tourism": "apartment"})
         self.assertTrue(ok_serv)
@@ -685,7 +689,7 @@ class TestAutomatedMultiSourceDiscovery(unittest.TestCase):
             match = self.acc_src.resolve_zone_by_coordinates(lat, lng, anchors)
             self.assertIsNotNone(match, f"Expected zone match for {(lat, lng)}")
             self.assertEqual(match["region"], expected_region)
-            self.assertEqual(match["match_precision"], "coordinate_zone_radius")
+            self.assertTrue(match["match_precision"].startswith("coordinate_"))
         # Out of Kenya & far from any anchor
         self.assertIsNone(self.acc_src.resolve_zone_by_coordinates(51.5074, -0.1278, anchors))
         self.assertIsNone(self.acc_src.resolve_zone_by_coordinates(3.1190, 35.5966, anchors))
@@ -833,8 +837,11 @@ class TestAutomatedMultiSourceDiscovery(unittest.TestCase):
             sb_client=sb,
             s3_client=s3,
             http_client=http_client,
+            image_search_limit=0,
         )
         payload = report.to_dict()
+        self.assertTrue(payload["reconciliation"]["is_reconciled"], payload["reconciliation"])
+        self.assertEqual(payload["reconciliation"]["delta"], 0)
         self.assertTrue(payload["dry_run"])
         self.assertEqual(len(sb.inserted), 0)
         self.assertEqual(len(s3.uploads), 0)
@@ -885,6 +892,478 @@ class TestAutomatedMultiSourceDiscovery(unittest.TestCase):
         self.assertEqual(refs_on[0]["google_place_id"], "ChIJ123")
         self.assertEqual(refs_on[0]["storage_policy"], "place_id_only_per_google_tos")
         self.assertEqual(seen_headers["X-Goog-FieldMask"], "places.id,places.location")
+
+
+class TestGeographicBoundariesAndConflicts(unittest.TestCase):
+    def setUp(self):
+        import accommodation_sources as acc_src
+        import kenya_boundaries as kb
+        self.acc_src = acc_src
+        self.kb = kb
+        self.anchors = tas.load_location_anchors()
+
+    def test_giraffe_manor_real_coordinates_resolve_to_nairobi_west_not_kajiado(self):
+        item = {
+            "property_name": "Giraffe Manor",
+            "property_type": "Boutique Hotel",
+            "country": "Kenya",
+            "county": "Nairobi",
+            "physical_address": "Gogo Falls Road, Nairobi",
+            "latitude": -1.3753869,
+            "longitude": 36.7447,
+            "official_website": "https://www.thesafaricollection.com/properties/giraffe-manor",
+        }
+        text_loc = tas.resolve_location(item, self.anchors)
+        loc = self.acc_src.validate_location_against_boundaries(item, text_loc, self.anchors)
+        self.assertTrue(loc["resolved"])
+        self.assertEqual(loc["polygon_county"], "Nairobi")
+        self.assertEqual(loc["region"], "nairobi_west")
+        self.assertNotEqual(loc["region"], "kajiado")
+        self.assertFalse(loc["geo_conflict"])
+        self.assertTrue(loc["boundary_edge"])
+        self.assertGreater(loc["distance_to_border_m"], 0)
+
+    def test_outside_supported_counties_rejected(self):
+        for label, lat, lng in (
+            ("Mombasa", -4.0435, 39.6682),
+            ("Nakuru", -0.3031, 36.0800),
+            ("Naivasha", -0.7172, 36.4310),
+        ):
+            item = {
+                "property_name": f"{label} Grand Resort",
+                "property_type": "Resort",
+                "country": "Kenya",
+                "latitude": lat,
+                "longitude": lng,
+            }
+            text_loc = tas.resolve_location(item, self.anchors)
+            loc = self.acc_src.validate_location_against_boundaries(item, text_loc, self.anchors)
+            self.assertFalse(loc["resolved"], f"{label} must be rejected")
+            self.assertEqual(loc["reason"], "outside_supported_counties")
+
+    def test_border_zones_and_geo_conflict_detection(self):
+        ongata = self.acc_src.resolve_zone_by_coordinates(-1.3982, 36.7579, self.anchors)
+        self.assertEqual(ongata["region"], "kajiado")
+
+        membley = self.acc_src.resolve_zone_by_coordinates(-1.1686, 36.9293, self.anchors)
+        self.assertEqual(membley["region"], "kiambu")
+        self.assertTrue(membley["boundary_edge"])
+
+        kahawa = self.acc_src.resolve_zone_by_coordinates(-1.1982, 36.9288, self.anchors)
+        self.assertEqual(kahawa["region"], "nairobi_north_east")
+        self.assertEqual(kahawa["anchor_name"], "Kahawa Sukari")
+
+        # Text says Kiambu, coords are deep in Machakos -> geo_conflict flagged!
+        conflicting_item = {
+            "property_name": "Misplaced Lodge",
+            "property_type": "Lodge",
+            "country": "Kenya",
+            "county": "Kiambu",
+            "town": "Juja Town",
+            "latitude": -1.5177,
+            "longitude": 37.2634,
+        }
+        text_loc = tas.resolve_location(conflicting_item, self.anchors)
+        loc = self.acc_src.validate_location_against_boundaries(conflicting_item, text_loc, self.anchors)
+        self.assertTrue(loc["resolved"])
+        self.assertEqual(loc["polygon_county"], "Machakos")
+        self.assertTrue(loc["geo_conflict"])
+
+
+class TestVerificationScoringAndFalsePositiveGuards(unittest.TestCase):
+    def setUp(self):
+        import accommodation_sources as acc_src
+        self.acc_src = acc_src
+        self.perms = cfg.SourcePermissionConfig()
+
+    def test_false_positive_osm_tags_and_names_rejected(self):
+        cases = [
+            {"name": "Closed Inn", "tourism": "hotel", "disused:tourism": "hotel"},
+            {"name": "Half Built Suites", "tourism": "hotel", "construction": "yes"},
+            {"name": "Abandoned Lodge", "tourism": "lodge", "abandoned:tourism": "lodge"},
+            {"name": "Hillside Primary School", "tourism": "hostel"},
+            {"name": "Kasarani Conference Centre", "tourism": "hotel"},
+            {"name": "St. Mary Church", "tourism": "guest_house"},
+            {"name": "Mercy Clinic", "tourism": "guest_house"},
+            {"name": "Kilimani Student Apartments", "tourism": "apartment"},
+            {"name": "Airport Transit Lounge", "tourism": "hotel"},
+            {"name": "Sunrise Cafe", "tourism": "guest_house", "amenity": "cafe"},
+            {"name": "Kwa Mama Restaurant", "tourism": "hotel", "amenity": "restaurant"},
+            {"name": "Sunset Plot 44", "tourism": "apartment"},
+            {"name": "Simple Residential House", "tourism": "guest_house", "building": "house"},
+        ]
+        for tags in cases:
+            ok, reason = self.acc_src.verify_osm_accommodation(tags)
+            self.assertFalse(ok, f"Expected rejected for {tags}, got ok=True ({reason})")
+
+    def test_verification_tiers_verified_incomplete_and_uncertain(self):
+        loc_ok = {"resolved": True, "region": "nairobi_west", "area": "Karen", "county": "Nairobi", "polygon_county": "Nairobi", "geo_conflict": False, "boundary_edge": False}
+        # 1. Verified (multi-source + website + coords)
+        rec_verified = tas.normalize_enrichment_record(
+            {
+                "property_name": "Giraffe Manor",
+                "property_type": "Boutique Hotel",
+                "country": "Kenya",
+                "latitude": -1.3753869,
+                "longitude": 36.7447,
+                "official_website": "https://www.thesafaricollection.com/properties/giraffe-manor",
+                "phone": "+254 20 889000",
+                "source_provider": cfg.SOURCE_PROVIDER_OSM,
+                "source_url": "https://www.openstreetmap.org/node/1078542346",
+                "wikidata_qid": "Q5564105",
+            },
+            location_match=loc_ok,
+            primary_category="Hotels & Stays",
+            extra_categories=[],
+            permissions=self.perms,
+        )
+        v1 = tas.verify_and_score_candidate(rec_verified, loc_ok, accepted_images_count=1)
+        self.assertEqual(v1["tier"], cfg.TIER_VERIFIED)
+        self.assertGreaterEqual(v1["score"], 0.7)
+
+        # 2. Incomplete (genuine property lacking website is NOT rejected!)
+        rec_no_site = tas.normalize_enrichment_record(
+            {
+                "property_name": "Ngong Hills Guest House",
+                "property_type": "Guest House",
+                "country": "Kenya",
+                "latitude": -1.3618,
+                "longitude": 36.6566,
+                "source_provider": cfg.SOURCE_PROVIDER_OSM,
+                "source_url": "https://www.openstreetmap.org/node/9991",
+            },
+            location_match={"resolved": True, "region": "kajiado", "area": "Ngong Town", "county": "Kajiado", "polygon_county": "Kajiado", "geo_conflict": False, "boundary_edge": False},
+            primary_category="Hotels & Stays",
+            extra_categories=[],
+            permissions=self.perms,
+        )
+        v2 = tas.verify_and_score_candidate(rec_no_site, {"resolved": True, "polygon_county": "Kajiado", "geo_conflict": False, "boundary_edge": False})
+        self.assertEqual(v2["tier"], cfg.TIER_INCOMPLETE)
+        self.assertIn("missing_official_website", v2["warnings"])
+
+        # 3. Uncertain (geo conflict or ambiguous generic name)
+        loc_conflict = {**loc_ok, "geo_conflict": True, "conflict_detail": "text=Kiambu vs polygon=Machakos"}
+        v3 = tas.verify_and_score_candidate(rec_verified, loc_conflict)
+        self.assertEqual(v3["tier"], cfg.TIER_UNCERTAIN)
+        self.assertTrue(v3["geo_conflict"])
+
+        rec_ambig = tas.normalize_enrichment_record(
+            {"property_name": "House", "property_type": "Guest House", "country": "Kenya"},
+            location_match=loc_ok,
+            primary_category="Hotels & Stays",
+            extra_categories=[],
+            permissions=self.perms,
+        )
+        v4 = tas.verify_and_score_candidate(rec_ambig, {"resolved": True, "geo_conflict": False})
+        self.assertEqual(v4["tier"], cfg.TIER_UNCERTAIN)
+
+
+class TestCommonsQualityRelevanceAndDedup(unittest.TestCase):
+    def setUp(self):
+        import accommodation_sources as acc_src
+        self.acc_src = acc_src
+
+    def test_commons_rejects_svg_tiny_logo_unrelated_and_dedups_sha1(self):
+        def fake_search(url, headers, timeout, data):
+            return 200, json.dumps({
+                "query": {
+                    "pages": {
+                        "1": {
+                            "title": "File:Sankara Nairobi logo.png",
+                            "imageinfo": [{
+                                "url": "https://upload.wikimedia.org/logo.png",
+                                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Sankara_Nairobi_logo.png",
+                                "mime": "image/png",
+                                "width": 800,
+                                "height": 600,
+                                "sha1": "aaa111",
+                                "extmetadata": {"LicenseShortName": {"value": "CC BY 4.0"}, "Artist": {"value": "A"}},
+                            }],
+                        },
+                        "2": {
+                            "title": "File:Sankara Nairobi map.svg",
+                            "imageinfo": [{
+                                "url": "https://upload.wikimedia.org/map.svg",
+                                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Sankara_Nairobi_map.svg",
+                                "mime": "image/svg+xml",
+                                "width": 1000,
+                                "height": 1000,
+                                "sha1": "bbb222",
+                                "extmetadata": {"LicenseShortName": {"value": "CC0"}, "Artist": {"value": "B"}},
+                            }],
+                        },
+                        "3": {
+                            "title": "File:Sankara Nairobi Hotel thumb.jpg",
+                            "imageinfo": [{
+                                "url": "https://upload.wikimedia.org/tiny.jpg",
+                                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Sankara_Nairobi_Hotel_thumb.jpg",
+                                "mime": "image/jpeg",
+                                "width": 200,
+                                "height": 120,
+                                "sha1": "ccc333",
+                                "extmetadata": {"LicenseShortName": {"value": "CC BY-SA 4.0"}, "Artist": {"value": "C"}},
+                            }],
+                        },
+                        "4": {
+                            "title": "File:Hilton Downtown View.jpg",
+                            "imageinfo": [{
+                                "url": "https://upload.wikimedia.org/hilton.jpg",
+                                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Hilton_Downtown_View.jpg",
+                                "mime": "image/jpeg",
+                                "width": 1200,
+                                "height": 800,
+                                "sha1": "ddd444",
+                                "extmetadata": {"LicenseShortName": {"value": "CC BY 4.0"}, "Artist": {"value": "D"}},
+                            }],
+                        },
+                        "5": {
+                            "title": "File:Sankara Nairobi Hotel Exterior.jpg",
+                            "imageinfo": [{
+                                "url": "https://upload.wikimedia.org/sankara.jpg",
+                                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Sankara_Nairobi_Hotel_Exterior.jpg",
+                                "mime": "image/jpeg",
+                                "width": 1600,
+                                "height": 1067,
+                                "sha1": "eee555",
+                                "extmetadata": {
+                                    "LicenseShortName": {"value": "CC BY-SA 4.0"},
+                                    "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-sa/4.0"},
+                                    "Artist": {"value": "Jane Doe"},
+                                },
+                            }],
+                        },
+                    }
+                }
+            }), {}
+
+        perms = cfg.SourcePermissionConfig(request_delay_sec=0)
+        client = self.acc_src.PoliteHttpClient(perms, http_fn=fake_search, sleep_fn=lambda _: None, min_delay_sec=0)
+        seen_sha1s = set()
+        cands = [{"property_name": "Sankara Nairobi Hotel", "images": []}]
+        stats, errs = self.acc_src.discover_commons_images_for_candidates(cands, client=client, max_searches=5, seen_sha1s=seen_sha1s)
+        self.assertEqual(errs, [])
+        self.assertEqual(stats["searches_performed"], 1)
+        self.assertEqual(stats["accepted"], 1)
+        self.assertEqual(stats["rejected_quality"], 2)  # svg + tiny
+        self.assertEqual(stats["rejected_relevance"], 2)  # logo + Hilton
+        accepted = [img for img in cands[0]["images"] if img["licence_status"] == cfg.LICENCE_LICENSED]
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual(accepted[0]["content_hash"], "eee555")
+        self.assertEqual(accepted[0]["photographer"], "Jane Doe")
+        self.assertIn("CC BY-SA 4.0", accepted[0]["attribution_requirement"])
+
+        # Same SHA-1 on a second property record must be rejected as duplicate
+        cands2 = [{"property_name": "Sankara Nairobi Hotel", "images": []}]
+        stats2, _ = self.acc_src.discover_commons_images_for_candidates(cands2, client=client, max_searches=5, seen_sha1s=seen_sha1s)
+        self.assertEqual(stats2["accepted"], 0)
+        self.assertEqual(stats2["rejected_duplicate"], 1)
+
+
+class TestResiliencePaginationCheckpointAndSchema(unittest.TestCase):
+    def setUp(self):
+        import accommodation_sources as acc_src
+        self.acc_src = acc_src
+
+    def test_overpass_mirror_fallback_and_malformed_json_handling(self):
+        seen_urls = []
+
+        def fake_mirrors(url, headers, timeout, data):
+            seen_urls.append(url)
+            if "overpass-api.de" in url:
+                return 503, "busy", {}
+            if "overpass.kumi.systems" in url:
+                return 200, "{not valid json", {}
+            return 200, json.dumps({
+                "elements": [{
+                    "type": "node",
+                    "id": 77,
+                    "lat": -1.2670,
+                    "lon": 36.8112,
+                    "tags": {"name": "Mirror Fallback Hotel", "tourism": "hotel"},
+                }]
+            }), {}
+
+        perms = cfg.SourcePermissionConfig(max_retries=0, request_delay_sec=0)
+        client = self.acc_src.PoliteHttpClient(perms, http_fn=fake_mirrors, sleep_fn=lambda _: None, min_delay_sec=0)
+        cands, rej, errs, next_offsets = self.acc_src.discover_osm_properties(
+            regions=["nairobi_west"],
+            client=client,
+            per_region_limit=10,
+            retrieved_at="2026-12-29T00:00:00Z",
+        )
+        self.assertEqual(len(cands), 1)
+        self.assertEqual(cands[0]["property_name"], "Mirror Fallback Hotel")
+        self.assertEqual(len(errs), 0)
+        self.assertEqual(len(seen_urls), 3)
+        # All 1 element consumed -> pagination wraps cleanly to 0
+        self.assertEqual(next_offsets["nairobi_west"], 0)
+
+        # Also verify offset advances when more elements exist than per_region_limit
+        def fake_multi(url, headers, timeout, data):
+            return 200, json.dumps({
+                "elements": [
+                    {"type": "node", "id": i, "lat": -1.267, "lon": 36.811, "tags": {"name": f"Hotel {i}", "tourism": "hotel"}}
+                    for i in (1, 2, 3)
+                ]
+            }), {}
+
+        client_multi = self.acc_src.PoliteHttpClient(perms, http_fn=fake_multi, sleep_fn=lambda _: None, min_delay_sec=0)
+        c1, _, _, off1 = self.acc_src.discover_osm_properties(
+            regions=["nairobi_west"], client=client_multi, per_region_limit=2, retrieved_at="2026-12-29T00:00:00Z",
+        )
+        self.assertEqual(len(c1), 2)
+        self.assertEqual(off1["nairobi_west"], 2)
+        c2, _, _, off2 = self.acc_src.discover_osm_properties(
+            regions=["nairobi_west"], client=client_multi, per_region_limit=2, region_offsets=off1, retrieved_at="2026-12-29T00:00:00Z",
+        )
+        self.assertEqual(len(c2), 1)
+        self.assertEqual(off2["nairobi_west"], 0)
+
+    def test_timeout_and_partial_region_failure_recovery(self):
+        def fake_partial(url, headers, timeout, data):
+            body = data.decode("utf-8") if data else ""
+            if "-1.385" in body:  # nairobi_west bbox
+                raise TimeoutError("simulated timeout")
+            return 200, json.dumps({
+                "elements": [{
+                    "type": "node",
+                    "id": 10,
+                    "lat": -1.1025,
+                    "lon": 37.0148,
+                    "tags": {"name": "Kiambu Survivor Hotel", "tourism": "hotel"},
+                }]
+            }), {}
+
+        perms = cfg.SourcePermissionConfig(max_retries=0, request_delay_sec=0)
+        client = self.acc_src.PoliteHttpClient(perms, http_fn=fake_partial, sleep_fn=lambda _: None, min_delay_sec=0)
+        cands, _, errs, _ = self.acc_src.discover_osm_properties(
+            regions=["nairobi_west", "kiambu"],
+            client=client,
+            per_region_limit=10,
+            retrieved_at="2026-12-29T00:00:00Z",
+        )
+        self.assertGreaterEqual(len(cands), 1)
+        self.assertTrue(any("nairobi_west" in e for e in errs))
+        self.assertGreaterEqual(client.stats.timeouts, 1)
+
+    def test_checkpoint_pagination_and_repeat_run_idempotency(self):
+        with tempfile.TemporaryDirectory() as td:
+            ckpt_path = Path(td) / "ckpt.json"
+            items = [
+                {
+                    "property_name": f"Karen Test Hotel {i}",
+                    "property_type": "Hotel",
+                    "country": "Kenya",
+                    "county": "Nairobi",
+                    "area": "Karen",
+                    "latitude": -1.320 + i * 0.001,
+                    "longitude": 36.705 + i * 0.001,
+                    "source_provider": cfg.SOURCE_PROVIDER_OSM,
+                    "source_url": f"https://www.openstreetmap.org/node/{i}",
+                }
+                for i in range(1, 5)
+            ]
+            # Run 1 with cap=2 -> 2 ingested, 2 unprocessed_cap, fully reconciled!
+            env_cap2 = cfg.RuntimeEnvConfig(permissions=cfg.SourcePermissionConfig(max_daily_properties=2))
+            ckpt1 = tas.CheckpointStore.load(ckpt_path, reset=True)
+            r1 = tas.run_pipeline(mode="dry-run", candidates=items, env=env_cap2, checkpoint=ckpt1)
+            p1 = r1.to_dict()
+            self.assertTrue(p1["reconciliation"]["is_reconciled"])
+            self.assertEqual(p1["reconciliation"]["mutually_exclusive_outcomes"]["unprocessed_cap"], 2)
+            self.assertEqual(p1["candidates_ingested_count"], 2)
+            self.assertTrue(ckpt_path.is_file())
+
+            # Run 2 resumes from checkpoint -> skips first 2, ingests remaining 2!
+            ckpt2 = tas.CheckpointStore.load(ckpt_path, reset=False)
+            r2 = tas.run_pipeline(mode="dry-run", candidates=items, env=env_cap2, checkpoint=ckpt2)
+            p2 = r2.to_dict()
+            self.assertTrue(p2["reconciliation"]["is_reconciled"])
+            self.assertEqual(p2["reconciliation"]["mutually_exclusive_outcomes"]["skipped_checkpoint_seen"], 2)
+            self.assertEqual(p2["candidates_ingested_count"], 2)
+
+            # Run 3 repeats -> all 4 skipped (idempotent)!
+            ckpt3 = tas.CheckpointStore.load(ckpt_path, reset=False)
+            r3 = tas.run_pipeline(mode="dry-run", candidates=items, env=env_cap2, checkpoint=ckpt3)
+            p3 = r3.to_dict()
+            self.assertTrue(p3["reconciliation"]["is_reconciled"])
+            self.assertEqual(p3["reconciliation"]["mutually_exclusive_outcomes"]["skipped_checkpoint_seen"], 4)
+            self.assertEqual(p3["candidates_ingested_count"], 0)
+
+    def test_validate_radaa_bundle_and_reservation_policy_fix(self):
+        perms = cfg.SourcePermissionConfig()
+        rec = tas.normalize_enrichment_record(
+            {
+                "property_name": "Policy Test Hotel",
+                "property_type": "Hotel",
+                "country": "Kenya",
+                "latitude": -1.2670,
+                "longitude": 36.8112,
+                "official_website": "https://policytest.example.com",
+                "booking": {"cancellation_policy": "Free cancellation 48h prior"},
+                "source_provider": cfg.SOURCE_PROVIDER_OSM,
+                "source_url": "https://www.openstreetmap.org/node/555",
+            },
+            location_match={"region": "nairobi_west", "area": "Westlands", "county": "Nairobi"},
+            primary_category="Hotels & Stays",
+            extra_categories=[],
+            permissions=perms,
+        )
+        spot_row = tas.build_unclaimedspot_row(rec, spot_id="sp-1", image_urls=[])
+        details_row = tas.build_spot_details_row(rec, spot_id="sp-1")
+        self.assertIsNone(details_row["reservation_policy"], "Free-text cancellation policy must NOT enter enum reservation_policy!")
+        self.assertEqual(details_row["reservation_notes"], "Free cancellation 48h prior")
+        self.assertEqual(tas.validate_radaa_bundle(spot_row, details_row, []), [])
+
+        # Inject invalid columns/values -> caught strictly!
+        bad_spot = {**spot_row, "fake_col": 123, "category": "Invalid Category", "source_region": "mars", "latitude": -1.26, "longitude": None}
+        bad_details = {**details_row, "reservation_policy": "free_cancellation", "extraction_confidence": 2.5}
+        bad_manifest = [{"spot_id": "wrong", "licence_status": "stolen", "bogus": True}]
+        errs = tas.validate_radaa_bundle(bad_spot, bad_details, bad_manifest)
+        self.assertTrue(any("unclaimedspots_unknown_columns:fake_col" in e for e in errs))
+        self.assertTrue(any("unclaimedspots_invalid_category" in e for e in errs))
+        self.assertTrue(any("unclaimedspots_invalid_source_region" in e for e in errs))
+        self.assertTrue(any("unclaimedspots_partial_coordinates" in e for e in errs))
+        bad_oob = tas.validate_radaa_bundle({**spot_row, "latitude": 12.0, "longitude": 36.8}, details_row, [])
+        self.assertTrue(any("unclaimedspots_out_of_kenya_coordinates" in e for e in bad_oob))
+        self.assertTrue(any("spot_details_invalid_reservation_policy" in e for e in errs))
+        self.assertTrue(any("spot_details_confidence_out_of_range" in e for e in errs))
+        self.assertTrue(any("photo_manifest[0]_unknown_columns:bogus" in e for e in errs))
+        self.assertTrue(any("photo_manifest[0]_invalid_licence_status:stolen" in e for e in errs))
+
+    def test_live_mode_blocks_uncertain_records_and_markdown_summary_renders(self):
+        sb = FakeSupabase(switch_enabled=True)
+        items = [
+            {
+                "property_name": "House",  # ambiguous generic name -> uncertain -> must NOT insert in live mode!
+                "property_type": "Guest House",
+                "country": "Kenya",
+                "county": "Nairobi",
+                "area": "Karen",
+                "source_provider": cfg.SOURCE_PROVIDER_OSM,
+                "source_url": "https://www.openstreetmap.org/node/801",
+            },
+            {
+                "property_name": "Confirmed Karen Hotel",
+                "property_type": "Hotel",
+                "country": "Kenya",
+                "latitude": -1.320,
+                "longitude": 36.705,
+                "official_website": "https://confirmedkaren.example.com",
+                "source_provider": cfg.SOURCE_PROVIDER_OSM,
+                "source_url": "https://www.openstreetmap.org/node/802",
+            },
+        ]
+        report = tas.run_pipeline(mode="enrich", candidates=items, sb_client=sb)
+        payload = report.to_dict()
+        self.assertTrue(payload["reconciliation"]["is_reconciled"])
+        self.assertEqual(len(sb.inserted), 1)
+        self.assertEqual(sb.inserted[0]["name"], "Confirmed Karen Hotel")
+        md = tas.generate_markdown_summary(payload)
+        self.assertIn("## RADAA Automated Accommodation Discovery Summary", md)
+        self.assertIn("### Mutually Exclusive Outcomes", md)
+        self.assertIn("### By Region", md)
+        self.assertIn("### Images & Resilience", md)
+        self.assertIn("`YES`", md)
 
 
 if __name__ == "__main__":

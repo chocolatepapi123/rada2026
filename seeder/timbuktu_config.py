@@ -50,6 +50,11 @@ ALL_KNOWN_SOURCE_PROVIDERS = frozenset({
 
 # Public open-data endpoints (require descriptive User-Agent & polite pacing).
 OVERPASS_API_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_FALLBACK_URLS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+)
 WIKIDATA_SPARQL_URL = "https://query.wikidata.org/sparql"
 WIKIMEDIA_COMMONS_API_URL = "https://commons.wikimedia.org/w/api.php"
 GOOGLE_PLACES_NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby"
@@ -57,6 +62,7 @@ GOOGLE_PLACES_NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby
 # Standard required attribution strings.
 OSM_ATTRIBUTION = "Data © OpenStreetMap contributors (ODbL) — https://www.openstreetmap.org/copyright"
 WIKIDATA_ATTRIBUTION = "Structured data from Wikidata (CC0 1.0) — https://www.wikidata.org"
+COMMONS_ATTRIBUTION = "Images from Wikimedia Commons (individual CC0/PD/CC-BY/CC-BY-SA licences verified per file)"
 
 # Independent kill switch in public.feature_switches (MUST stay separate from `seeder_enabled`).
 KILL_SWITCH_KEY = "timbuktu_accommodation_seeder_enabled"
@@ -141,6 +147,125 @@ VALID_IMAGE_CATEGORIES = frozenset({
     "activity",
     "amenity",
     "general",
+})
+
+# Strictly acceptable raster MIME types and quality floors for Wikimedia Commons photos.
+ALLOWED_IMAGE_MIMES = frozenset({
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+})
+MIN_IMAGE_WIDTH_PX = 400
+MIN_IMAGE_HEIGHT_PX = 250
+MIN_IMAGE_ASPECT_RATIO = 0.4
+MAX_IMAGE_ASPECT_RATIO = 3.0
+
+# Evidence-based verification tiers (mutually exclusive).
+TIER_VERIFIED = "verified"
+TIER_INCOMPLETE = "incomplete"
+TIER_UNCERTAIN = "uncertain"
+TIER_REJECTED = "rejected"
+VALID_VERIFICATION_TIERS = frozenset({
+    TIER_VERIFIED,
+    TIER_INCOMPLETE,
+    TIER_UNCERTAIN,
+    TIER_REJECTED,
+})
+
+# Exact reservation_policy enum accepted by src/lib/spotDetails.ts & public.spot_details.
+VALID_RESERVATION_POLICIES = frozenset({
+    "not_needed",
+    "recommended",
+    "required",
+})
+
+# Exact allowed DB column sets derived from seeder/seed.py, src/lib/spotDetails.ts,
+# and supabase/migrations/20261229120000_timbuktu_accommodation_seeder.sql.
+UNCLAIMEDSPOTS_ALLOWED_COLUMNS = frozenset({
+    "id",
+    "name",
+    "category",
+    "extra_categories",
+    "address",
+    "latitude",
+    "longitude",
+    "thumbnail",
+    "gallery",
+    "phone",
+    "website",
+    "rating",
+    "reviews_count",
+    "is_claimed",
+    "status",
+    "opening_hours",
+    "social_links",
+    "neighborhood",
+    "google_place_id",
+    "photos_mirrored_at",
+    "photos_mirror_note",
+    "source_provider",
+    "source_url",
+    "source_retrieved_at",
+    "source_region",
+    "source_area",
+})
+
+SPOT_DETAILS_ALLOWED_COLUMNS = frozenset({
+    "spot_id",
+    "activities",
+    "equipment",
+    "pricing",
+    "price_min_kes",
+    "price_max_kes",
+    "payment_methods",
+    "menu_url",
+    "menu_items",
+    "menu_photos",
+    "reservation_policy",
+    "reservation_url",
+    "reservation_phone",
+    "reservation_whatsapp",
+    "reservation_notes",
+    "source",
+    "source_urls",
+    "verified",
+    "last_verified_at",
+    "updated_at",
+    "accommodation_details",
+    "facilities",
+    "experiences",
+    "pricing_details",
+    "booking_details",
+    "enrichment_provenance",
+    "extraction_confidence",
+    "last_enriched_at",
+})
+
+PHOTO_MANIFEST_ALLOWED_COLUMNS = frozenset({
+    "path",
+    "spot_id",
+    "google_place_id",
+    "name",
+    "address",
+    "latitude",
+    "longitude",
+    "gallery_pos",
+    "is_thumbnail",
+    "size_bytes",
+    "status",
+    "content_hash",
+    "image_category",
+    "source_url",
+    "source_name",
+    "copyright_owner",
+    "photographer",
+    "licence_status",
+    "permission_reference",
+    "permitted_usage_scope",
+    "attribution_requirement",
+    "licence_expiry",
+    "is_cover",
+    "display_order",
 })
 
 # --------------------------------------------------------------------------- execution defaults

@@ -44,6 +44,25 @@ on:
         type: string
         required: false
         default: "80"
+      tiles_per_axis:
+        description: Overpass sub-bbox grid tiling per axis (1 = single bbox, 2 = 2x2 grid)
+        type: choice
+        required: false
+        default: "1"
+        options:
+          - "1"
+          - "2"
+          - "3"
+      image_search_limit:
+        description: Max bounded Wikimedia Commons property-name searches per run
+        type: string
+        required: false
+        default: "20"
+      resume:
+        description: Resume pagination and skip previously processed keys from cached checkpoint
+        type: boolean
+        required: false
+        default: false
       candidates_file:
         description: Optional path to a manually supplied JSON candidate supplement
         type: string
@@ -53,7 +72,7 @@ on:
         description: Max unique properties to process in this run (0 = no cap)
         type: string
         required: false
-        default: "25"
+        default: "100"
       enable_switch:
         description: Set independent kill switch ON before non-dry-run execution
         type: boolean
@@ -97,7 +116,7 @@ jobs:
       TIMBUKTU_ALLOW_IMAGES: ${{ vars.TIMBUKTU_ALLOW_IMAGES || 'false' }}
       TIMBUKTU_ALLOW_COPY: ${{ vars.TIMBUKTU_ALLOW_COPY || 'false' }}
       OFFICIAL_SITE_EXTRACTION_ENABLED: ${{ vars.OFFICIAL_SITE_EXTRACTION_ENABLED || 'false' }}
-      TIMBUKTU_MAX_DAILY_PROPERTIES: ${{ inputs.max_properties || '25' }}
+      TIMBUKTU_MAX_DAILY_PROPERTIES: ${{ inputs.max_properties || '100' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -113,6 +132,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r seeder/requirements.txt
 
+      - name: Restore checkpoint cache
+        if: inputs.mode != 'stop' && inputs.resume == true
+        uses: actions/cache/restore@v4
+        with:
+          path: seeder-checkpoint.json
+          key: timbuktu-seeder-checkpoint-${{ inputs.region || 'all' }}-${{ github.run_id }}
+          restore-keys: |
+            timbuktu-seeder-checkpoint-${{ inputs.region || 'all' }}-
+
       - name: Stop Timbuktu accommodation seeder
         if: inputs.mode == 'stop'
         run: |
@@ -126,10 +154,29 @@ jobs:
           INPUT_REGION: ${{ inputs.region }}
           INPUT_SOURCES: ${{ inputs.sources }}
           INPUT_PER_REGION_LIMIT: ${{ inputs.per_region_limit }}
+          INPUT_TILES_PER_AXIS: ${{ inputs.tiles_per_axis }}
+          INPUT_IMAGE_SEARCH_LIMIT: ${{ inputs.image_search_limit }}
+          INPUT_MAX_PROPERTIES: ${{ inputs.max_properties }}
+          INPUT_RESUME: ${{ inputs.resume }}
           INPUT_CANDIDATES_FILE: ${{ inputs.candidates_file }}
           INPUT_ENABLE_SWITCH: ${{ inputs.enable_switch }}
         run: |
-          args=(--mode "$INPUT_MODE" --sources "${INPUT_SOURCES:-approved}" --per-region-limit "${INPUT_PER_REGION_LIMIT:-80}" --output-report "timbuktu-run-report.json")
+          args=(
+            --mode "$INPUT_MODE"
+            --sources "${INPUT_SOURCES:-approved}"
+            --per-region-limit "${INPUT_PER_REGION_LIMIT:-80}"
+            --tiles-per-axis "${INPUT_TILES_PER_AXIS:-1}"
+            --image-search-limit "${INPUT_IMAGE_SEARCH_LIMIT:-20}"
+            --max-daily-properties "${INPUT_MAX_PROPERTIES:-100}"
+            --checkpoint "seeder-checkpoint.json"
+            --output-report "timbuktu-run-report.json"
+            --output-summary "timbuktu-run-summary.md"
+          )
+          if [ "$INPUT_RESUME" = "true" ]; then
+            args+=(--resume)
+          else
+            args+=(--reset-checkpoint)
+          fi
           if [ "$INPUT_REGION" != "all" ] && [ -n "$INPUT_REGION" ]; then
             args+=(--region "$INPUT_REGION")
           fi
@@ -140,12 +187,44 @@ jobs:
             args+=(--enable)
           fi
           python seeder/timbuktu_accommodation_seed.py "${args[@]}"
+          if [ -f "timbuktu-run-summary.md" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat timbuktu-run-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-      - name: Upload run report artifact
+      - name: Save checkpoint cache
+        if: always() && inputs.mode != 'stop' && hashFiles('seeder-checkpoint.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: seeder-checkpoint.json
+          key: timbuktu-seeder-checkpoint-${{ inputs.region || 'all' }}-${{ github.run_id }}
+
+      - name: Failure diagnostics
+        if: failure() && inputs.mode != 'stop'
+        run: |
+          echo "### Failure Diagnostics" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "timbuktu-run-report.json" ]; then
+            python - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path("timbuktu-run-report.json").read_text(encoding="utf-8"))
+          print("Mode:", data.get("mode"), "Dry-run:", data.get("dry_run"))
+          print("Reconciliation:", data.get("reconciliation"))
+          print("Errors:", data.get("errors"))
+          print("Source errors:", data.get("source_errors")[:15])
+          print("HTTP stats:", data.get("http_stats"))
+          PY
+          else
+            echo "No timbuktu-run-report.json was produced before failure."
+          fi
+
+      - name: Upload run report, summary, and checkpoint artifacts
         if: always() && inputs.mode != 'stop'
         uses: actions/upload-artifact@v4
         with:
           name: timbuktu-accommodation-report-${{ github.run_id }}
-          path: timbuktu-run-report.json
+          path: |
+            timbuktu-run-report.json
+            timbuktu-run-summary.md
+            seeder-checkpoint.json
           if-no-files-found: ignore
           retention-days: 30
