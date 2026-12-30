@@ -633,5 +633,259 @@ class TestPipelineDryRunAndStop(unittest.TestCase):
             self.assertEqual(data["records_preview"][0]["region"], "kiambu")
 
 
+class TestAutomatedMultiSourceDiscovery(unittest.TestCase):
+    def setUp(self):
+        import accommodation_sources as acc_src
+        self.acc_src = acc_src
+
+    def test_verify_osm_accommodation_rejects_nightlife_and_generic_apartments(self):
+        ok, reason = self.acc_src.verify_osm_accommodation({"name": "Sankara Nairobi", "tourism": "hotel"})
+        self.assertTrue(ok)
+        self.assertEqual(reason, "osm_verified_tourism_tag")
+
+        ok_bar, r_bar = self.acc_src.verify_osm_accommodation({"name": "Insomnia Bar and lounge", "tourism": "hotel"})
+        self.assertFalse(ok_bar)
+        self.assertEqual(r_bar, "nightlife_or_non_tourist_venue")
+
+        ok_stu, r_stu = self.acc_src.verify_osm_accommodation({"name": "Student Apartment 4", "tourism": "hostel"})
+        self.assertFalse(ok_stu)
+        self.assertEqual(r_stu, "nightlife_or_non_tourist_venue")
+
+        ok_lounge, r_lounge = self.acc_src.verify_osm_accommodation({"name": "Nairobi Transit Lounge", "tourism": "hotel"})
+        self.assertFalse(ok_lounge)
+        self.assertEqual(r_lounge, "nightlife_or_non_tourist_venue")
+
+        ok_am, r_am = self.acc_src.verify_osm_accommodation({"name": "Club X", "tourism": "hotel", "amenity": "nightclub"})
+        self.assertFalse(ok_am)
+        self.assertTrue(r_am.startswith("conflicting_osm_amenity:"))
+
+        ok_apt, r_apt = self.acc_src.verify_osm_accommodation({"name": "Oakwood Block B", "tourism": "apartment"})
+        self.assertFalse(ok_apt)
+        self.assertEqual(r_apt, "generic_apartment_unverified")
+
+        ok_serv, _ = self.acc_src.verify_osm_accommodation({"name": "Riverside Suites Apartment", "tourism": "apartment"})
+        self.assertTrue(ok_serv)
+
+    def test_commercial_commons_license_filter(self):
+        for good in ("CC0", "CC0 1.0", "Public domain", "CC BY 4.0", "CC BY-SA 3.0", "CC-BY-SA-4.0"):
+            self.assertTrue(cfg.is_commercial_commons_license(good), f"Expected allowed: {good}")
+        for bad in ("CC BY-NC 4.0", "CC BY-NC-SA 3.0", "CC BY-ND 2.0", "Fair use", "Copyrighted", "All rights reserved", ""):
+            self.assertFalse(cfg.is_commercial_commons_license(bad), f"Expected blocked: {bad}")
+
+    def test_resolve_zone_by_coordinates_all_five_regions(self):
+        anchors = tas.load_location_anchors()
+        samples = [
+            (-1.2670, 36.8112, "nairobi_west"),
+            (-1.2200, 36.8980, "nairobi_north_east"),
+            (-1.1020, 37.0150, "kiambu"),
+            (-1.3985, 36.7580, "kajiado"),
+            (-1.5170, 37.2630, "machakos"),
+        ]
+        for lat, lng, expected_region in samples:
+            match = self.acc_src.resolve_zone_by_coordinates(lat, lng, anchors)
+            self.assertIsNotNone(match, f"Expected zone match for {(lat, lng)}")
+            self.assertEqual(match["region"], expected_region)
+            self.assertEqual(match["match_precision"], "coordinate_zone_radius")
+        # Out of Kenya & far from any anchor
+        self.assertIsNone(self.acc_src.resolve_zone_by_coordinates(51.5074, -0.1278, anchors))
+        self.assertIsNone(self.acc_src.resolve_zone_by_coordinates(3.1190, 35.5966, anchors))
+
+    def test_http_client_retries_429_and_503(self):
+        calls = []
+        sleeps = []
+
+        def fake_http(url, headers, timeout, data):
+            calls.append(url)
+            if len(calls) == 1:
+                return 429, "rate limited", {"retry-after": "1"}
+            if len(calls) == 2:
+                return 503, "unavailable", {}
+            return 200, json.dumps({"ok": True}), {}
+
+        perms = cfg.SourcePermissionConfig(max_retries=2, retry_backoff_sec=0.5)
+        client = self.acc_src.PoliteHttpClient(perms, http_fn=fake_http, sleep_fn=sleeps.append, min_delay_sec=0)
+        data, err = client.request_json("https://query.wikidata.org/sparql")
+        self.assertIsNone(err)
+        self.assertEqual(data, {"ok": True})
+        self.assertEqual(client.stats.requests_made, 3)
+        self.assertEqual(client.stats.retries, 2)
+        self.assertEqual(len(sleeps), 2)
+
+    def test_automated_dry_run_merges_osm_and_wikidata_with_commons_licenses(self):
+        def fake_router(url, headers, timeout, data):
+            if "overpass-api.de" in url:
+                return 200, json.dumps({
+                    "elements": [
+                        {
+                            "type": "way",
+                            "id": 1001,
+                            "center": {"lat": -1.3410, "lon": 36.7620},
+                            "tags": {
+                                "name": "Giraffe Manor",
+                                "tourism": "hotel",
+                                "phone": "+254 20 889000",
+                                "internet_access": "wlan",
+                                "swimming_pool": "yes",
+                            },
+                        },
+                        {
+                            "type": "node",
+                            "id": 1002,
+                            "lat": -1.2673,
+                            "lon": 36.8110,
+                            "tags": {
+                                "name": "Insomnia Bar and lounge",
+                                "tourism": "hotel",
+                            },
+                        },
+                        {
+                            "type": "node",
+                            "id": 1003,
+                            "lat": -1.1025,
+                            "lon": 37.0148,
+                            "tags": {
+                                "name": "Juja Oasis Hotel",
+                                "tourism": "hotel",
+                            },
+                        },
+                    ]
+                }), {}
+            if "query.wikidata.org" in url:
+                return 200, json.dumps({
+                    "results": {
+                        "bindings": [
+                            {
+                                "item": {"value": "http://www.wikidata.org/entity/Q5564147"},
+                                "itemLabel": {"value": "Giraffe Manor"},
+                                "classLabel": {"value": "hotel"},
+                                "coord": {"value": "Point(36.7621 -1.3411)"},
+                                "website": {"value": "https://www.thesafaricollection.com/properties/giraffe-manor"},
+                                "image": {"value": "http://commons.wikimedia.org/wiki/Special:FilePath/Giraffe%20Manor.jpg"},
+                                "adminLabel": {"value": "Lang'ata"},
+                            },
+                            {
+                                "item": {"value": "http://www.wikidata.org/entity/Q999999"},
+                                "itemLabel": {"value": "Q999999"},
+                                "classLabel": {"value": "hotel"},
+                                "coord": {"value": "Point(36.81 -1.26)"},
+                            },
+                            {
+                                "item": {"value": "http://www.wikidata.org/entity/Q888888"},
+                                "itemLabel": {"value": "Private Family House"},
+                                "classLabel": {"value": "house"},
+                                "coord": {"value": "Point(36.81 -1.26)"},
+                            },
+                            {
+                                "item": {"value": "http://www.wikidata.org/entity/Q777777"},
+                                "itemLabel": {"value": "Karen Eco Lodge"},
+                                "classLabel": {"value": "lodge"},
+                                "coord": {"value": "Point(36.7069 -1.3226)"},
+                                "image": {"value": "http://commons.wikimedia.org/wiki/Special:FilePath/Restricted%20NC.jpg"},
+                            },
+                        ]
+                    }
+                }), {}
+            if "commons.wikimedia.org" in url:
+                return 200, json.dumps({
+                    "query": {
+                        "pages": {
+                            "1": {
+                                "title": "File:Giraffe Manor.jpg",
+                                "imageinfo": [{
+                                    "url": "https://upload.wikimedia.org/wikipedia/commons/a/ab/Giraffe_Manor.jpg",
+                                    "descriptionurl": "https://commons.wikimedia.org/wiki/File:Giraffe_Manor.jpg",
+                                    "mime": "image/jpeg",
+                                    "extmetadata": {
+                                        "LicenseShortName": {"value": "CC BY-SA 3.0"},
+                                        "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-sa/3.0"},
+                                        "Artist": {"value": '<a href="https://example.org">Jane Photographer</a>'},
+                                    },
+                                }],
+                            },
+                            "2": {
+                                "title": "File:Restricted NC.jpg",
+                                "imageinfo": [{
+                                    "url": "https://upload.wikimedia.org/wikipedia/commons/c/cd/Restricted_NC.jpg",
+                                    "descriptionurl": "https://commons.wikimedia.org/wiki/File:Restricted_NC.jpg",
+                                    "mime": "image/jpeg",
+                                    "extmetadata": {
+                                        "LicenseShortName": {"value": "CC BY-NC 4.0"},
+                                        "Artist": {"value": "Restricted Author"},
+                                    },
+                                }],
+                            },
+                        }
+                    }
+                }), {}
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        perms = cfg.SourcePermissionConfig(request_delay_sec=0)
+        http_client = self.acc_src.PoliteHttpClient(perms, http_fn=fake_router, sleep_fn=lambda _: None, min_delay_sec=0)
+        sb = FakeSupabase(switch_enabled=True)
+        s3 = FakeS3()
+
+        report = tas.run_pipeline(
+            mode="dry-run",
+            auto_discover=True,
+            sources={"osm", "wikidata"},
+            region="nairobi_west",
+            env=cfg.RuntimeEnvConfig(permissions=perms),
+            sb_client=sb,
+            s3_client=s3,
+            http_client=http_client,
+        )
+        payload = report.to_dict()
+        self.assertTrue(payload["dry_run"])
+        self.assertEqual(len(sb.inserted), 0)
+        self.assertEqual(len(s3.uploads), 0)
+        self.assertFalse(payload["permission_gate_state"]["automated_extraction_permitted"])
+        self.assertEqual(payload["discovered_by_source"]["openstreetmap_overpass"], 2)
+        self.assertEqual(payload["discovered_by_source"]["wikidata_sparql"], 2)
+        self.assertEqual(payload["cross_source_enriched_count"], 1)
+        self.assertEqual(payload["verified_by_region"]["nairobi_west"], 2)
+        self.assertEqual(payload["images_accepted"], 1)
+        self.assertEqual(payload["images_blocked"], 1)
+        self.assertGreaterEqual(payload["rejected_count"], 3)
+        self.assertTrue(any("openstreetmap" in a.lower() for a in payload["attributions"]))
+        self.assertTrue(any("wikidata" in a.lower() for a in payload["attributions"]))
+
+        giraffe = next(r for r in payload["records_preview"] if r["property_name"] == "Giraffe Manor")
+        self.assertEqual(giraffe["official_website"], "https://www.thesafaricollection.com/properties/giraffe-manor")
+        self.assertEqual(giraffe["phone"], "+254 20 889000")
+        self.assertEqual(giraffe["accepted_images"], 1)
+        self.assertEqual(set(giraffe["merged_sources"]), {"openstreetmap_overpass", "wikidata_sparql"})
+        self.assertEqual(giraffe["field_provenance"]["identity.official_website"], "wikidata_sparql")
+        self.assertEqual(giraffe["field_provenance"]["identity.phone"], "openstreetmap_overpass")
+
+        # Juja Oasis Hotel is in kiambu and must be skipped when region=nairobi_west
+        self.assertEqual(payload["skipped_reasons"].get("outside_requested_region"), 1)
+        # Karen Eco Lodge had NC image which must be blocked
+        karen = next(r for r in payload["records_preview"] if r["property_name"] == "Karen Eco Lodge")
+        self.assertEqual(karen["accepted_images"], 0)
+        self.assertEqual(karen["blocked_images"], 1)
+
+    def test_google_places_disabled_by_default_and_ids_only_when_enabled(self):
+        perms_off = cfg.SourcePermissionConfig()
+        self.assertFalse(perms_off.can_run_google_places())
+        refs_off, errs_off = self.acc_src.discover_google_places_stub_guard(permissions=perms_off, region="nairobi_west")
+        self.assertEqual(refs_off, [])
+        self.assertEqual(errs_off, [])
+
+        seen_headers = {}
+
+        def fake_gp(url, headers, timeout, data):
+            seen_headers.update(headers)
+            return 200, json.dumps({"places": [{"id": "ChIJ123", "location": {"latitude": -1.26, "longitude": 36.81}}]}), {}
+
+        perms_on = cfg.SourcePermissionConfig(google_places_enabled=True, google_places_api_key="test-key")
+        client = self.acc_src.PoliteHttpClient(perms_on, http_fn=fake_gp, sleep_fn=lambda _: None, min_delay_sec=0)
+        refs_on, errs_on = self.acc_src.discover_google_places_stub_guard(permissions=perms_on, region="nairobi_west", client=client)
+        self.assertEqual(errs_on, [])
+        self.assertEqual(len(refs_on), 1)
+        self.assertEqual(refs_on[0]["google_place_id"], "ChIJ123")
+        self.assertEqual(refs_on[0]["storage_policy"], "place_id_only_per_google_tos")
+        self.assertEqual(seen_headers["X-Goog-FieldMask"], "places.id,places.location")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -48,6 +48,7 @@ if str(SEEDER_DIR) not in sys.path:
     sys.path.insert(0, str(SEEDER_DIR))
 
 from timbuktu_config import (  # noqa: E402
+    ALL_KNOWN_SOURCE_PROVIDERS,
     ALLOWED_ACCOMMODATION_CATEGORIES,
     CATEGORY_GETAWAYS_RESORTS,
     CATEGORY_HOTELS_STAYS,
@@ -56,20 +57,34 @@ from timbuktu_config import (  # noqa: E402
     INSTITUTIONS_CSV_RELATIVE,
     KILL_SWITCH_KEY,
     LICENCE_PENDING,
+    OSM_ATTRIBUTION,
+    SOURCE_PROVIDER_GOOGLE_PLACES,
     SOURCE_PROVIDER_MANUAL,
     SOURCE_PROVIDER_OFFICIAL,
+    SOURCE_PROVIDER_OSM,
     SOURCE_PROVIDER_TIMBUKTU,
+    SOURCE_PROVIDER_WIKIDATA,
     TIMBUKTU_ALT_URL,
     TIMBUKTU_PRIMARY_URL,
     VALID_IMAGE_CATEGORIES,
     VALID_LICENCE_STATUSES,
     VALID_REGIONS,
+    WIKIDATA_ATTRIBUTION,
     RuntimeEnvConfig,
     SourcePermissionConfig,
     is_image_r2_eligible,
     is_timbuktu_url,
     normalize_website_host,
     validate_public_http_url,
+)
+from accommodation_sources import (  # noqa: E402
+    PoliteHttpClient,
+    discover_google_places_stub_guard,
+    discover_osm_properties,
+    discover_wikidata_properties,
+    is_in_kenya_bounds,
+    resolve_commons_images,
+    resolve_zone_by_coordinates,
 )
 
 # --------------------------------------------------------------------------- errors
@@ -685,7 +700,7 @@ def normalize_enrichment_record(
     source_provider = _clean_str(raw.get("source_provider")) or (
         SOURCE_PROVIDER_TIMBUKTU if (source_url and is_timbuktu_url(source_url)) else SOURCE_PROVIDER_MANUAL
     )
-    if source_provider not in {SOURCE_PROVIDER_TIMBUKTU, SOURCE_PROVIDER_MANUAL, SOURCE_PROVIDER_OFFICIAL}:
+    if source_provider not in ALL_KNOWN_SOURCE_PROVIDERS:
         source_provider = SOURCE_PROVIDER_MANUAL
 
     # Enforce copyright rule: do not store Timbuktu editorial copy without explicit authorization.
@@ -772,13 +787,49 @@ def normalize_enrichment_record(
     }
     confidence = _compute_confidence(sections)
 
+    field_provenance: dict[str, str] = {}
+    for k, v in identity.items():
+        if v not in (None, "", []):
+            field_provenance[f"identity.{k}"] = source_provider
+    for k, v in accommodation.items():
+        if v not in (None, "", []):
+            field_provenance[f"accommodation.{k}"] = source_provider
+    for k, v in facilities["flags"].items():
+        if v is not None:
+            field_provenance[f"facilities.{k}"] = source_provider
+    for k, v in experiences["flags"].items():
+        if v is not None:
+            field_provenance[f"experiences.{k}"] = source_provider
+    for k, v in pricing.items():
+        if v not in (None, "", []):
+            field_provenance[f"pricing.{k}"] = source_provider
+    for k, v in booking.items():
+        if v not in (None, "", []):
+            field_provenance[f"booking.{k}"] = source_provider
+
+    source_attribution = _clean_str(raw.get("source_attribution"))
+    verification_signals = _clean_str_list(raw.get("verification_signals"))
+    wikidata_qid = _clean_str(raw.get("wikidata_qid"))
+    osm_stars = _clean_str(raw.get("osm_stars"))
+
     provenance = {
         "source_provider": source_provider,
         "source_url": source_url,
+        "source_attribution": source_attribution,
         "official_website": identity["official_website"],
         "retrieved_at": ts,
         "description_blocked_for_rights": description_blocked,
         "extraction_method": _clean_str(raw.get("extraction_method")) or "structured_input",
+        "verification_signals": verification_signals,
+        "wikidata_qid": wikidata_qid,
+        "osm_stars": osm_stars,
+        "merged_sources": [{
+            "source_provider": source_provider,
+            "source_url": source_url,
+            "source_attribution": source_attribution,
+            "retrieved_at": ts,
+        }],
+        "field_provenance": field_provenance,
         "section_sources": {
             "identity": source_url,
             "accommodation": _clean_str(acc_raw.get("source_url")) or identity["official_website"] or source_url,
@@ -801,9 +852,109 @@ def normalize_enrichment_record(
         "booking": booking,
         "provenance": provenance,
         "confidence": confidence,
-        "images": raw.get("images") if isinstance(raw.get("images"), list) else [],
+        "images": list(raw.get("images")) if isinstance(raw.get("images"), list) else [],
         "retrieved_at": ts,
     }
+
+
+def merge_normalized_records(primary: dict, secondary: dict) -> list[str]:
+    """
+    Merge missing non-null fields from a duplicate same-batch record (`secondary`)
+    into `primary` while preserving per-field provenance and source attributions.
+    Returns the list of field paths enriched from `secondary`.
+    """
+    sec_prov = secondary["provenance"]
+    pri_prov = primary["provenance"]
+    sec_provider = sec_prov.get("source_provider") or SOURCE_PROVIDER_MANUAL
+    merged_fields: list[str] = []
+
+    for section_name in ("identity", "accommodation", "pricing", "booking"):
+        pri_sec = primary[section_name]
+        sec_sec = secondary[section_name]
+        for key, val in sec_sec.items():
+            if val in (None, "", []):
+                continue
+            cur = pri_sec.get(key)
+            if cur in (None, "", []):
+                pri_sec[key] = val
+                pri_prov.setdefault("field_provenance", {})[f"{section_name}.{key}"] = sec_provider
+                merged_fields.append(f"{section_name}.{key}")
+            elif isinstance(cur, list) and isinstance(val, list) and key in {"highlights", "room_types", "room_amenities"}:
+                seen_low = {str(x).lower() for x in cur}
+                added = False
+                for item in val:
+                    if str(item).lower() not in seen_low:
+                        cur.append(item)
+                        seen_low.add(str(item).lower())
+                        added = True
+                if added:
+                    merged_fields.append(f"{section_name}.{key}")
+
+    for map_name in ("facilities", "experiences"):
+        pri_flags = primary[map_name]["flags"]
+        sec_flags = secondary[map_name]["flags"]
+        for key, val in sec_flags.items():
+            if pri_flags.get(key) is None and val is not None:
+                pri_flags[key] = val
+                pri_prov.setdefault("field_provenance", {})[f"{map_name}.{key}"] = sec_provider
+                merged_fields.append(f"{map_name}.{key}")
+        seen_other = {str(x).lower() for x in primary[map_name]["other"]}
+        for item in secondary[map_name]["other"]:
+            if str(item).lower() not in seen_other:
+                primary[map_name]["other"].append(item)
+                seen_other.add(str(item).lower())
+                merged_fields.append(f"{map_name}.other")
+
+    # Merge distinct image candidates without duplicating URLs.
+    existing_img_urls = {str(img.get("image_url") or "").strip().lower() for img in primary["images"] if isinstance(img, dict)}
+    for img in secondary.get("images") or []:
+        if not isinstance(img, dict):
+            continue
+        url_key = str(img.get("image_url") or "").strip().lower()
+        if url_key and url_key not in existing_img_urls:
+            primary["images"].append(img)
+            existing_img_urls.add(url_key)
+            merged_fields.append("images")
+
+    # Union categories strictly within ALLOWED_ACCOMMODATION_CATEGORIES.
+    for extra in [secondary["primary_category"], *secondary.get("extra_categories", [])]:
+        if extra in ALLOWED_ACCOMMODATION_CATEGORIES and extra != primary["primary_category"] and extra not in primary["extra_categories"]:
+            primary["extra_categories"].append(extra)
+            merged_fields.append("extra_categories")
+
+    # Preserve provenance metadata from both sources.
+    pri_sources = pri_prov.setdefault("merged_sources", [])
+    existing_src_keys = {(s.get("source_provider"), s.get("source_url")) for s in pri_sources}
+    for s in sec_prov.get("merged_sources") or []:
+        sk = (s.get("source_provider"), s.get("source_url"))
+        if sk not in existing_src_keys:
+            pri_sources.append(s)
+            existing_src_keys.add(sk)
+
+    pri_sigs = pri_prov.setdefault("verification_signals", [])
+    seen_sigs = set(pri_sigs)
+    for sig in sec_prov.get("verification_signals") or []:
+        if sig not in seen_sigs:
+            pri_sigs.append(sig)
+            seen_sigs.add(sig)
+
+    if not pri_prov.get("wikidata_qid") and sec_prov.get("wikidata_qid"):
+        pri_prov["wikidata_qid"] = sec_prov["wikidata_qid"]
+        merged_fields.append("provenance.wikidata_qid")
+    if not pri_prov.get("osm_stars") and sec_prov.get("osm_stars"):
+        pri_prov["osm_stars"] = sec_prov["osm_stars"]
+        merged_fields.append("provenance.osm_stars")
+
+    primary["confidence"] = _compute_confidence({
+        "identity": primary["identity"],
+        "accommodation": primary["accommodation"],
+        "facilities": primary["facilities"],
+        "experiences": primary["experiences"],
+        "pricing": primary["pricing"],
+        "booking": primary["booking"],
+    })
+    pri_prov["confidence"] = primary["confidence"]
+    return merged_fields
 
 
 # --------------------------------------------------------------------------- deduplication
@@ -1442,19 +1593,32 @@ class RunReport:
     anchors_loaded: int = 0
     zones_loaded: int = 0
     discovered_count: int = 0
+    auto_discovered_count: int = 0
+    manual_candidates_count: int = 0
     candidates_ingested_count: int = 0
     candidates_missing_info_count: int = 0
+    incomplete_candidates_count: int = 0
+    cross_source_enriched_count: int = 0
     actual_website_enrichment_count: int = 0
     enriched_count: int = 0
     inserted_count: int = 0
     updated_count: int = 0
     duplicate_count: int = 0
     verified_protected_count: int = 0
+    rejected_count: int = 0
     skipped_count: int = 0
     images_accepted: int = 0
     images_blocked: int = 0
+    google_places_refs_count: int = 0
     errors: list[str] = field(default_factory=list)
+    source_errors: list[str] = field(default_factory=list)
     skipped_reasons: dict[str, int] = field(default_factory=dict)
+    discovered_by_source: dict[str, int] = field(default_factory=dict)
+    verified_by_region: dict[str, int] = field(default_factory=dict)
+    verified_by_source: dict[str, int] = field(default_factory=dict)
+    rejected_by_reason: dict[str, int] = field(default_factory=dict)
+    rejected_samples: list[dict[str, Any]] = field(default_factory=list)
+    attributions: list[str] = field(default_factory=list)
     candidates_missing_info: list[dict[str, Any]] = field(default_factory=list)
     permission_gate_state: dict[str, Any] = field(default_factory=dict)
     records_preview: list[dict[str, Any]] = field(default_factory=list)
@@ -1462,6 +1626,24 @@ class RunReport:
     def skip(self, reason: str) -> None:
         self.skipped_count += 1
         self.skipped_reasons[reason] = self.skipped_reasons.get(reason, 0) + 1
+
+    def record_rejection(
+        self,
+        *,
+        source_provider: Optional[str],
+        source_url: Optional[str],
+        property_name: Optional[str],
+        reason: str,
+    ) -> None:
+        self.rejected_count += 1
+        self.rejected_by_reason[reason] = self.rejected_by_reason.get(reason, 0) + 1
+        if len(self.rejected_samples) < 50:
+            self.rejected_samples.append({
+                "source_provider": source_provider,
+                "source_url": source_url,
+                "property_name": property_name,
+                "reason": reason,
+            })
 
     def record_missing_info(
         self,
@@ -1493,8 +1675,18 @@ class RunReport:
             "anchors_loaded": self.anchors_loaded,
             "zones_loaded": self.zones_loaded,
             "discovered_count": self.discovered_count,
+            "auto_discovered_count": self.auto_discovered_count,
+            "manual_candidates_count": self.manual_candidates_count,
+            "discovered_by_source": self.discovered_by_source,
             "candidates_ingested_count": self.candidates_ingested_count,
             "candidates_missing_info_count": self.candidates_missing_info_count,
+            "incomplete_candidates_count": self.incomplete_candidates_count,
+            "cross_source_enriched_count": self.cross_source_enriched_count,
+            "verified_by_region": self.verified_by_region,
+            "verified_by_source": self.verified_by_source,
+            "rejected_count": self.rejected_count,
+            "rejected_by_reason": self.rejected_by_reason,
+            "rejected_samples": self.rejected_samples[:50],
             "actual_website_enrichment_count": self.actual_website_enrichment_count,
             "website_enrichment_performed": self.actual_website_enrichment_count > 0,
             "enriched_count": self.enriched_count,
@@ -1507,10 +1699,21 @@ class RunReport:
             "candidates_missing_info": self.candidates_missing_info[:50],
             "images_accepted": self.images_accepted,
             "images_blocked": self.images_blocked,
+            "google_places_refs_count": self.google_places_refs_count,
+            "attributions": self.attributions,
+            "source_errors": self.source_errors,
             "stage_summary": {
+                "automated_discovery": {
+                    "discovered": self.auto_discovered_count,
+                    "by_source": self.discovered_by_source,
+                    "source_errors": len(self.source_errors),
+                },
                 "candidate_ingestion": {
                     "accepted": self.candidates_ingested_count,
+                    "incomplete": self.incomplete_candidates_count,
                     "missing_info": self.candidates_missing_info_count,
+                    "rejected": self.rejected_count,
+                    "cross_source_enriched": self.cross_source_enriched_count,
                 },
                 "website_enrichment": {
                     "performed": self.actual_website_enrichment_count > 0,
@@ -1536,13 +1739,22 @@ def run_pipeline(
     s3_client: Any = None,
     adapter: Optional[TimbuktuSourceAdapter] = None,
     today: Optional[date] = None,
+    auto_discover: bool = False,
+    sources: Optional[set[str]] = None,
+    include_timbuktu: bool = False,
+    http_client: Optional[PoliteHttpClient] = None,
+    per_region_limit: int = 80,
 ) -> RunReport:
     """
     Execute the accommodation discovery/enrichment pipeline in one of:
-      - dry-run (default): zero DB writes, zero R2 uploads, zero automated scraping
-      - discover: permission-gated Timbuktu discovery check (blocked unless authorized)
-      - enrich: enrich manually supplied candidates (writes only when switch ON)
-      - extract: permission-gated automated extraction (blocked unless authorized)
+      - dry-run (default): zero DB writes, zero R2 uploads. When `auto_discover=True`,
+        executes approved open-data discovery (OSM Overpass, Wikidata SPARQL, and
+        Wikimedia Commons commercial-license image verification).
+      - discover: executes approved automated discovery (and Timbuktu only when
+        `include_timbuktu=True` and all Timbuktu env gates pass).
+      - enrich: enrich supplied/discovered candidates (writes only when switch ON).
+      - extract: permission-gated automated extraction (Timbuktu remains blocked
+        unless all 6 env gates are explicitly authorized).
     """
     runtime = env or RuntimeEnvConfig.from_env()
     dry_run = mode == "dry-run"
@@ -1553,47 +1765,142 @@ def run_pipeline(
         permission_gate_state=runtime.permissions.to_report_dict(),
     )
 
-    anchors = load_location_anchors(csv_path, region_filter=region)
+    all_anchors = load_location_anchors(csv_path)
+    anchors = [a for a in all_anchors if not region or a.region == region]
     report.anchors_loaded = len(anchors)
     report.zones_loaded = sum(1 for a in anchors if a.kind == "zone")
 
     src_adapter = adapter or TimbuktuSourceAdapter(runtime.permissions)
-    raw_items: list[dict] = list(candidates or [])
+    manual_items: list[dict] = list(candidates or [])
+    report.manual_candidates_count = len(manual_items)
+    if manual_items:
+        report.discovered_by_source["manual_or_supplied"] = len(manual_items)
 
-    if mode in {"discover", "extract"}:
+    auto_items: list[dict] = []
+    enabled_sources = set(sources) if sources is not None else {"osm", "wikidata", "google_places"}
+    target_regions = [region] if region else sorted(VALID_REGIONS)
+
+    if auto_discover:
+        http = http_client or PoliteHttpClient(runtime.permissions)
+        run_ts = now_iso()
+
+        if "osm" in enabled_sources and runtime.permissions.osm_discovery_enabled:
+            osm_cands, osm_rej, osm_errs = discover_osm_properties(
+                regions=target_regions,
+                client=http,
+                per_region_limit=per_region_limit,
+                retrieved_at=run_ts,
+            )
+            auto_items.extend(osm_cands)
+            report.discovered_by_source[SOURCE_PROVIDER_OSM] = len(osm_cands)
+            report.source_errors.extend(osm_errs)
+            if osm_cands and OSM_ATTRIBUTION not in report.attributions:
+                report.attributions.append(OSM_ATTRIBUTION)
+            for rej in osm_rej:
+                report.record_rejection(
+                    source_provider=rej.get("source_provider"),
+                    source_url=rej.get("source_url"),
+                    property_name=rej.get("property_name"),
+                    reason=rej.get("reason") or "osm_rejected",
+                )
+
+        if "wikidata" in enabled_sources and runtime.permissions.wikidata_discovery_enabled:
+            wd_limit = max(per_region_limit * 2, 120)
+            wd_cands, wd_rej, wd_errs = discover_wikidata_properties(
+                client=http,
+                limit=wd_limit,
+                retrieved_at=run_ts,
+            )
+            auto_items.extend(wd_cands)
+            report.discovered_by_source[SOURCE_PROVIDER_WIKIDATA] = len(wd_cands)
+            report.source_errors.extend(wd_errs)
+            if wd_cands and WIKIDATA_ATTRIBUTION not in report.attributions:
+                report.attributions.append(WIKIDATA_ATTRIBUTION)
+            for rej in wd_rej:
+                report.record_rejection(
+                    source_provider=rej.get("source_provider"),
+                    source_url=rej.get("source_url"),
+                    property_name=rej.get("property_name"),
+                    reason=rej.get("reason") or "wikidata_rejected",
+                )
+
+        if "google_places" in enabled_sources and runtime.permissions.can_run_google_places():
+            gp_refs = 0
+            for reg in target_regions:
+                refs, gp_errs = discover_google_places_stub_guard(
+                    permissions=runtime.permissions,
+                    region=reg,
+                    client=http,
+                )
+                gp_refs += len(refs)
+                report.source_errors.extend(gp_errs)
+            report.google_places_refs_count = gp_refs
+            if gp_refs:
+                report.discovered_by_source[SOURCE_PROVIDER_GOOGLE_PLACES] = gp_refs
+
+        # Verify Wikimedia Commons licenses for any auto-discovered photo references.
+        if runtime.permissions.wikimedia_images_enabled and any(c.get("commons_file") for c in auto_items):
+            _, _, img_errs = resolve_commons_images(auto_items, client=http)
+            report.source_errors.extend(img_errs)
+
+    report.auto_discovered_count = len(auto_items)
+
+    # Timbuktu extraction stays strictly gated and opt-in only.
+    if include_timbuktu or (mode in {"discover", "extract"} and not auto_discover):
         try:
             discovered = src_adapter.discover_timbuktu_directory()
-            raw_items.extend(discovered)
+            auto_items.extend(discovered)
+            if discovered:
+                report.discovered_by_source[SOURCE_PROVIDER_TIMBUKTU] = (
+                    report.discovered_by_source.get(SOURCE_PROVIDER_TIMBUKTU, 0) + len(discovered)
+                )
         except (PermissionGateError, SourceAccessStopped) as exc:
             report.errors.append(str(exc))
             report.finished_at = now_iso()
             return report
 
+    raw_items: list[dict] = [*manual_items, *auto_items]
     report.discovered_count = len(raw_items)
     known_spots: list[dict] = list(existing_spots or [])
     if not dry_run and sb_client is not None and not existing_spots:
         known_spots = sb_client.load_existing_spots()
 
     limit = runtime.permissions.max_daily_properties
-    processed = 0
+    batch_entries: list[dict[str, Any]] = []
+    batch_lookup_spots: list[dict[str, Any]] = []
+    batch_by_id: dict[str, dict[str, Any]] = {}
 
+    # Phase A: verify, normalize, resolve RADAA region/zone, dedup, and merge cross-source duplicates in-batch.
     for item in raw_items:
-        if limit > 0 and processed >= limit:
-            report.skip("daily_property_cap_reached")
-            continue
         if not isinstance(item, dict):
             report.skip("invalid_candidate_object")
             continue
 
         name = _clean_str(item.get("property_name") or item.get("name"))
         source_url = _clean_str(item.get("source_url")) or _clean_str(item.get("official_website"))
+        source_provider = _clean_str(item.get("source_provider")) or SOURCE_PROVIDER_MANUAL
         extraction_method = _clean_str(item.get("extraction_method")) or "structured_input"
 
         if not _is_kenya(item):
             report.skip("non_kenya_property")
+            report.record_rejection(
+                source_provider=source_provider,
+                source_url=source_url,
+                property_name=name,
+                reason="non_kenya_property",
+            )
             continue
 
-        loc = resolve_location(item, anchors)
+        # Text-based strict anchor resolution first; coordinate nearest-zone fallback only when GPS is valid.
+        loc = resolve_location(item, all_anchors)
+        if not loc["resolved"]:
+            lat_f = _clean_float(item.get("latitude") if "latitude" in item else item.get("lat"))
+            lng_f = _clean_float(item.get("longitude") if "longitude" in item else item.get("lng"))
+            if is_in_kenya_bounds(lat_f, lng_f):
+                coord_loc = resolve_zone_by_coordinates(lat_f, lng_f, all_anchors)
+                if coord_loc:
+                    loc = coord_loc
+
         missing_fields: list[str] = []
         if not name:
             missing_fields.append("property_name")
@@ -1623,6 +1930,12 @@ def run_pipeline(
         cats = categorize_accommodation(item)
         if not cats:
             report.skip("not_an_accommodation_category")
+            report.record_rejection(
+                source_provider=source_provider,
+                source_url=source_url,
+                property_name=name,
+                reason="not_an_accommodation_category",
+            )
             continue
         primary_cat, extra_cats = cats
 
@@ -1634,6 +1947,23 @@ def run_pipeline(
             permissions=runtime.permissions,
         )
 
+        # 1. Check against previously accepted records in THIS run batch -> merge/enrich instead of duplicating!
+        batch_dup = detect_duplicate(record, batch_lookup_spots)
+        if batch_dup:
+            target_id = batch_dup["spot"]["id"]
+            report.duplicate_count += 1
+            enriched_fields = merge_normalized_records(batch_by_id[target_id]["record"], record)
+            if enriched_fields:
+                report.cross_source_enriched_count += 1
+                batch_by_id[target_id]["merged_fields"].extend(enriched_fields)
+            # Refresh lookup spot metadata (e.g. website acquired via Wikidata).
+            merged_ident = batch_by_id[target_id]["record"]["identity"]
+            if not batch_dup["spot"].get("website") and merged_ident.get("official_website"):
+                batch_dup["spot"]["website"] = merged_ident["official_website"]
+            report.skip(f"merged_cross_source:{batch_dup['reason']}")
+            continue
+
+        # 2. Check against existing DB spots (never mutate verified/claimed spots).
         dup = detect_duplicate(record, known_spots)
         existing_spot_id: Optional[str] = None
         if dup:
@@ -1648,7 +1978,32 @@ def run_pipeline(
                 report.skip(f"duplicate:{dup['reason']}")
                 continue
 
+        if limit > 0 and len(batch_entries) >= limit:
+            report.skip("daily_property_cap_reached")
+            continue
+
         spot_id = existing_spot_id or str(uuid.uuid4())
+        entry = {
+            "spot_id": spot_id,
+            "existing_spot_id": existing_spot_id,
+            "record": record,
+            "loc": loc,
+            "merged_fields": [],
+        }
+        batch_entries.append(entry)
+        batch_by_id[spot_id] = entry
+        batch_lookup_spots.append(build_unclaimedspot_row(record, spot_id=spot_id, image_urls=[]))
+
+    # Phase B: evaluate licensed images, emit DB writes (when NOT dry-run), and build final report preview.
+    for entry in batch_entries:
+        spot_id = entry["spot_id"]
+        existing_spot_id = entry["existing_spot_id"]
+        record = entry["record"]
+        loc = entry["loc"]
+        ident = record["identity"]
+        prov = record["provenance"]
+        name = ident["property_name"]
+
         accepted_imgs, blocked_imgs = evaluate_property_images(
             record["images"],
             property_id=spot_id,
@@ -1665,9 +2020,9 @@ def run_pipeline(
                 accepted_imgs,
                 spot_id=spot_id,
                 property_name=name,
-                address=record["identity"].get("physical_address"),
-                latitude=record["identity"].get("latitude"),
-                longitude=record["identity"].get("longitude"),
+                address=ident.get("physical_address"),
+                latitude=ident.get("latitude"),
+                longitude=ident.get("longitude"),
                 env=runtime,
                 s3_client=s3_client,
                 dry_run=False,
@@ -1689,25 +2044,44 @@ def run_pipeline(
         if website_enriched:
             report.actual_website_enrichment_count += 1
         report.enriched_count = report.actual_website_enrichment_count
-        processed += 1
+
+        has_contact_or_web = bool(ident.get("official_website") or ident.get("phone") or ident.get("email") or ident.get("whatsapp"))
+        if not has_contact_or_web:
+            report.incomplete_candidates_count += 1
+
+        reg_key = loc["region"] or "unknown"
+        report.verified_by_region[reg_key] = report.verified_by_region.get(reg_key, 0) + 1
+        prov_key = prov.get("source_provider") or SOURCE_PROVIDER_MANUAL
+        report.verified_by_source[prov_key] = report.verified_by_source.get(prov_key, 0) + 1
+
         known_spots.append(spot_row)
         report.records_preview.append({
             "spot_id": spot_id,
             "property_name": name,
-            "source_url": record["provenance"].get("source_url"),
-            "primary_category": primary_cat,
-            "extra_categories": extra_cats,
+            "source_provider": prov_key,
+            "source_url": prov.get("source_url"),
+            "merged_sources": [s.get("source_provider") for s in prov.get("merged_sources") or []],
+            "primary_category": record["primary_category"],
+            "extra_categories": record["extra_categories"],
             "region": loc["region"],
             "area": loc["area"],
             "anchor_name": loc["anchor_name"],
             "match_precision": loc["match_precision"],
+            "latitude": ident.get("latitude"),
+            "longitude": ident.get("longitude"),
+            "official_website": ident.get("official_website"),
+            "phone": ident.get("phone"),
+            "email": ident.get("email"),
+            "wikidata_qid": prov.get("wikidata_qid"),
             "confidence": record["confidence"],
             "stage": "website_enrichment" if website_enriched else "candidate_ingestion",
             "website_enriched": website_enriched,
             "action": "dry_run_preview" if dry_run else ("update" if existing_spot_id else "insert"),
             "accepted_images": len(accepted_imgs),
             "blocked_images": len(blocked_imgs),
-            "description_blocked_for_rights": record["provenance"]["description_blocked_for_rights"],
+            "description_blocked_for_rights": prov["description_blocked_for_rights"],
+            "merged_fields": sorted(set(entry["merged_fields"])),
+            "field_provenance": prov.get("field_provenance") or {},
         })
 
     report.finished_at = now_iso()
@@ -1751,6 +2125,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--output-report", default="", help="Write JSON run report to this file path")
     parser.add_argument("--max-daily-properties", type=int, default=None)
     parser.add_argument("--max-daily-requests", type=int, default=None)
+    parser.add_argument("--sources", choices=("approved", "osm", "wikidata", "none"), default="approved",
+                        help="Automated discovery sources to run (default: approved = OSM + Wikidata + Commons license check)")
+    parser.add_argument("--auto-discover", action="store_true", help="Force automated discovery even if manual candidates are supplied")
+    parser.add_argument("--no-auto-discover", action="store_true", help="Disable automated discovery for this run")
+    parser.add_argument("--include-timbuktu", action="store_true", help="Attempt gated Timbuktu directory check (blocked unless all env flags pass)")
+    parser.add_argument("--per-region-limit", type=int, default=80, help="Max Overpass elements fetched per RADAA region")
     parser.add_argument("--enable", action="store_true", help="Turn dedicated kill switch ON before non-dry-run")
     parser.add_argument("--stop", action="store_true", help="Turn dedicated kill switch OFF and exit immediately")
     args = parser.parse_args(argv)
@@ -1773,6 +2153,22 @@ def main(argv: Optional[list[str]] = None) -> int:
         candidates.extend(_load_candidates_file(args.input_file))
     if args.manual_urls:
         candidates.extend(TimbuktuSourceAdapter(env.permissions).build_manual_url_candidates(args.manual_urls))
+
+    manual_supplied = bool(candidates)
+    if args.sources == "approved":
+        selected_sources: set[str] = {"osm", "wikidata", "google_places"}
+    elif args.sources == "osm":
+        selected_sources = {"osm"}
+    elif args.sources == "wikidata":
+        selected_sources = {"wikidata"}
+    else:
+        selected_sources = set()
+
+    auto_discover = (
+        not args.no_auto_discover
+        and bool(selected_sources)
+        and (args.auto_discover or (args.mode in {"dry-run", "discover"} and not manual_supplied))
+    )
 
     sb_client: Optional[SupabaseClient] = None
     s3_client: Any = None
@@ -1797,6 +2193,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         env=env,
         sb_client=sb_client,
         s3_client=s3_client,
+        auto_discover=auto_discover,
+        sources=selected_sources,
+        include_timbuktu=args.include_timbuktu,
+        per_region_limit=max(10, args.per_region_limit),
     )
     payload = report.to_dict()
 

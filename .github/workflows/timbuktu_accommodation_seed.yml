@@ -29,13 +29,28 @@ on:
           - kiambu
           - kajiado
           - machakos
+      sources:
+        description: Automated discovery sources to run (approved = OSM Overpass + Wikidata + Commons license check)
+        type: choice
+        required: false
+        default: approved
+        options:
+          - approved
+          - osm
+          - wikidata
+          - none
+      per_region_limit:
+        description: Max Overpass elements queried per RADAA region
+        type: string
+        required: false
+        default: "80"
       candidates_file:
-        description: Optional path to a manually supplied JSON candidate file
+        description: Optional path to a manually supplied JSON candidate supplement
         type: string
         required: false
         default: ""
       max_properties:
-        description: Max properties to process in this run (0 = use default daily cap)
+        description: Max unique properties to process in this run (0 = no cap)
         type: string
         required: false
         default: "25"
@@ -65,8 +80,14 @@ jobs:
       R2_BUCKET: ${{ secrets.R2_BUCKET || 'rada-media' }}
       R2_PUBLIC_BASE: ${{ secrets.R2_PUBLIC_BASE }}
       SPOT_DETAILS_CRON_TOKEN: ${{ secrets.SPOT_DETAILS_CRON_TOKEN }}
-      # Permission gates remain DISABLED by default. Do not flip these to true without
-      # completing robots.txt review, terms review, and documented source authorization.
+      # Open-data automated discovery (ODbL / CC0 / verified commercial Commons licenses)
+      OSM_DISCOVERY_ENABLED: ${{ vars.OSM_DISCOVERY_ENABLED || 'true' }}
+      WIKIDATA_DISCOVERY_ENABLED: ${{ vars.WIKIDATA_DISCOVERY_ENABLED || 'true' }}
+      WIKIMEDIA_IMAGES_ENABLED: ${{ vars.WIKIMEDIA_IMAGES_ENABLED || 'true' }}
+      # Optional Google Places API (New) IDs-only lookup remains DISABLED by default.
+      GOOGLE_PLACES_ENABLED: ${{ vars.GOOGLE_PLACES_ENABLED || 'false' }}
+      GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
+      # Permission gates for Timbuktu & official site scraping remain DISABLED by default.
       TIMBUKTU_AUTOMATED_EXTRACTION_ENABLED: ${{ vars.TIMBUKTU_AUTOMATED_EXTRACTION_ENABLED || 'false' }}
       TIMBUKTU_ROBOTS_REVIEWED: ${{ vars.TIMBUKTU_ROBOTS_REVIEWED || 'false' }}
       TIMBUKTU_TERMS_REVIEWED: ${{ vars.TIMBUKTU_TERMS_REVIEWED || 'false' }}
@@ -103,10 +124,12 @@ jobs:
         env:
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_REGION: ${{ inputs.region }}
+          INPUT_SOURCES: ${{ inputs.sources }}
+          INPUT_PER_REGION_LIMIT: ${{ inputs.per_region_limit }}
           INPUT_CANDIDATES_FILE: ${{ inputs.candidates_file }}
           INPUT_ENABLE_SWITCH: ${{ inputs.enable_switch }}
         run: |
-          args=(--mode "$INPUT_MODE" --output-report "timbuktu-run-report.json")
+          args=(--mode "$INPUT_MODE" --sources "${INPUT_SOURCES:-approved}" --per-region-limit "${INPUT_PER_REGION_LIMIT:-80}" --output-report "timbuktu-run-report.json")
           if [ "$INPUT_REGION" != "all" ] && [ -n "$INPUT_REGION" ]; then
             args+=(--region "$INPUT_REGION")
           fi

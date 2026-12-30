@@ -28,6 +28,35 @@ TIMBUKTU_ALLOWED_HOSTS = frozenset({
 SOURCE_PROVIDER_TIMBUKTU = "timbuktu_travel"
 SOURCE_PROVIDER_MANUAL = "manual_submission"
 SOURCE_PROVIDER_OFFICIAL = "official_property_website"
+SOURCE_PROVIDER_OSM = "openstreetmap_overpass"
+SOURCE_PROVIDER_WIKIDATA = "wikidata_sparql"
+SOURCE_PROVIDER_WIKIMEDIA_COMMONS = "wikimedia_commons"
+SOURCE_PROVIDER_GOOGLE_PLACES = "google_places_api"
+
+APPROVED_AUTO_DISCOVERY_SOURCES = frozenset({
+    SOURCE_PROVIDER_OSM,
+    SOURCE_PROVIDER_WIKIDATA,
+    SOURCE_PROVIDER_GOOGLE_PLACES,
+})
+
+ALL_KNOWN_SOURCE_PROVIDERS = frozenset({
+    SOURCE_PROVIDER_TIMBUKTU,
+    SOURCE_PROVIDER_MANUAL,
+    SOURCE_PROVIDER_OFFICIAL,
+    SOURCE_PROVIDER_OSM,
+    SOURCE_PROVIDER_WIKIDATA,
+    SOURCE_PROVIDER_GOOGLE_PLACES,
+})
+
+# Public open-data endpoints (require descriptive User-Agent & polite pacing).
+OVERPASS_API_URL = "https://overpass-api.de/api/interpreter"
+WIKIDATA_SPARQL_URL = "https://query.wikidata.org/sparql"
+WIKIMEDIA_COMMONS_API_URL = "https://commons.wikimedia.org/w/api.php"
+GOOGLE_PLACES_NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby"
+
+# Standard required attribution strings.
+OSM_ATTRIBUTION = "Data © OpenStreetMap contributors (ODbL) — https://www.openstreetmap.org/copyright"
+WIKIDATA_ATTRIBUTION = "Structured data from Wikidata (CC0 1.0) — https://www.wikidata.org"
 
 # Independent kill switch in public.feature_switches (MUST stay separate from `seeder_enabled`).
 KILL_SWITCH_KEY = "timbuktu_accommodation_seeder_enabled"
@@ -116,11 +145,12 @@ VALID_IMAGE_CATEGORIES = frozenset({
 
 # --------------------------------------------------------------------------- execution defaults
 
-DEFAULT_USER_AGENT = "RADAA-AccommodationDirectory/1.0 (+https://radaa.app; permission-gated)"
+DEFAULT_USER_AGENT = "RADAA-AccommodationDiscovery/1.0 (+https://radaa.app; contact=hello.rada.app@gmail.com)"
 DEFAULT_MAX_DAILY_PROPERTIES = 25
 DEFAULT_MAX_DAILY_REQUESTS = 60
 DEFAULT_REQUEST_DELAY_SEC = 2.5
 DEFAULT_REQUEST_TIMEOUT_SEC = 15.0
+DEFAULT_OVERPASS_TIMEOUT_SEC = 30.0
 DEFAULT_MAX_RETRIES = 2
 DEFAULT_RETRY_BACKOFF_SEC = 3.0
 DEFAULT_DUPLICATE_RADIUS_M = 200.0
@@ -171,8 +201,11 @@ def _env_float(name: str, default: float) -> float:
 @dataclass(frozen=True)
 class SourcePermissionConfig:
     """
-    Explicit governance gates for Timbuktu Travel and external website access.
-    Every automated extraction / Timbuktu asset permission defaults to False.
+    Explicit governance gates for accommodation discovery sources.
+    - Open-licensed sources (OSM Overpass ODbL, Wikidata CC0, Wikimedia Commons
+      verified CC0/CC-BY/CC-BY-SA images) are enabled by default for automated discovery.
+    - Proprietary/restricted sources (Timbuktu Travel, official site scraping,
+      Google Places API) remain DISABLED by default.
     """
     automated_extraction_enabled: bool = False
     robots_reviewed: bool = False
@@ -183,11 +216,17 @@ class SourcePermissionConfig:
     allow_timbuktu_images: bool = False
     allow_timbuktu_copy: bool = False
     official_site_extraction_enabled: bool = False
+    osm_discovery_enabled: bool = True
+    wikidata_discovery_enabled: bool = True
+    wikimedia_images_enabled: bool = True
+    google_places_enabled: bool = False
+    google_places_api_key: str = ""
     user_agent: str = DEFAULT_USER_AGENT
     max_daily_properties: int = DEFAULT_MAX_DAILY_PROPERTIES
     max_daily_requests: int = DEFAULT_MAX_DAILY_REQUESTS
     request_delay_sec: float = DEFAULT_REQUEST_DELAY_SEC
     request_timeout_sec: float = DEFAULT_REQUEST_TIMEOUT_SEC
+    overpass_timeout_sec: float = DEFAULT_OVERPASS_TIMEOUT_SEC
     max_retries: int = DEFAULT_MAX_RETRIES
     retry_backoff_sec: float = DEFAULT_RETRY_BACKOFF_SEC
 
@@ -203,11 +242,17 @@ class SourcePermissionConfig:
             allow_timbuktu_images=_env_bool("TIMBUKTU_ALLOW_IMAGES", False),
             allow_timbuktu_copy=_env_bool("TIMBUKTU_ALLOW_COPY", False),
             official_site_extraction_enabled=_env_bool("OFFICIAL_SITE_EXTRACTION_ENABLED", False),
+            osm_discovery_enabled=_env_bool("OSM_DISCOVERY_ENABLED", True),
+            wikidata_discovery_enabled=_env_bool("WIKIDATA_DISCOVERY_ENABLED", True),
+            wikimedia_images_enabled=_env_bool("WIKIMEDIA_IMAGES_ENABLED", True),
+            google_places_enabled=_env_bool("GOOGLE_PLACES_ENABLED", False),
+            google_places_api_key=_env_str("GOOGLE_PLACES_API_KEY", ""),
             user_agent=_env_str("TIMBUKTU_USER_AGENT", DEFAULT_USER_AGENT) or DEFAULT_USER_AGENT,
             max_daily_properties=_env_int("TIMBUKTU_MAX_DAILY_PROPERTIES", DEFAULT_MAX_DAILY_PROPERTIES),
             max_daily_requests=_env_int("TIMBUKTU_MAX_DAILY_REQUESTS", DEFAULT_MAX_DAILY_REQUESTS),
             request_delay_sec=_env_float("TIMBUKTU_REQUEST_DELAY_SEC", DEFAULT_REQUEST_DELAY_SEC),
             request_timeout_sec=_env_float("TIMBUKTU_REQUEST_TIMEOUT_SEC", DEFAULT_REQUEST_TIMEOUT_SEC),
+            overpass_timeout_sec=_env_float("OVERPASS_TIMEOUT_SEC", DEFAULT_OVERPASS_TIMEOUT_SEC),
             max_retries=_env_int("TIMBUKTU_MAX_RETRIES", DEFAULT_MAX_RETRIES),
             retry_backoff_sec=_env_float("TIMBUKTU_RETRY_BACKOFF_SEC", DEFAULT_RETRY_BACKOFF_SEC),
         )
@@ -231,6 +276,9 @@ class SourcePermissionConfig:
     def can_run_automated_extraction(self) -> bool:
         return len(self.automated_extraction_blockers()) == 0
 
+    def can_run_google_places(self) -> bool:
+        return self.google_places_enabled and bool(self.google_places_api_key.strip())
+
     def to_report_dict(self) -> dict:
         blockers = self.automated_extraction_blockers()
         return {
@@ -245,10 +293,43 @@ class SourcePermissionConfig:
             "allow_timbuktu_images": self.allow_timbuktu_images,
             "allow_timbuktu_copy": self.allow_timbuktu_copy,
             "official_site_extraction_enabled": self.official_site_extraction_enabled,
+            "osm_discovery_enabled": self.osm_discovery_enabled,
+            "wikidata_discovery_enabled": self.wikidata_discovery_enabled,
+            "wikimedia_images_enabled": self.wikimedia_images_enabled,
+            "google_places_enabled": self.google_places_enabled,
+            "google_places_api_key_set": bool(self.google_places_api_key.strip()),
             "max_daily_properties": self.max_daily_properties,
             "max_daily_requests": self.max_daily_requests,
             "request_delay_sec": self.request_delay_sec,
         }
+
+
+def is_commercial_commons_license(license_short: str) -> bool:
+    """
+    Validate a Wikimedia Commons LicenseShortName for commercial display and
+    R2 resizing/rehosting. Strictly permits CC0, Public Domain, CC BY, and CC BY-SA.
+    Rejects NonCommercial (NC), NoDerivatives (ND), Fair Use, and unknown licenses.
+    """
+    if not license_short or not isinstance(license_short, str):
+        return False
+    norm = " ".join(license_short.strip().lower().replace("-", " ").split())
+    if not norm:
+        return False
+    # Explicitly reject NonCommercial, NoDerivatives, Fair Use, Copyrighted
+    for banned in ("nc", "noncommercial", "non commercial", "nd", "noderiv", "fair use", "copyright", "all rights reserved"):
+        tokens = set(norm.split())
+        if " " in banned:
+            if banned in norm:
+                return False
+        elif banned in tokens:
+            return False
+    if norm in {"cc0", "cc zero", "cc0 1.0", "public domain", "pd", "pdm", "pd self", "pd user"}:
+        return True
+    if norm.startswith("public domain") or norm.startswith("cc0"):
+        return True
+    if norm.startswith("cc by sa ") or norm == "cc by sa" or norm.startswith("cc by ") or norm == "cc by":
+        return True
+    return False
 
 
 @dataclass(frozen=True)
