@@ -2,8 +2,8 @@
   "mode": "dry-run",
   "region": null,
   "dry_run": true,
-  "started_at": "2026-12-30T06:56:49Z",
-  "finished_at": "2026-12-30T06:57:14Z",
+  "started_at": "2026-12-30T12:07:31Z",
+  "finished_at": "2026-12-30T12:07:57Z",
   "kill_switch_key": "timbuktu_accommodation_seeder_enabled",
   "anchors_loaded": 174,
   "zones_loaded": 47,
@@ -89,7 +89,7 @@
       "incomplete": 36,
       "uncertain": 0,
       "rejected": 0,
-      "with_image": 0,
+      "with_image": 1,
       "with_website": 5,
       "with_phone": 4,
       "boundary_edge": 7
@@ -110,7 +110,7 @@
       "verified": 27,
       "incomplete": 165,
       "uncertain": 5,
-      "with_image": 6,
+      "with_image": 7,
       "with_website": 24
     },
     "Getaways & Resorts": {
@@ -771,18 +771,18 @@
   ],
   "payload_validation_failures": 0,
   "payload_validation_samples": [],
-  "images_accepted": 6,
-  "images_blocked": 1,
+  "images_accepted": 7,
+  "images_blocked": 0,
   "image_stats": {
     "discovered": 7,
-    "accepted": 6,
+    "accepted": 7,
     "rejected_license": 0,
     "rejected_relevance": 0,
-    "rejected_quality": 1,
+    "rejected_quality": 0,
     "rejected_duplicate": 0,
     "verification_failures": 0,
     "searches_performed": 25,
-    "missing_for_eligible_properties": 209
+    "missing_for_eligible_properties": 208
   },
   "google_places_refs_count": 0,
   "attributions": [
@@ -818,7 +818,7 @@
     "with_official_website": 24,
     "with_phone": 15,
     "with_email": 8,
-    "with_licensed_image": 6,
+    "with_licensed_image": 7,
     "boundary_edge_count": 32,
     "geo_conflict_count": 6,
     "missing_coordinates_count": 0,
@@ -845,7 +845,7 @@
     },
     "wikidata_offset": 0,
     "processed_source_keys_count": 221,
-    "seen_image_sha1s_count": 6,
+    "seen_image_sha1s_count": 7,
     "runs_completed": 1
   },
   "source_errors": [],
@@ -924,9 +924,61 @@
     "max_daily_requests": 60,
     "request_delay_sec": 2.5
   },
+  "timbuktu_image_source": {
+    "permission_granted": false,
+    "blockers": [
+      "TIMBUKTU_AUTOMATED_EXTRACTION_ENABLED is false (disabled by default)",
+      "TIMBUKTU_ROBOTS_REVIEWED is false (robots.txt review required)",
+      "TIMBUKTU_TERMS_REVIEWED is false (terms of service review required)",
+      "TIMBUKTU_AUTHORIZATION_REF is missing (documented authorization required)",
+      "TIMBUKTU_AUTHORIZED_BY is missing (approver identity required)",
+      "TIMBUKTU_AUTHORIZED_AT is missing (approval timestamp required)",
+      "TIMBUKTU_ALLOW_IMAGES is false (Timbuktu image reuse disabled)"
+    ],
+    "matched_references_count": 0,
+    "awaiting_permission_images_count": 0,
+    "authorized_images_count": 0,
+    "rejected_matches_count": 0,
+    "rejected_quality_count": 0,
+    "duplicate_images_count": 0,
+    "matched_references": [],
+    "awaiting_permission_images": [],
+    "authorized_images": [],
+    "rejected_matches": [],
+    "rejected_quality": [],
+    "duplicate_images": [],
+    "rights_assessment": {
+      "checked_at": "2026-12-30",
+      "website": "https://www.timbuktutravel.com/",
+      "trips_subdomain": "https://trips.timbuktutravel.com/",
+      "affiliated_platform": "https://www.waybird.com/ (Waybird Inc.)",
+      "robots_txt": {
+        "www": {
+          "status": 200,
+          "disallow": [
+            "/cdn-cgi/"
+          ],
+          "sitemap": "https://www.timbuktutravel.com/sitemap.xml"
+        },
+        "trips": {
+          "status": 200,
+          "disallow": [
+            "*/clkn/*",
+            "*/clkg/*"
+          ]
+        },
+        "grants_image_reuse_rights": false
+      },
+      "open_license_found": false,
+      "public_api_available": false,
+      "image_ownership_model": "Mixed: accommodation-partner-supplied photos, third-party licensed media, and Timbuktu/Waybird-curated assets (assets.waybird.com / assets.timbuktutravel.com).",
+      "permission_granted": false,
+      "default_action": "keep_disabled_record_reference_only_mark_images_awaiting_permission"
+    }
+  },
   "records_preview": [
     {
-      "spot_id": "d12a6ba9-cd0d-4a14-89f0-580be646dc15",
+      "spot_id": "83dda461-6fc4-471a-ab7f-08dfa5022937",
       "property_name": "Giraffe Manor",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1078542346",
@@ -1004,7 +1056,7 @@
       }
     },
     {
-      "spot_id": "37924cfd-23fd-4278-a006-b608aab93268",
+      "spot_id": "30df76c7-e12d-42db-9726-5edd19c6fa1b",
       "property_name": "Gates Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2841332385",
@@ -1065,7 +1117,7 @@
       }
     },
     {
-      "spot_id": "7cdc22b0-33c2-4b9b-9055-d0278e81c8a9",
+      "spot_id": "1886dd26-e176-4a18-90f7-77c10c3010af",
       "property_name": "Maksen Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/3519375332",
@@ -1127,7 +1179,7 @@
       }
     },
     {
-      "spot_id": "96e59efe-4045-4581-89eb-49c836c80c82",
+      "spot_id": "f55f4a4b-59d4-49a3-8275-3019d1be06a1",
       "property_name": "Ngong House Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/3689425951",
@@ -1189,7 +1241,7 @@
       }
     },
     {
-      "spot_id": "46d0221a-7167-4e5e-84cb-744ddbad5892",
+      "spot_id": "74573fd0-ee6b-4e93-b0bf-11898c27275c",
       "property_name": "Nairobi Airport Inn",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/3953587082",
@@ -1250,7 +1302,7 @@
       }
     },
     {
-      "spot_id": "ff78324a-ac4f-4bf9-9c83-cd74208858e0",
+      "spot_id": "9831c54d-6bbc-4a80-9202-c9efeb3f3652",
       "property_name": "ECD Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5063910497",
@@ -1310,7 +1362,7 @@
       }
     },
     {
-      "spot_id": "cccf1bc6-14c6-40b6-9ecc-328f2e199d62",
+      "spot_id": "45de8f00-2ee6-4ce0-8139-75cff4c58b0a",
       "property_name": "Capital Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5064091959",
@@ -1373,7 +1425,7 @@
       }
     },
     {
-      "spot_id": "131a1b52-f996-4158-b47f-2b9329770ab0",
+      "spot_id": "e06d70b2-ea03-4c10-ac27-2735d0f4ba3f",
       "property_name": "My block",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5311465021",
@@ -1435,7 +1487,7 @@
       }
     },
     {
-      "spot_id": "64b66997-6b9d-43eb-9327-6400f7575946",
+      "spot_id": "cc9c84dd-fed5-4816-bdfa-ee4cc6f3ccbf",
       "property_name": "Tomcat Rentals",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5360972260",
@@ -1497,7 +1549,7 @@
       }
     },
     {
-      "spot_id": "9d87b32a-0d12-412b-9feb-f14176058865",
+      "spot_id": "fd176206-e885-4993-8b61-acb54bbc6309",
       "property_name": "Loreto Mary Ward Centre",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5360972283",
@@ -1559,7 +1611,7 @@
       }
     },
     {
-      "spot_id": "ffd17992-fe93-4ff4-bf23-19710d0d5dce",
+      "spot_id": "30b6fa91-aa78-43f5-ac15-5699917c32c0",
       "property_name": "Christian Ministries in Africa - Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5360972284",
@@ -1619,7 +1671,7 @@
       }
     },
     {
-      "spot_id": "332274f4-0a93-4a0c-9fc9-6bcc66ea4a7f",
+      "spot_id": "12ba7ffa-2ab0-4a17-8a97-94109193112a",
       "property_name": "Collingham Gardens",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5360972285",
@@ -1682,7 +1734,7 @@
       }
     },
     {
-      "spot_id": "48e43227-0ed4-475e-84f1-ada061541f57",
+      "spot_id": "b4539db6-cf13-470a-b723-04989d8bb2b8",
       "property_name": "Karen Getaway",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5360972294",
@@ -1747,7 +1799,7 @@
       }
     },
     {
-      "spot_id": "12dab8b9-a941-41d6-939b-b3a8387335da",
+      "spot_id": "6b9b051e-ee0e-4e43-8419-4a50d7c22757",
       "property_name": "Blue Safari Club",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5360981057",
@@ -1811,7 +1863,7 @@
       }
     },
     {
-      "spot_id": "0c8cc2fb-df06-44c6-a23f-118917bede89",
+      "spot_id": "a3f42941-31af-4109-b0fe-0099144fb82b",
       "property_name": "Passionist Retreat House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5360981065",
@@ -1875,7 +1927,7 @@
       }
     },
     {
-      "spot_id": "fc871a83-69de-46a9-b8e0-1002bbf292f4",
+      "spot_id": "8c756dd4-effb-4a62-8e30-7550f6390c94",
       "property_name": "Fremin Cottages",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5361484366",
@@ -1940,7 +1992,7 @@
       }
     },
     {
-      "spot_id": "bdde92b5-38aa-4ae4-883f-0bf344838b7e",
+      "spot_id": "c7a8bae9-1244-43b0-bf0c-36f5de569ee3",
       "property_name": "Eshel Garden Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5361484370",
@@ -2003,7 +2055,7 @@
       }
     },
     {
-      "spot_id": "029a88cb-2fee-45a9-8dab-1118c53bcceb",
+      "spot_id": "c38c5801-c528-4027-b5c7-4b34fe9aa421",
       "property_name": "The Safari Collection",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5361484411",
@@ -2068,7 +2120,7 @@
       }
     },
     {
-      "spot_id": "c1dc1d61-9620-414d-b1ce-9c4b136eb9dd",
+      "spot_id": "adc1f52d-f723-42d2-9d04-a4f4a3888bd4",
       "property_name": "Royale Club Karen",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5361537065",
@@ -2130,7 +2182,7 @@
       }
     },
     {
-      "spot_id": "678e398c-b51a-483a-ad46-225ac6ba8681",
+      "spot_id": "83e75663-8454-4572-ad16-94abe42b5aad",
       "property_name": "Naibor Camp",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5370854835",
@@ -2195,7 +2247,7 @@
       }
     },
     {
-      "spot_id": "db460650-e92e-4602-97ae-1867307f73b0",
+      "spot_id": "3f241076-b05a-4d19-99bf-6cfc7862c3c7",
       "property_name": "Kolping Organization of Kenya",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5370854913",
@@ -2257,7 +2309,7 @@
       }
     },
     {
-      "spot_id": "c705c384-2e01-4f2e-991f-5d41599f595b",
+      "spot_id": "a06ddde0-444e-4d0a-b824-a6dddb94d4e0",
       "property_name": "Swara Safari Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5370854914",
@@ -2319,7 +2371,7 @@
       }
     },
     {
-      "spot_id": "90a417d1-18d0-4b46-8b15-90d8d3e2614e",
+      "spot_id": "500139ca-a4ee-4e12-b6e1-8c7f4e5f008e",
       "property_name": "Bali's Best Resort, Nairobi Kenya",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5370855121",
@@ -2384,7 +2436,7 @@
       }
     },
     {
-      "spot_id": "51cc454e-4921-4a04-991c-a5dfde14a917",
+      "spot_id": "04bce482-9cc9-467a-8e82-0807fc98d965",
       "property_name": "St. John Eudes Ladies Hostels",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5370855156",
@@ -2444,7 +2496,7 @@
       }
     },
     {
-      "spot_id": "a4613956-6092-4524-8888-734927234d62",
+      "spot_id": "2f94da8a-1832-4626-94e6-095e8e203d05",
       "property_name": "Bogani Hostels",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5370855158",
@@ -2504,7 +2556,7 @@
       }
     },
     {
-      "spot_id": "8aec8d38-be09-4dae-aafe-8ca5d2ec93a3",
+      "spot_id": "5ad3402d-fd94-4ee1-bc66-a917f7216053",
       "property_name": "Hotel Troy Nairobi",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5370855161",
@@ -2567,7 +2619,7 @@
       }
     },
     {
-      "spot_id": "1421574d-6e1b-4e3f-a86e-566526674947",
+      "spot_id": "01e6393c-2e9f-45a9-8c56-7c92cf3573f1",
       "property_name": "Ololo Safari Lodge",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5745194521",
@@ -2629,7 +2681,7 @@
       }
     },
     {
-      "spot_id": "3e0a0825-4595-423b-9412-49c8e85d08eb",
+      "spot_id": "64fd3f31-018d-42da-b90c-795438157af6",
       "property_name": "Anthena",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5922562285",
@@ -2693,7 +2745,7 @@
       }
     },
     {
-      "spot_id": "9e5b7066-38ca-4073-a71f-253cd3e8cf85",
+      "spot_id": "0f90ad15-458b-479f-a7ca-86c30abdaf67",
       "property_name": "Ececta Resdence",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6210015312",
@@ -2757,7 +2809,7 @@
       }
     },
     {
-      "spot_id": "fb6c59bd-151d-46bd-bfb5-a75e23fe1218",
+      "spot_id": "b7ca4cfd-7534-4b46-acfd-621e69b24fba",
       "property_name": "Nairobi Airport Homestay",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6210101357",
@@ -2822,7 +2874,7 @@
       }
     },
     {
-      "spot_id": "26a6a42c-5e0f-44aa-afce-11b7cbf661fb",
+      "spot_id": "cd5c6147-b2a5-4f16-9717-548dcbe59bbb",
       "property_name": "Tausi Homes",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6210101766",
@@ -2886,7 +2938,7 @@
       }
     },
     {
-      "spot_id": "fdb9832e-418e-4328-8021-ca1c6bc02c5f",
+      "spot_id": "b55905ec-e756-4655-8588-e60d07cb29d0",
       "property_name": "Hotel connections",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6210199377",
@@ -2950,7 +3002,7 @@
       }
     },
     {
-      "spot_id": "ad7efaf2-c2f2-422b-a9d0-1044fdb5f694",
+      "spot_id": "d7b4532c-a17d-4f98-9c7e-132253a378ba",
       "property_name": "Continental Inn",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6210202658",
@@ -3014,7 +3066,7 @@
       }
     },
     {
-      "spot_id": "f01b3340-6b5a-4467-b9c4-f08a8a391fba",
+      "spot_id": "7a687d7b-1b61-4760-8089-9adddd5a7b63",
       "property_name": "Camp David",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6210275144",
@@ -3080,7 +3132,7 @@
       }
     },
     {
-      "spot_id": "c370d631-c40e-4a92-a72b-645024f761db",
+      "spot_id": "311ea84b-e62e-4413-92aa-f9b604cd1323",
       "property_name": "Kibz Nets",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6218487566",
@@ -3143,7 +3195,7 @@
       }
     },
     {
-      "spot_id": "9b235b8e-a63a-419a-9681-ca3335756988",
+      "spot_id": "74548988-9679-4ace-b8ff-e8162e237d17",
       "property_name": "Neptune Winds Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6218487582",
@@ -3206,7 +3258,7 @@
       }
     },
     {
-      "spot_id": "19618c36-2142-437e-a989-2c6315f35cf1",
+      "spot_id": "90653711-838d-4fda-b012-51a8ea72d7d1",
       "property_name": "Impala Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6218487583",
@@ -3269,7 +3321,7 @@
       }
     },
     {
-      "spot_id": "e098f04c-8864-4891-9e35-4127e605be49",
+      "spot_id": "92a5adc9-3dd6-4e2e-b9da-53d1e3253183",
       "property_name": "Kamura Tea Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6218490087",
@@ -3332,7 +3384,7 @@
       }
     },
     {
-      "spot_id": "b206eb2b-74c3-4a0b-b075-456b592b3a6d",
+      "spot_id": "db57e8d5-829d-4687-865d-e3f6a7326f28",
       "property_name": "Cloud 9",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6218599557",
@@ -3395,7 +3447,7 @@
       }
     },
     {
-      "spot_id": "99f706f6-8269-4eb2-9e7e-6d7c5ebfc26d",
+      "spot_id": "b97a2397-daf2-42b4-ab94-d944cdec196f",
       "property_name": "New Usanii Restaurant",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6218599559",
@@ -3458,7 +3510,7 @@
       }
     },
     {
-      "spot_id": "06d0e86d-acb8-46df-9b24-dcdcd13ba199",
+      "spot_id": "d2b8fb26-fe5e-43cf-aa2f-602ba98b9b3f",
       "property_name": "Ladida Lounge",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6218599561",
@@ -3521,7 +3573,7 @@
       }
     },
     {
-      "spot_id": "eec3042a-1959-45af-94c3-daad0b524cc9",
+      "spot_id": "a8c37c30-41d4-46c1-92aa-610ff2f94f3a",
       "property_name": "Kifaru Guest House-Karen",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6224771754",
@@ -3585,7 +3637,7 @@
       }
     },
     {
-      "spot_id": "066cd456-0439-4334-bc8e-218d0b317c28",
+      "spot_id": "c42bc6e8-c788-466d-8d43-fe71c13c1097",
       "property_name": "CRBC S5 Athi River",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6226897856",
@@ -3648,7 +3700,7 @@
       }
     },
     {
-      "spot_id": "df40434e-c18f-4dd5-99c1-245cc3729a75",
+      "spot_id": "1e24e976-203f-43e3-96c2-e062d3e453ba",
       "property_name": "Hotel Green Garden",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6226897857",
@@ -3711,7 +3763,7 @@
       }
     },
     {
-      "spot_id": "1c40651c-3279-4183-9f9b-e1389fe30d5a",
+      "spot_id": "829335ec-ebc4-4f7d-80d6-93f8855379d3",
       "property_name": "Feeders bar and restaurant",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1038219190",
@@ -3771,7 +3823,7 @@
       }
     },
     {
-      "spot_id": "9b5196ff-2aa8-4b77-9450-1f752b678785",
+      "spot_id": "a857b1ef-3e5b-4ded-b69a-7113ca9722c8",
       "property_name": "Oak Place Conference and Training Centre",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1116175855",
@@ -3835,7 +3887,7 @@
       }
     },
     {
-      "spot_id": "8ba564ff-7567-4f36-8edf-4869013e1d09",
+      "spot_id": "89e19696-1766-4775-bbd2-8edd6ad323d7",
       "property_name": "YMCA RECEPTION",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1420033881",
@@ -3895,7 +3947,7 @@
       }
     },
     {
-      "spot_id": "04af5b56-b10a-42c5-b0c9-f0c411bf209b",
+      "spot_id": "fa46eaf8-4423-4f4e-b7ea-0f16280e057f",
       "property_name": "Nibs",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1427903829",
@@ -3955,7 +4007,7 @@
       }
     },
     {
-      "spot_id": "d2c1af00-e7e3-448a-a3de-5d252ec5ee83",
+      "spot_id": "fda7222f-579c-4ecc-aa05-9f9697ec1df5",
       "property_name": "Senate Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1460340590",
@@ -4018,7 +4070,7 @@
       }
     },
     {
-      "spot_id": "575cd7f4-25e1-455a-8a8b-20a64fa7e891",
+      "spot_id": "c0ad6f13-97cb-4687-97d5-e538a303cceb",
       "property_name": "Muthaiga Country Club",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1508496993",
@@ -4082,7 +4134,7 @@
       }
     },
     {
-      "spot_id": "796c9835-b9e9-445d-a93c-f8c30d14d8c7",
+      "spot_id": "131373ec-c30d-43b0-991d-ebebd6b477a4",
       "property_name": "WillBett Hostel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1717357043",
@@ -4145,7 +4197,7 @@
       }
     },
     {
-      "spot_id": "7bbdd478-1501-4bbb-af39-84821adc206d",
+      "spot_id": "4ada7d76-5d32-4bc9-8501-b4c54cbc9119",
       "property_name": "Bidii Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1828341186",
@@ -4205,7 +4257,7 @@
       }
     },
     {
-      "spot_id": "842aae41-8d15-48a7-b7f6-11c2ed2d5dd6",
+      "spot_id": "15ff706d-6a4c-48dd-9083-546e2a2be732",
       "property_name": "Greton Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1843448612",
@@ -4268,7 +4320,7 @@
       }
     },
     {
-      "spot_id": "98538915-7f74-436a-9a93-07fbf33f5fce",
+      "spot_id": "1b48d51b-d291-4738-9248-9ede000fab94",
       "property_name": "Appleton Resort",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1865385825",
@@ -4330,7 +4382,7 @@
       }
     },
     {
-      "spot_id": "80a31826-97cc-46c6-8d2b-ef4fe03abe37",
+      "spot_id": "280fb09f-b754-48fd-910a-510460fea194",
       "property_name": "Heritage Hotels",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1865392460",
@@ -4390,7 +4442,7 @@
       }
     },
     {
-      "spot_id": "57901686-f6b2-412e-b245-f930756f4caa",
+      "spot_id": "908b1aed-25f3-4d4e-8f44-c22e14c46b14",
       "property_name": "Utalii Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1875653418",
@@ -4415,12 +4467,13 @@
       "email": null,
       "wikidata_qid": null,
       "verification_tier": "verified",
-      "confidence": 0.62,
+      "confidence": 0.7,
       "evidence": [
         "clear_accommodation_identity",
         "coords_inside_nairobi_polygon",
         "geographic_consistency_ok",
-        "official_website_present"
+        "official_website_present",
+        "licensed_images:1"
       ],
       "conflicts": [],
       "warnings": [],
@@ -4430,9 +4483,18 @@
       "stage": "candidate_ingestion",
       "website_enriched": false,
       "action": "dry_run_preview",
-      "accepted_images": 0,
+      "accepted_images": 1,
       "blocked_images": 0,
-      "licensed_image_attributions": [],
+      "licensed_image_attributions": [
+        {
+          "original_image_url": "https://upload.wikimedia.org/wikipedia/commons/6/69/Utalii_Hotel.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Utalii_Hotel.jpg",
+          "licence": "wikimedia_commons:CC BY-SA 3.0",
+          "photographer": "Stephen wanjau",
+          "attribution_requirement": "Photo by Stephen wanjau, via Wikimedia Commons (CC BY-SA 3.0, https://creativecommons.org/licenses/by-sa/3.0)",
+          "content_hash": "bbcd65cb1ed953e284b0f67c9728df81e432b78d"
+        }
+      ],
       "description_blocked_for_rights": false,
       "merged_fields": [],
       "field_provenance": {
@@ -4450,7 +4512,7 @@
       }
     },
     {
-      "spot_id": "3463ba4b-166a-4f8c-9d99-15accd1fbdfd",
+      "spot_id": "1a681afe-2fb9-4d42-8e9b-494f6c16a386",
       "property_name": "Nomad Paradise Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1997615253",
@@ -4517,7 +4579,7 @@
       }
     },
     {
-      "spot_id": "c90fe364-a0e3-48f3-b7be-438b724e01d8",
+      "spot_id": "c29dcdb3-4277-4f32-a5e2-814328be7916",
       "property_name": "CHAK guest house",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2299690859",
@@ -4579,7 +4641,7 @@
       }
     },
     {
-      "spot_id": "5bf22003-ce49-4a75-a518-7b513b42102f",
+      "spot_id": "ec799cc9-71ab-4523-8c2f-2c391bf44356",
       "property_name": "CDF chiefs camp",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2303429121",
@@ -4639,7 +4701,7 @@
       }
     },
     {
-      "spot_id": "f19abe8e-ecf7-4dcc-8cbd-df3988fcc6cd",
+      "spot_id": "981beb3c-1ed6-4e19-baaf-cc335b5dc85a",
       "property_name": "Amani Gardens Inn",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2315540479",
@@ -4704,7 +4766,7 @@
       }
     },
     {
-      "spot_id": "a47f1af1-1c31-4fb1-9a3f-fa9c29046b16",
+      "spot_id": "bb2902bc-a743-4faf-8711-7f0e9aa16675",
       "property_name": "The Lexx Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2330383415",
@@ -4767,7 +4829,7 @@
       }
     },
     {
-      "spot_id": "9ef5195a-01df-493d-ba71-0c30e2291289",
+      "spot_id": "6fd19c2a-d5c0-472e-a381-e3f9b1b7e2a9",
       "property_name": "Luke Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2344361843",
@@ -4830,7 +4892,7 @@
       }
     },
     {
-      "spot_id": "cae247d6-6899-4797-9a85-ac8d96351234",
+      "spot_id": "5161eb96-d932-4595-943b-fa2ab7f7073d",
       "property_name": "Sirona Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2388342442",
@@ -4892,7 +4954,7 @@
       }
     },
     {
-      "spot_id": "bc69a1a1-146f-469f-88c8-8872156e4192",
+      "spot_id": "c01c12ea-0893-4137-80ba-9c08815afdf2",
       "property_name": "Machu Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2405823292",
@@ -4952,7 +5014,7 @@
       }
     },
     {
-      "spot_id": "da7bfca1-0855-4f65-b7f2-dd03bc882385",
+      "spot_id": "67e9f68f-3b54-4374-9a1c-e4ca828c4acb",
       "property_name": "Gitungo Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2426066860",
@@ -5015,7 +5077,7 @@
       }
     },
     {
-      "spot_id": "c38ada3e-5319-4675-b08a-978bbe2a2cc9",
+      "spot_id": "7f159ab4-cd4c-46eb-a3b6-f25244765cb6",
       "property_name": "Blue Springs Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2510966665",
@@ -5078,7 +5140,7 @@
       }
     },
     {
-      "spot_id": "b66b5d50-5d2b-4100-a367-39c8847efea4",
+      "spot_id": "1be3623f-c802-43b2-8823-c7a544760e2b",
       "property_name": "Just At Home Guesthouse",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2536115196",
@@ -5140,7 +5202,7 @@
       }
     },
     {
-      "spot_id": "cc200f21-a5fd-4f33-96e5-17efa01682e9",
+      "spot_id": "4ca58151-8235-4bde-8c24-c582b746e926",
       "property_name": "Tara Suites",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2541863281",
@@ -5203,7 +5265,7 @@
       }
     },
     {
-      "spot_id": "6f798dbf-5421-4587-b1db-6f490cea9fff",
+      "spot_id": "e19f51ad-9624-457e-9cd9-2ea738b65bd2",
       "property_name": "Windsor Golf Hotel & Country Club",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/272320860",
@@ -5272,7 +5334,7 @@
       }
     },
     {
-      "spot_id": "dd34110b-eddc-4daa-b3c1-1054473ca1ad",
+      "spot_id": "f23a86ea-7deb-46e6-83e3-1f03bb10dcca",
       "property_name": "China Garden",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/280242935",
@@ -5335,7 +5397,7 @@
       }
     },
     {
-      "spot_id": "06c34b36-cb67-45af-a941-50899c47b9da",
+      "spot_id": "67c3e452-53a0-4726-aa69-ef8ef3f2d477",
       "property_name": "Wasini Luxury Homes",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/291529201",
@@ -5398,7 +5460,7 @@
       }
     },
     {
-      "spot_id": "a5d21786-9a9e-40a1-b37b-eb7aa06bbac3",
+      "spot_id": "4acf15a1-67fb-490d-8410-e8a9cdbf2311",
       "property_name": "Southern Sun Mayfair",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/30324281",
@@ -5461,7 +5523,7 @@
       }
     },
     {
-      "spot_id": "d5a89650-0351-41b8-98cb-5e8f1258dac2",
+      "spot_id": "33b6d522-70e8-4b1a-be5f-d0b18ca575d2",
       "property_name": "Parklands Shade Hotel K1 Clubhouse",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/30402749",
@@ -5524,7 +5586,7 @@
       }
     },
     {
-      "spot_id": "3b3346db-2776-4339-b9e3-b3ff91035d1e",
+      "spot_id": "acfe68fc-ec4e-4170-8f8c-52078979a0bd",
       "property_name": "New Kenya Lodge",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/3294731407",
@@ -5589,7 +5651,7 @@
       }
     },
     {
-      "spot_id": "7795c650-f9de-40d8-bf26-f8338ff5dfad",
+      "spot_id": "52ff9fbc-4626-4218-9bb6-02b7f765e72c",
       "property_name": "Sunrise Hotel 'Gate B'",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/3664157439",
@@ -5649,7 +5711,7 @@
       }
     },
     {
-      "spot_id": "64a39044-f7a4-4758-b2e0-e0aab4ce2b7f",
+      "spot_id": "4cac9249-40dd-43b7-b347-95f99a6a518c",
       "property_name": "Fahari Gardens Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/3747384613",
@@ -5717,7 +5779,7 @@
       }
     },
     {
-      "spot_id": "183e4cab-0195-4577-8614-25cbb9f7e504",
+      "spot_id": "38504dc9-516a-4768-b1a7-2d7f5794e191",
       "property_name": "Khweza Bed & Breakfast",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/3808538848",
@@ -5785,7 +5847,7 @@
       }
     },
     {
-      "spot_id": "3a1d448a-510e-4029-9478-8c9adb1351d7",
+      "spot_id": "bc4a03f2-5bc1-4185-b46a-2a7f8064f4a2",
       "property_name": "Dusit D2",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/3835620041",
@@ -5849,7 +5911,7 @@
       }
     },
     {
-      "spot_id": "69333ab7-ab96-486c-92d8-602980b016f9",
+      "spot_id": "0d747c9e-11e3-4cba-ae75-c276085ef930",
       "property_name": "Avocado Villas",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/3933494643",
@@ -5912,7 +5974,7 @@
       }
     },
     {
-      "spot_id": "4a581b8f-bbdc-4549-8bbc-2f728149ee5f",
+      "spot_id": "13dd55b1-232d-4716-8798-25b7a1f885b5",
       "property_name": "West Wood Hotel Nairobi",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4207053836",
@@ -5979,7 +6041,7 @@
       }
     },
     {
-      "spot_id": "9bf5464c-b3f2-4dd7-8934-bdf42e5ac2d8",
+      "spot_id": "fa71f340-eabb-4426-b003-de3f9caee14b",
       "property_name": "Elite appartments",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4281944901",
@@ -6039,7 +6101,7 @@
       }
     },
     {
-      "spot_id": "5128c7b6-6f34-41bf-aa22-1e887b0a84b6",
+      "spot_id": "39aa42ed-66de-4693-9741-4c7ff4229a70",
       "property_name": "Unik Guest house",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4324873068",
@@ -6099,7 +6161,7 @@
       }
     },
     {
-      "spot_id": "608c1f24-972c-4d5a-8c17-49aabfc4ee94",
+      "spot_id": "5663ed17-dadf-4cdb-a373-0c4910f13a7a",
       "property_name": "Homeland Inn",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4324873071",
@@ -6159,7 +6221,7 @@
       }
     },
     {
-      "spot_id": "2b58d25e-0050-4779-8f4f-3abf4b97534f",
+      "spot_id": "5ce5234b-74db-4a93-822d-9a251b0e2941",
       "property_name": "kikuyu guest house",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4324874703",
@@ -6222,7 +6284,7 @@
       }
     },
     {
-      "spot_id": "6d0271d6-55ae-4964-8fb6-cc47f998b32b",
+      "spot_id": "2989658b-886c-4389-970d-0c2998df4753",
       "property_name": "Prearea hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4344639590",
@@ -6282,7 +6344,7 @@
       }
     },
     {
-      "spot_id": "3e301641-c29e-4a87-98ff-dd6921faa3b0",
+      "spot_id": "4d76f6d8-4310-44ba-abe7-712ef10dc201",
       "property_name": "صديق عبدالله الشرعبي",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4387424492",
@@ -6342,7 +6404,7 @@
       }
     },
     {
-      "spot_id": "6d5c7945-ad6a-4595-a4f1-f8e209811d81",
+      "spot_id": "46fb29e1-0262-4b18-9d94-c58cc548626d",
       "property_name": "Parkview suites",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4405543092",
@@ -6402,7 +6464,7 @@
       }
     },
     {
-      "spot_id": "418771a2-489d-4037-ae9f-9000e7f39593",
+      "spot_id": "927bbe7b-52a0-4a55-a907-555c39f2822a",
       "property_name": "Lotos Inn & Suites",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4427474554",
@@ -6469,7 +6531,7 @@
       }
     },
     {
-      "spot_id": "713d81ce-9584-4ac2-95b5-c2dd7c2748a3",
+      "spot_id": "17eca446-de13-423d-af73-37aec7148b6c",
       "property_name": "Emerald Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4534024866",
@@ -6532,7 +6594,7 @@
       }
     },
     {
-      "spot_id": "88e540ff-685e-47d0-ae15-1604c58cb7cf",
+      "spot_id": "f7acc3b8-883e-421b-a5c2-89ec6c6d3ce8",
       "property_name": "Grand moonlight hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4558616294",
@@ -6599,7 +6661,7 @@
       }
     },
     {
-      "spot_id": "c4e26529-a9d2-43dc-b37a-41a35b5aa40b",
+      "spot_id": "6e31d249-2436-4231-8798-08e5495adfb1",
       "property_name": "Jamia Central Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4566588389",
@@ -6662,7 +6724,7 @@
       }
     },
     {
-      "spot_id": "a0c6694f-c8ff-4698-a824-d4c700dcafb7",
+      "spot_id": "f4dc826d-6bb8-486a-a150-35df1635cbad",
       "property_name": "Safari Park Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/473447881",
@@ -6727,7 +6789,7 @@
       }
     },
     {
-      "spot_id": "40e45e52-93bb-4be7-818a-35a5d09973ee",
+      "spot_id": "675ce6b8-c324-4960-b939-7c5228523bd1",
       "property_name": "Eron Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4984233687",
@@ -6789,7 +6851,7 @@
       }
     },
     {
-      "spot_id": "aa73f2d3-3d17-4583-b0b0-b4f2bfae6174",
+      "spot_id": "e5ad3ced-51bb-4baa-9ed6-927da3258022",
       "property_name": "Tawi Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5001805025",
@@ -6852,7 +6914,7 @@
       }
     },
     {
-      "spot_id": "35f0e66c-a48d-4278-aa26-19a3ad046088",
+      "spot_id": "330359a9-6a11-44e8-a4af-e6ed9fb990d0",
       "property_name": "Nairobi Forest Lodge",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5110352021",
@@ -6914,7 +6976,7 @@
       }
     },
     {
-      "spot_id": "21ce9af1-8428-468b-a900-9187e0ea00cd",
+      "spot_id": "ec7674c0-3e37-4a32-b6bf-5711137f6d05",
       "property_name": "Kentmere Club",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/606352381",
@@ -6980,7 +7042,7 @@
       }
     },
     {
-      "spot_id": "e020f117-d392-4288-b15a-8d969380210a",
+      "spot_id": "91492473-6df7-4a84-847b-5970c4b9d535",
       "property_name": "Bidwod Suites",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/651302310",
@@ -7043,7 +7105,7 @@
       }
     },
     {
-      "spot_id": "66909aff-07d5-463a-a1e2-4b4fda6d2695",
+      "spot_id": "da67e69a-12c8-470b-bf1c-53a4b403c669",
       "property_name": "La Mada",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/703562850",
@@ -7103,7 +7165,7 @@
       }
     },
     {
-      "spot_id": "d72457ff-4adf-4726-8139-f83c28e9d5d5",
+      "spot_id": "49b5e393-9dd1-4736-ba2e-b4bc96c6520d",
       "property_name": "Sankara Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/968570105",
@@ -7167,7 +7229,7 @@
       }
     },
     {
-      "spot_id": "084a5ba0-650d-462f-917d-e7f6f298f8e2",
+      "spot_id": "bdadc688-0fda-43d4-9601-1d55bcba53c9",
       "property_name": "Ack Guest House Machakos",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/10865949514",
@@ -7230,7 +7292,7 @@
       }
     },
     {
-      "spot_id": "7092dcd6-4776-4a20-9f36-336d38bb2324",
+      "spot_id": "bf58ba6d-9053-4007-8599-6f55bd5c973b",
       "property_name": "Kozi Suites",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/11999582570",
@@ -7293,7 +7355,7 @@
       }
     },
     {
-      "spot_id": "88116d18-ba6e-4f62-951d-415833b1a1fd",
+      "spot_id": "2372ea42-4e82-451a-a9e4-30bb48c44f0f",
       "property_name": "Courtini",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/12886221895",
@@ -7353,7 +7415,7 @@
       }
     },
     {
-      "spot_id": "03d75efa-3a76-45d5-a975-0669e86d221a",
+      "spot_id": "e31a2f74-bf63-498d-b6a7-0be83f5db666",
       "property_name": "Orlando Internatinal Resort",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/12886243401",
@@ -7415,7 +7477,7 @@
       }
     },
     {
-      "spot_id": "e2b9efef-0519-45ca-a834-a5b4a1b2019b",
+      "spot_id": "aa4d444d-1128-475e-b1db-756e60ff1e46",
       "property_name": "Imani Hostel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4340429914",
@@ -7475,7 +7537,7 @@
       }
     },
     {
-      "spot_id": "489e9a7a-e78f-44de-8db5-a648f4455609",
+      "spot_id": "8252f166-2afe-4f6e-8f13-cbd02d39487a",
       "property_name": "Grace Hostel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4340429915",
@@ -7538,7 +7600,7 @@
       }
     },
     {
-      "spot_id": "73640d3c-6404-4fac-a2b4-7579af97954b",
+      "spot_id": "68e413a3-7386-42c4-9d7c-9d0a95efdad7",
       "property_name": "DUPA",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4340487288",
@@ -7598,7 +7660,7 @@
       }
     },
     {
-      "spot_id": "5b7810c7-50f5-400b-b685-a3da0992cb69",
+      "spot_id": "06496a5c-027f-4edf-bf9b-207d86436dec",
       "property_name": "Patience Hostel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4340573587",
@@ -7658,7 +7720,7 @@
       }
     },
     {
-      "spot_id": "587c9989-5b1d-46ff-80d8-4a41af4b3865",
+      "spot_id": "7b3da37a-b237-4950-b2da-7c3669bedf7a",
       "property_name": "Bethel Hostel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/4347807172",
@@ -7718,7 +7780,7 @@
       }
     },
     {
-      "spot_id": "cad9f369-1059-4f5b-a5d9-62320f3cba57",
+      "spot_id": "916606bc-8d99-491c-a9d8-5bcc7e1b499c",
       "property_name": "Swara Plains Acacia Camp",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5520890033",
@@ -7786,7 +7848,7 @@
       }
     },
     {
-      "spot_id": "596c9d52-7aaa-4f50-8794-f50963ad7e1f",
+      "spot_id": "8141eaa0-0131-4e96-b8db-f640427480ab",
       "property_name": "Maanzoni Lodge",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6226894925",
@@ -7851,7 +7913,7 @@
       }
     },
     {
-      "spot_id": "ff95ff3f-0306-4998-b537-888eb6a5a0d5",
+      "spot_id": "492aa6f8-070d-4548-ae05-d80e1e661c9a",
       "property_name": "Greenpark Sundowner Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6226897858",
@@ -7918,7 +7980,7 @@
       }
     },
     {
-      "spot_id": "1ca865ec-20e2-473c-aea4-5a7223c3b6e4",
+      "spot_id": "4dff7ca0-da7b-4c01-b64d-bfb89facb237",
       "property_name": "Pinebreeze Getaway Lukenya",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6226897861",
@@ -7983,7 +8045,7 @@
       }
     },
     {
-      "spot_id": "80661aaf-4e65-4ce9-89da-614e4f3d0111",
+      "spot_id": "0788ae53-868a-4c3e-bf5f-720a7d8e2ca3",
       "property_name": "Small World Country Club",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6226897862",
@@ -8046,7 +8108,7 @@
       }
     },
     {
-      "spot_id": "e70c0d77-5386-46d5-8d2f-e0af0f729065",
+      "spot_id": "af227cc6-b7cd-4c11-b5ad-dae14b7ebfd9",
       "property_name": "Stelizo inn",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6227040816",
@@ -8109,7 +8171,7 @@
       }
     },
     {
-      "spot_id": "e34981fc-ebe0-4315-9200-ad69a960fa39",
+      "spot_id": "4bfff819-2970-4e83-9f40-c056eb5c4627",
       "property_name": "Konza City Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6227256022",
@@ -8172,7 +8234,7 @@
       }
     },
     {
-      "spot_id": "95cd85b3-a224-444c-94a7-86338da9bdb4",
+      "spot_id": "48f7a7f9-f44b-46cf-9625-4d453eb75c6f",
       "property_name": "Limrock Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6227256023",
@@ -8235,7 +8297,7 @@
       }
     },
     {
-      "spot_id": "f09a8afd-2725-495e-97d4-7f5cd63809e2",
+      "spot_id": "93c7a6a1-a549-418e-940c-54726b9f49fa",
       "property_name": "Mount View Kitengela",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6227256025",
@@ -8300,7 +8362,7 @@
       }
     },
     {
-      "spot_id": "8157da45-3009-4982-9b92-1582c0d43bf9",
+      "spot_id": "71f6b83e-60c8-4845-a6d3-431ee798d1ed",
       "property_name": "Esidai Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229298244",
@@ -8364,7 +8426,7 @@
       }
     },
     {
-      "spot_id": "53973d4f-6368-4942-8391-936437f6fbd7",
+      "spot_id": "a1800b5b-1754-4b51-ac3d-480b7bc9f9d8",
       "property_name": "Alma Hotel - Kitengela",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229298255",
@@ -8428,7 +8490,7 @@
       }
     },
     {
-      "spot_id": "4c7b793c-7768-4196-849b-1e9e6fb6b7bf",
+      "spot_id": "21c94ddd-b5fe-4d04-89ac-e305f6d78615",
       "property_name": "Migingo Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229298260",
@@ -8491,7 +8553,7 @@
       }
     },
     {
-      "spot_id": "1b7d4781-bf0c-4972-98a0-1c3a3c1d9d91",
+      "spot_id": "94b7678e-d083-411a-96c7-114a35a836ea",
       "property_name": "Maasai Discovery Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229374211",
@@ -8554,7 +8616,7 @@
       }
     },
     {
-      "spot_id": "9e31392f-64fc-40f3-bc59-638e41687b08",
+      "spot_id": "9574af9d-5d96-4967-97a6-dcb93d4c476a",
       "property_name": "Goblaz Inn",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229374212",
@@ -8617,7 +8679,7 @@
       }
     },
     {
-      "spot_id": "290ea6fd-dc10-42c5-8383-5f0e9256dd8e",
+      "spot_id": "c916b393-80c8-4af0-8b5a-bd7e64e38942",
       "property_name": "Lysak Haven Park Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229375907",
@@ -8680,7 +8742,7 @@
       }
     },
     {
-      "spot_id": "d2f57df0-f856-48a5-ac78-167ab7ade702",
+      "spot_id": "00554151-f207-4fc7-baaf-111ba824e8f3",
       "property_name": "Ikuuni Hotel Ltd",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229376433",
@@ -8743,7 +8805,7 @@
       }
     },
     {
-      "spot_id": "884687ca-a0b7-4ce5-88d0-e95578ecfab8",
+      "spot_id": "d1b6f21b-a8f8-47e2-b894-fc0242ea00de",
       "property_name": "Gelian Hotel Machakos",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229376435",
@@ -8806,7 +8868,7 @@
       }
     },
     {
-      "spot_id": "9695698b-3eaa-4da0-a1b7-f0f1b0d62284",
+      "spot_id": "9d9b2653-8d02-40cc-978f-a5e80715b124",
       "property_name": "Boma Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229376442",
@@ -8869,7 +8931,7 @@
       }
     },
     {
-      "spot_id": "3546a054-7f4b-4494-85af-6ae65ae4eb26",
+      "spot_id": "82893a6f-23e6-4061-b241-a8a40cf9c2ca",
       "property_name": "Muigai Prestige Estate",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229505984",
@@ -8933,7 +8995,7 @@
       }
     },
     {
-      "spot_id": "d6097ceb-e48c-4d46-855b-1472a154f73f",
+      "spot_id": "61710247-2d1f-4112-b898-f7d21e2c50bf",
       "property_name": "Machakos Kavoka Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6229609133",
@@ -8996,7 +9058,7 @@
       }
     },
     {
-      "spot_id": "a98af51e-2e11-4aeb-b297-fb8826e988d4",
+      "spot_id": "d05e7175-4b0e-48a7-b6aa-15b3d1ef82fa",
       "property_name": "Reflection Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6230782268",
@@ -9059,7 +9121,7 @@
       }
     },
     {
-      "spot_id": "15cac61d-178c-4004-bbe7-7c4bdaca1c36",
+      "spot_id": "535a1a7f-7465-42cc-9da2-22ccbce23341",
       "property_name": "Kuku Mart",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6808015993",
@@ -9122,7 +9184,7 @@
       }
     },
     {
-      "spot_id": "38fc2a7a-74d5-4412-a669-94447e5bcd61",
+      "spot_id": "b97eb83f-845c-4810-b87c-3cf04a5be99e",
       "property_name": "Lux Airport Hotel (right location)",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/7020274786",
@@ -9185,7 +9247,7 @@
       }
     },
     {
-      "spot_id": "428f04ea-f50a-480f-946c-88d64452df35",
+      "spot_id": "74ee6470-d8a7-47c9-be69-a100e3c417c3",
       "property_name": "Inter Leisure",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/7312279630",
@@ -9248,7 +9310,7 @@
       }
     },
     {
-      "spot_id": "96b396b7-517f-48b8-b5ac-36be38803798",
+      "spot_id": "c6d47512-42c7-4e61-8f39-7b31405ea86e",
       "property_name": "3D lounge",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/8371880143",
@@ -9312,7 +9374,7 @@
       }
     },
     {
-      "spot_id": "09d2e71e-9d71-46b1-9d3b-8321ab7dadc6",
+      "spot_id": "8d1441b7-625f-441e-8a36-e27792f63ce7",
       "property_name": "67 Airport",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/8371880145",
@@ -9376,7 +9438,7 @@
       }
     },
     {
-      "spot_id": "99975e5a-0079-4d16-841e-02a655ce64a2",
+      "spot_id": "b7e66a00-cd6b-4b9f-a4e2-730194962b71",
       "property_name": "The last village",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/8377891929",
@@ -9418,7 +9480,7 @@
       "website_enriched": false,
       "action": "dry_run_preview",
       "accepted_images": 0,
-      "blocked_images": 1,
+      "blocked_images": 0,
       "licensed_image_attributions": [],
       "description_blocked_for_rights": false,
       "merged_fields": [],
@@ -9438,7 +9500,7 @@
       }
     },
     {
-      "spot_id": "cb4c76b2-4a4b-4649-a560-9c3be641989d",
+      "spot_id": "3963358a-1c51-4cca-8720-3d2c524ff086",
       "property_name": "Lau Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/9028867157",
@@ -9501,7 +9563,7 @@
       }
     },
     {
-      "spot_id": "6f2efaf0-07af-4c85-a528-e3ab60967f56",
+      "spot_id": "5b3c2eb8-996a-4633-9d6d-00c6c66826d0",
       "property_name": "Tea Tot",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/9028867158",
@@ -9564,7 +9626,7 @@
       }
     },
     {
-      "spot_id": "5e5cb2a5-fbea-431a-91f7-6b234f1ee090",
+      "spot_id": "f68a4e52-4b06-4805-bf71-1ccb4fb09461",
       "property_name": "Wanjohi Residence",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5230378104",
@@ -9624,7 +9686,7 @@
       }
     },
     {
-      "spot_id": "7651def9-9ca7-42ac-bdeb-a8d1726331e9",
+      "spot_id": "629a9cb2-c65c-462f-9636-3e1ed591e3ff",
       "property_name": "Phoenicia Hotel Kiambu",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5327820988",
@@ -9684,7 +9746,7 @@
       }
     },
     {
-      "spot_id": "07c9fb5d-339e-4ce9-8d30-9c5694b0a619",
+      "spot_id": "60ed2d53-d413-4ca3-9d7b-8954a24af809",
       "property_name": "Garden Houses Kenya",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5343348676",
@@ -9744,7 +9806,7 @@
       }
     },
     {
-      "spot_id": "080157a7-645a-490c-8951-549a5be4b2f6",
+      "spot_id": "59353a67-fbc2-439b-a1ea-4a797b25a5e1",
       "property_name": "Kigwa Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5343403751",
@@ -9804,7 +9866,7 @@
       }
     },
     {
-      "spot_id": "f4b373bf-7650-44ff-926d-51f1dd371583",
+      "spot_id": "2a258dbf-b339-4dbd-b1d2-bc34cc0063be",
       "property_name": "Kiota Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5343419393",
@@ -9864,7 +9926,7 @@
       }
     },
     {
-      "spot_id": "9dc5eba5-3d87-452d-a64f-d3800aaf477d",
+      "spot_id": "05ad8bb1-ab53-4400-8dd1-6446d9317b49",
       "property_name": "Nest Place",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5343419394",
@@ -9927,7 +9989,7 @@
       }
     },
     {
-      "spot_id": "e0c3c5da-f870-4f1a-9f54-deba2a380c0a",
+      "spot_id": "7282d4f8-f7b0-4b4b-9855-8b176b0ffba4",
       "property_name": "Muthaiga Palm Gardens (Hardrock)",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5343419397",
@@ -9987,7 +10049,7 @@
       }
     },
     {
-      "spot_id": "770ba720-e653-4a10-bb07-2e3ef4e28085",
+      "spot_id": "9d438140-41b2-4cfe-b2d0-c0a0375c76fb",
       "property_name": "Olkeri Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5343419398",
@@ -10047,7 +10109,7 @@
       }
     },
     {
-      "spot_id": "9ebe6fde-3b59-4909-9a03-9f35beb9f48f",
+      "spot_id": "33ce8bdc-52a5-4196-a5a4-64b91b682f90",
       "property_name": "Taran Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/5494261905",
@@ -10110,7 +10172,7 @@
       }
     },
     {
-      "spot_id": "fefa2367-4e7a-4ab3-895b-2ca69f949e31",
+      "spot_id": "e53b80ef-0e72-4eb6-ac51-f818bd03a883",
       "property_name": "Cedarwood Court",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6171172013",
@@ -10174,7 +10236,7 @@
       }
     },
     {
-      "spot_id": "65f5addf-6091-4030-8d8f-063e58adda05",
+      "spot_id": "22fd2e2b-8d8c-4248-9052-bfe78684749e",
       "property_name": "Karina Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6171172034",
@@ -10237,7 +10299,7 @@
       }
     },
     {
-      "spot_id": "3832145f-ed56-400d-b8f5-8fe84afd21b5",
+      "spot_id": "0a5213f7-9831-4ac6-acda-12d95198e82e",
       "property_name": "Prismatic Garden Girls Hostel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6224913770",
@@ -10300,7 +10362,7 @@
       }
     },
     {
-      "spot_id": "3a4d0fd9-5ecd-4405-b0f2-8818d0768ccc",
+      "spot_id": "5905813c-a9a1-4a04-a32b-b8ea4810c9d7",
       "property_name": "Thome Classic Homes",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6224915296",
@@ -10363,7 +10425,7 @@
       }
     },
     {
-      "spot_id": "7a5e87c7-0e15-48fc-ba7d-c46bf75856f7",
+      "spot_id": "cf37a7f9-fee6-4865-bdd4-dc145950d32d",
       "property_name": "Jacque's Furnished Apartment",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6224915323",
@@ -10426,7 +10488,7 @@
       }
     },
     {
-      "spot_id": "fa2a6b1c-2cd9-482c-bece-9cb525b4db65",
+      "spot_id": "fbeeaeff-5bb8-40a7-b1db-b39e7e314a4a",
       "property_name": "Silk Oak Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6249063490",
@@ -10489,7 +10551,7 @@
       }
     },
     {
-      "spot_id": "635e4dd4-f7f8-4d18-806c-22b686635561",
+      "spot_id": "c5347bc6-237e-4b6f-96ac-cb666801e2f2",
       "property_name": "Stardom Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6249168397",
@@ -10552,7 +10614,7 @@
       }
     },
     {
-      "spot_id": "e7d1360f-17c7-48ff-a550-3be2b72d8612",
+      "spot_id": "7e3bc56e-06f1-4f8b-ab71-ed4156ca4baf",
       "property_name": "Highway View Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6249531843",
@@ -10616,7 +10678,7 @@
       }
     },
     {
-      "spot_id": "f50914b6-2e49-4856-b15f-bf63946ff943",
+      "spot_id": "2989181e-602f-49d2-ad0b-9fba0c5a4d5c",
       "property_name": "Kings Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6249531844",
@@ -10680,7 +10742,7 @@
       }
     },
     {
-      "spot_id": "f20ff63b-59d6-4552-b643-140695883c17",
+      "spot_id": "bf46baf2-5b71-42de-8729-87a265820c7b",
       "property_name": "Meho Victory Ladies Hostel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6249723247",
@@ -10744,7 +10806,7 @@
       }
     },
     {
-      "spot_id": "5e455f08-a7ee-4cae-8636-b21ab6ebd595",
+      "spot_id": "1c03648e-13c6-4b8b-b921-7946b5c96cd8",
       "property_name": "New Blue and White",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6496501683",
@@ -10805,7 +10867,7 @@
       }
     },
     {
-      "spot_id": "b56daf4d-1702-419c-9126-17894e09f794",
+      "spot_id": "fdb4792f-d9ac-4a06-9177-6a35916930db",
       "property_name": "Red Square Villas",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6819930267",
@@ -10868,7 +10930,7 @@
       }
     },
     {
-      "spot_id": "8189acaf-2a47-4208-ab0c-5ca64be5d727",
+      "spot_id": "5452652f-24a1-4c70-a25d-00b3158d5245",
       "property_name": "Gatanga Travellers Inn",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6826671293",
@@ -10931,7 +10993,7 @@
       }
     },
     {
-      "spot_id": "c20e87ba-f2db-4b17-94dd-7b73eca02b7a",
+      "spot_id": "0ccf7005-5ed8-4dd1-aa3a-6562ca021dfa",
       "property_name": "Madola",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6826671304",
@@ -10994,7 +11056,7 @@
       }
     },
     {
-      "spot_id": "ff045c98-8ff4-4349-afec-edad52d21be5",
+      "spot_id": "9e532988-2ea7-40dc-82e9-87c2b05ed678",
       "property_name": "Eldorado",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/6847249044",
@@ -11058,7 +11120,7 @@
       }
     },
     {
-      "spot_id": "02886104-56f0-40b9-affc-1d8c75fae713",
+      "spot_id": "3a853958-2ba4-4a27-bc4f-92ef6d5d7137",
       "property_name": "RUBY G HOTEL",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/8230475517",
@@ -11120,7 +11182,7 @@
       }
     },
     {
-      "spot_id": "a2c1b686-0062-42e7-95e0-6323d4c2a043",
+      "spot_id": "781c28d3-1f11-4d27-af5d-b4d5da6f9213",
       "property_name": "JATHNIEL",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/8293614668",
@@ -11183,7 +11245,7 @@
       }
     },
     {
-      "spot_id": "96227657-ec63-469b-be3e-e8bb34f06d69",
+      "spot_id": "5b402070-cc43-428d-be45-c2e554abe85c",
       "property_name": "Greenvale",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/8345317203",
@@ -11247,7 +11309,7 @@
       }
     },
     {
-      "spot_id": "4e945405-a6a8-4119-b3b0-41ae059712b0",
+      "spot_id": "70a4cfc0-0d71-489a-aa0f-15fac99a6641",
       "property_name": "DNM Events Park",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/8864598118",
@@ -11307,7 +11369,7 @@
       }
     },
     {
-      "spot_id": "e28e7851-18ce-462c-89ef-b76c3aa38862",
+      "spot_id": "5ccb18eb-2f8c-4882-a410-a1d62cf7b118",
       "property_name": "Zima",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/9014259342",
@@ -11370,7 +11432,7 @@
       }
     },
     {
-      "spot_id": "35abfc14-efd3-40b5-a225-c83eccc0c357",
+      "spot_id": "1ce66f28-712b-4927-9d1f-aed314cb4e77",
       "property_name": "Reata Serviced Apartments",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1333619858",
@@ -11433,7 +11495,7 @@
       }
     },
     {
-      "spot_id": "b13f6d7e-78b6-4620-918d-a1aa595c0b3e",
+      "spot_id": "8ae52ff3-fe1b-42bc-847b-bf8dd3c49996",
       "property_name": "Woodland Court",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1333644465",
@@ -11493,7 +11555,7 @@
       }
     },
     {
-      "spot_id": "a8d36e64-66c1-42e3-a3e4-c84207573d84",
+      "spot_id": "5a00b000-93e0-461b-9705-d7a59f689412",
       "property_name": "Health Services Apartment",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1333644481",
@@ -11557,7 +11619,7 @@
       }
     },
     {
-      "spot_id": "1e874a8b-bb2a-4761-adf5-d3dfee22e5cb",
+      "spot_id": "58e1dd47-e9bd-4a59-ab2e-52f7781626bf",
       "property_name": "New Hotel Salama Annex",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1333644545",
@@ -11617,7 +11679,7 @@
       }
     },
     {
-      "spot_id": "24a14d8e-e358-4cdf-8060-11185a2da09e",
+      "spot_id": "d00dfb55-dc76-40b5-8090-68423adccb55",
       "property_name": "Servants Quarter entrance",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1333647998",
@@ -11677,7 +11739,7 @@
       }
     },
     {
-      "spot_id": "112bd1dd-cbf1-48e5-84b1-39ab68b57290",
+      "spot_id": "d6b4ec85-d84a-4350-a788-fd61dd5e0ec2",
       "property_name": "Kenya Comfort Suites",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1333649594",
@@ -11740,7 +11802,7 @@
       }
     },
     {
-      "spot_id": "206d587c-6692-4baf-af14-09ea29937f9a",
+      "spot_id": "2b31b962-0908-4806-b021-1f106dd6cfaa",
       "property_name": "Manyatta Backpackers & Safari",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1333664945",
@@ -11804,7 +11866,7 @@
       }
     },
     {
-      "spot_id": "9eca94ab-464f-4aae-94b0-9d5ae6ea1bef",
+      "spot_id": "a6ea60c2-15a8-457e-8659-9f854962859e",
       "property_name": "Lower Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1333669428",
@@ -11864,7 +11926,7 @@
       }
     },
     {
-      "spot_id": "88fc4cec-2a62-43f6-9795-f612a90f5ba0",
+      "spot_id": "81aad3d9-1578-44e4-be5f-7501d3c405f3",
       "property_name": "PCEA YMCA Hostels",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1453529187",
@@ -11924,7 +11986,7 @@
       }
     },
     {
-      "spot_id": "4cc2d9fe-bfbc-4f02-99b3-2cc0b008a58d",
+      "spot_id": "daab33a8-cebf-400b-9658-f777b835ff9f",
       "property_name": "Ambassador Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1507553629",
@@ -11987,7 +12049,7 @@
       }
     },
     {
-      "spot_id": "3aad1c37-1ede-4b79-8e05-e5d12c16477c",
+      "spot_id": "5dc33441-4176-4566-beda-5b47feddf991",
       "property_name": "Kafoca-Mukuru Studyville Hostel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1577711340",
@@ -12047,7 +12109,7 @@
       }
     },
     {
-      "spot_id": "aa56c620-9e0e-4b18-93ea-0fa220aff1b1",
+      "spot_id": "206ce5ef-b8aa-456e-8d0f-394e2f31ead1",
       "property_name": "The Bounty Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1578603782",
@@ -12107,7 +12169,7 @@
       }
     },
     {
-      "spot_id": "8fcd6539-a685-49b7-9536-229d21ed6508",
+      "spot_id": "3d11c0c4-0a05-41a5-932e-08a07150c73d",
       "property_name": "Hibiscus Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1633673599",
@@ -12167,7 +12229,7 @@
       }
     },
     {
-      "spot_id": "3ad1d28c-f317-4dec-b131-a37f6985fe6f",
+      "spot_id": "aae8a25c-f0d0-4810-ae9f-69dc192e7abf",
       "property_name": "Delightful Living",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1764173650",
@@ -12230,7 +12292,7 @@
       }
     },
     {
-      "spot_id": "ae45e574-46fa-4ba5-9360-c838d0559263",
+      "spot_id": "daf7fbc5-e118-47ee-b928-8f7d39827b04",
       "property_name": "Community Hotel and Restaurant",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1809764828",
@@ -12290,7 +12352,7 @@
       }
     },
     {
-      "spot_id": "56d3bf7c-b67b-4862-8581-c7019ad4d0d5",
+      "spot_id": "8a14f9b1-3e6d-4f95-b2b1-520f95806218",
       "property_name": "Kenya Institute of Mass Communication Mens Hostels",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1960067814",
@@ -12350,7 +12412,7 @@
       }
     },
     {
-      "spot_id": "8b20e184-e8e8-45ea-9c3e-344e1e85987e",
+      "spot_id": "7f098c16-2394-4ddc-a0b9-0311de5480ca",
       "property_name": "Kenya Institute of Mass Communication Ladies Hostels",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1960070011",
@@ -12410,7 +12472,7 @@
       }
     },
     {
-      "spot_id": "4f619928-3426-4b74-8281-c1458eee4bdb",
+      "spot_id": "75503ef9-b4a7-40df-aab6-6f53a828762e",
       "property_name": "Kenya Polytechnic Mens Hostels",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/1960071040",
@@ -12470,7 +12532,7 @@
       }
     },
     {
-      "spot_id": "0015d4e7-d98f-46af-92f1-d2a681b5157a",
+      "spot_id": "6510f994-d02d-4b2f-ab28-11e28d772084",
       "property_name": "Junction guest house",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2001001143",
@@ -12530,7 +12592,7 @@
       }
     },
     {
-      "spot_id": "accc7aca-2e8b-41ec-8707-ea4b2a098be2",
+      "spot_id": "b937c76c-a2b5-4890-b648-90d27ebd18ad",
       "property_name": "Kwa tony guest house",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/2001001144",
@@ -12590,7 +12652,7 @@
       }
     },
     {
-      "spot_id": "4f8c1716-e576-4ea6-bfa9-a051b2700fa0",
+      "spot_id": "f2555908-4e53-4ba5-925c-6efec3795c0f",
       "property_name": "Muthu Silver Springs Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/30030203",
@@ -12653,7 +12715,7 @@
       }
     },
     {
-      "spot_id": "a45ba08c-914a-4c6b-8aff-0bd2db4764d8",
+      "spot_id": "28982003-df03-4471-a096-05d6b0e2a4f5",
       "property_name": "Olive Gardens",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/30210283",
@@ -12713,7 +12775,7 @@
       }
     },
     {
-      "spot_id": "a669e5c0-cbdb-41ee-a147-f6547b7af67a",
+      "spot_id": "af7647a0-d446-49ec-af8f-7dd70a191873",
       "property_name": "Nairobi Serena Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/30215036",
@@ -12776,7 +12838,7 @@
       }
     },
     {
-      "spot_id": "556fa9c4-fda7-4340-83cb-fc1f572b4bea",
+      "spot_id": "a7451382-c92d-42ef-ab82-88615d70015e",
       "property_name": "Kivi Milimani",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/30406081",
@@ -12839,7 +12901,7 @@
       }
     },
     {
-      "spot_id": "59b6a514-6ebb-4b0e-908c-7b3b791f22b0",
+      "spot_id": "d1ea19a1-c1b4-4952-93bf-0e569e13ac63",
       "property_name": "Sagret Hotel Equatorial",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/30406082",
@@ -12899,7 +12961,7 @@
       }
     },
     {
-      "spot_id": "fea2edf2-b000-47d7-a05d-fab996b8ad37",
+      "spot_id": "8cef739e-7233-4da3-b0ef-c2f1b8af2091",
       "property_name": "Panari Group",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/30695846",
@@ -12965,7 +13027,7 @@
       }
     },
     {
-      "spot_id": "ccba8e4f-1be4-406b-84e6-54389eeaa1bf",
+      "spot_id": "bfec47ba-b49c-4f2a-a5ac-3d569e2192da",
       "property_name": "Karen Lodge",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/374275570",
@@ -13027,7 +13089,7 @@
       }
     },
     {
-      "spot_id": "f5bcb72b-acd9-412f-950f-5849363b89d9",
+      "spot_id": "68fd806d-b5f0-47aa-84f0-422240b513bd",
       "property_name": "Aero Club of East Africa",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/521103937",
@@ -13089,7 +13151,7 @@
       }
     },
     {
-      "spot_id": "8b248e60-5159-4487-a448-26ed2f7b69fb",
+      "spot_id": "79df9766-6c3a-4f51-b3b5-4eb06e35ec20",
       "property_name": "Mayfield Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/583157822",
@@ -13152,7 +13214,7 @@
       }
     },
     {
-      "spot_id": "af4fea1e-4996-45d4-8e59-06ca53bcbfdd",
+      "spot_id": "a86157b7-a4aa-4ca7-b8cd-9e1665312ee2",
       "property_name": "Glory Food hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/612007668",
@@ -13212,7 +13274,7 @@
       }
     },
     {
-      "spot_id": "3ab46678-3f74-43c7-8e9c-512e902f5b63",
+      "spot_id": "a15a189c-9154-47a3-a04d-7a41154f6c16",
       "property_name": "Kwa Izo Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/612007837",
@@ -13272,7 +13334,7 @@
       }
     },
     {
-      "spot_id": "1eb99f30-e0b7-42c7-8a46-ac36c47ba410",
+      "spot_id": "10b32410-98c1-41ab-9c54-8f0f8269a4c5",
       "property_name": "Wefwe Guest House",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/612008680",
@@ -13332,7 +13394,7 @@
       }
     },
     {
-      "spot_id": "2add1392-455c-4147-9e19-53e9032897fc",
+      "spot_id": "307ae600-84d7-4e96-b52d-f7ec3ea9759a",
       "property_name": "Mzambani hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/612009131",
@@ -13392,7 +13454,7 @@
       }
     },
     {
-      "spot_id": "165cdf9b-af36-4d85-a530-2ddedec18e8a",
+      "spot_id": "5a88bd5c-f025-4d29-8f4d-49dc85fda508",
       "property_name": "Redbrick Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/701434459",
@@ -13455,7 +13517,7 @@
       }
     },
     {
-      "spot_id": "d554467b-fd92-4c79-b49d-c4178c004d49",
+      "spot_id": "b9fc62e0-742d-4e1b-af69-d61cb0d99ba1",
       "property_name": "Samra Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/720900800",
@@ -13515,7 +13577,7 @@
       }
     },
     {
-      "spot_id": "057635e8-cb6d-466e-80b2-88c818874d79",
+      "spot_id": "eec22922-b6fe-4388-9424-3fa227bbf7c9",
       "property_name": "Ngong Hills Hotel",
       "source_provider": "openstreetmap_overpass",
       "source_url": "https://www.openstreetmap.org/node/771252810",
@@ -13579,7 +13641,7 @@
       }
     },
     {
-      "spot_id": "93c7d20c-9ad8-4f48-b77e-3aa324c8f07f",
+      "spot_id": "f976de53-855c-47b1-b113-5f1d3a63ff1f",
       "property_name": "Hilton Nairobi",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q10524043",
@@ -13654,7 +13716,7 @@
       }
     },
     {
-      "spot_id": "707f3702-dc5a-4292-837d-a74599830828",
+      "spot_id": "9849023a-ecb6-4e7d-b5a2-e070261d1115",
       "property_name": "Mdawida Homestay",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q111119075",
@@ -13714,7 +13776,7 @@
       }
     },
     {
-      "spot_id": "5d4732a7-5ef0-4a29-853e-964cbf2204de",
+      "spot_id": "fa70eeef-ebfc-4cd6-ad61-2c882a32d789",
       "property_name": "Decasa Hotel",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q111119076",
@@ -13774,7 +13836,7 @@
       }
     },
     {
-      "spot_id": "c1bd2b78-d00d-4f53-8b99-b0b97e018133",
+      "spot_id": "9bb708b3-a9c0-4f4e-8b7c-d4e5950a38da",
       "property_name": "Maple Inn Hotel",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q111119078",
@@ -13835,7 +13897,7 @@
       }
     },
     {
-      "spot_id": "1aca1606-bd73-4dce-bbf4-e174cfe3a171",
+      "spot_id": "aae01b75-b111-4b07-8009-8aec98d82fbf",
       "property_name": "Global Village, Ladies Hostel",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q111133366",
@@ -13895,7 +13957,7 @@
       }
     },
     {
-      "spot_id": "fcbaaa00-11fc-4e65-a214-1145f9c48ea9",
+      "spot_id": "1f4ae879-feb4-45a8-9804-5f391981d2ff",
       "property_name": "Radisson Blu Hotel, Nairobi Upper Hill",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q116514756",
@@ -13955,7 +14017,7 @@
       }
     },
     {
-      "spot_id": "5c00c360-7682-49f5-9fc1-49caee1da741",
+      "spot_id": "274d431c-16b2-41df-8062-62dbe25cb3b4",
       "property_name": "Radisson Blu Hotel & Residence Arboretum",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q116514757",
@@ -14015,7 +14077,7 @@
       }
     },
     {
-      "spot_id": "211190a9-6df5-4121-9759-50a738908c20",
+      "spot_id": "467d3a41-a595-4392-b4a5-ed5677b57ecb",
       "property_name": "Fairview Hotel",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q123912949",
@@ -14085,7 +14147,7 @@
       }
     },
     {
-      "spot_id": "c9be1e3d-3497-40c4-b3b7-d13ca50005f9",
+      "spot_id": "2e58fa0d-0846-41d6-8e8b-b2bc688c0ae4",
       "property_name": "Novotel Nairobi Westlands",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q131393960",
@@ -14157,7 +14219,7 @@
       }
     },
     {
-      "spot_id": "ff5247f1-2d26-4b6a-a801-25c21e48451d",
+      "spot_id": "526b4e17-9750-49b5-b2cf-be40af981d9e",
       "property_name": "Gem Forest Hotel",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q135648381",
@@ -14217,7 +14279,7 @@
       }
     },
     {
-      "spot_id": "8e019500-ec04-45b9-a912-fe62db4b02f9",
+      "spot_id": "df3e7e15-2c9d-492b-8281-1a570344cd6f",
       "property_name": "Trademark Hotel",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q135652184",
@@ -14292,7 +14354,7 @@
       }
     },
     {
-      "spot_id": "29b49b7b-b592-464a-89c7-7cf701219c05",
+      "spot_id": "44966a95-20b6-4182-98d5-540bec561801",
       "property_name": "Hyatt House Nairobi Westlands",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q136214950",
@@ -14357,7 +14419,7 @@
       }
     },
     {
-      "spot_id": "5a0d07fb-a1be-4059-8b5d-d0f952407f27",
+      "spot_id": "fb0209d4-f80f-42d9-9675-fb9c05e3de7a",
       "property_name": "Stanley Hotel, Nairobi",
       "source_provider": "wikidata_sparql",
       "source_url": "http://www.wikidata.org/entity/Q19833304",

@@ -26,7 +26,7 @@
 | `kajiado` | 0 | 14 | 2 | 0 | 0 | 0 |
 | `kiambu` | 1 | 12 | 0 | 0 | 0 | 1 |
 | `machakos` | 4 | 39 | 2 | 0 | 0 | 2 |
-| `nairobi_north_east` | 6 | 36 | 0 | 0 | 0 | 5 |
+| `nairobi_north_east` | 6 | 36 | 0 | 0 | 1 | 5 |
 | `nairobi_west` | 17 | 81 | 1 | 0 | 6 | 16 |
 | `outside_supported` | 0 | 0 | 0 | 16 | 0 | 0 |
 | `unresolved` | 0 | 0 | 0 | 53 | 0 | 0 |
@@ -35,9 +35,12 @@
 | Category | Verified | Incomplete | Uncertain | With Image | With Website |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Getaways & Resorts | 1 | 17 | 0 | 0 | 0 |
-| Hotels & Stays | 27 | 165 | 5 | 6 | 24 |
+| Hotels & Stays | 27 | 165 | 5 | 7 | 24 |
 
 ### Images & Resilience
-- Discovered: **7**, Accepted (licensed & verified): **6**, Rejected license: **0**, Rejected relevance: **0**, Rejected quality: **1**, Duplicates: **0**
+- Discovered: **7**, Accepted (licensed & verified): **7**, Rejected license: **0**, Rejected relevance: **0**, Rejected quality: **0**, Duplicates: **0**
 - HTTP requests: **32**, retries: **0**, 429s: **0**, 5xx: **0**, timeouts: **0**
 - Source errors: **0**, fatal errors: **0**
+
+### Timbuktu Travel Image Source Status
+- Permission granted: **`False`** (matched refs: **0**, awaiting permission: **0**, authorized: **0**, duplicates: **0**, rejected matches: **0**)

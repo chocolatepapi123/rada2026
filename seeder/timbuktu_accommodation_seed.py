@@ -1235,18 +1235,27 @@ def normalize_image_record(raw: dict, *, property_id: str, display_order: int = 
     licence_status = str(raw.get("licence_status") or LICENCE_PENDING).strip().lower()
     if licence_status not in VALID_LICENCE_STATUSES:
         licence_status = LICENCE_PENDING
+    raw_source_url = _clean_str(raw.get("source_page_url") or raw.get("source_url"))
+    raw_img_url = _clean_str(raw.get("image_url") or raw.get("url")) or ""
+    raw_orig_url = _clean_str(raw.get("original_image_url") or raw_img_url)
     return {
-        "image_url": _clean_str(raw.get("image_url") or raw.get("url")) or "",
-        "original_image_url": _clean_str(raw.get("original_image_url") or raw.get("image_url") or raw.get("url")),
+        "image_url": raw_img_url,
+        "original_image_url": raw_orig_url,
         "property_id": property_id,
+        "original_property_id": _clean_str(raw.get("original_property_id")),
         "image_category": category,
-        "source_url": _clean_str(raw.get("source_url")),
+        "source_url": raw_source_url,
+        "source_page_url": raw_source_url,
         "source_name": _clean_str(raw.get("source_name")),
+        "source_provider": _clean_str(raw.get("source_provider")),
         "copyright_owner": _clean_str(raw.get("copyright_owner")),
         "photographer": _clean_str(raw.get("photographer")),
+        "creator": _clean_str(raw.get("creator") or raw.get("photographer")),
+        "ownership_category": _clean_str(raw.get("ownership_category")),
         "licence_name": _clean_str(raw.get("licence_name")),
         "licence_url": _clean_str(raw.get("licence_url")),
         "licence_status": licence_status,
+        "permission_status": _clean_str(raw.get("permission_status")),
         "permission_reference": _clean_str(raw.get("permission_reference")),
         "permitted_usage_scope": _clean_str(raw.get("permitted_usage_scope")),
         "attribution_requirement": _clean_str(raw.get("attribution_requirement")),
@@ -1938,6 +1947,7 @@ class RunReport:
     attributions: list[str] = field(default_factory=list)
     candidates_missing_info: list[dict[str, Any]] = field(default_factory=list)
     permission_gate_state: dict[str, Any] = field(default_factory=dict)
+    timbuktu_image_source: dict[str, Any] = field(default_factory=dict)
     records_preview: list[dict[str, Any]] = field(default_factory=list)
 
     def _bump_region(self, reg: str, field_name: str) -> None:
@@ -2129,6 +2139,7 @@ class RunReport:
             "error_count": len(self.errors),
             "errors": self.errors,
             "permission_gate_state": self.permission_gate_state,
+            "timbuktu_image_source": self.timbuktu_image_source,
             "records_preview": self.records_preview[:250],
         }
 
@@ -2189,6 +2200,18 @@ def generate_markdown_summary(payload: dict[str, Any]) -> str:
         f"429s: **{http.get('http_429', 0)}**, 5xx: **{http.get('http_5xx', 0)}**, timeouts: **{http.get('timeouts', 0)}**",
         f"- Source errors: **{len(payload.get('source_errors') or [])}**, fatal errors: **{payload.get('error_count', 0)}**",
     ])
+    t_img = payload.get("timbuktu_image_source") or {}
+    if t_img:
+        lines.extend([
+            "",
+            "### Timbuktu Travel Image Source Status",
+            f"- Permission granted: **`{t_img.get('permission_granted', False)}`** "
+            f"(matched refs: **{t_img.get('matched_references_count', 0)}**, "
+            f"awaiting permission: **{t_img.get('awaiting_permission_images_count', 0)}**, "
+            f"authorized: **{t_img.get('authorized_images_count', 0)}**, "
+            f"duplicates: **{t_img.get('duplicate_images_count', 0)}**, "
+            f"rejected matches: **{t_img.get('rejected_matches_count', 0)}**)",
+        ])
     if payload.get("source_errors"):
         lines.append("")
         lines.append("#### Source Warnings / Partial Failures")
@@ -2222,6 +2245,7 @@ def run_pipeline(
     image_search_limit: int = 20,
     checkpoint: Optional[CheckpointStore] = None,
     tiles_per_axis: int = 1,
+    timbuktu_references: Optional[list[dict]] = None,
 ) -> RunReport:
     """
     Execute the complete automated accommodation discovery/enrichment pipeline:
@@ -2551,6 +2575,42 @@ def run_pipeline(
         if report.image_stats.get("accepted", 0) > 0 and COMMONS_ATTRIBUTION not in report.attributions:
             report.attributions.append(COMMONS_ATTRIBUTION)
 
+    # Phase B3: dedicated permission-gated Timbuktu image source integration (zero scraping/downloads when blocked).
+    from timbuktu_image_source import (
+        CrossSourceImageDeduper,
+        TimbuktuImageAdapter,
+    )
+    img_deduper = CrossSourceImageDeduper(existing_sha1s=ckpt.seen_image_sha1s)
+    for e in batch_entries:
+        for existing_img in e["record"].get("images") or []:
+            if isinstance(existing_img, dict):
+                img_deduper.register_existing_image(
+                    existing_img,
+                    source_provider=existing_img.get("source_name") or e["record"]["provenance"].get("source_provider"),
+                )
+    t_adapter = TimbuktuImageAdapter(runtime.permissions)
+    t_candidate_views = [
+        {
+            "spot_id": e["spot_id"],
+            "property_name": e["record"]["identity"]["property_name"],
+            "county": e["loc"].get("county"),
+            "polygon_county": e["loc"].get("polygon_county"),
+            "area": e["loc"].get("area"),
+            "region": e["loc"].get("region"),
+            "latitude": e["record"]["identity"].get("latitude"),
+            "longitude": e["record"]["identity"].get("longitude"),
+            "official_website": e["record"]["identity"].get("official_website"),
+            "phone": e["record"]["identity"].get("phone"),
+        }
+        for e in batch_entries
+    ]
+    t_result = t_adapter.register_source_references(
+        list(timbuktu_references or []),
+        radaa_candidates=t_candidate_views,
+        deduper=img_deduper,
+    )
+    report.timbuktu_image_source = t_result.to_dict()
+
     # Phase C: evaluate image rights, run evidence-based verification, validate DB schemas, emit writes if non-dry-run.
     for entry in batch_entries:
         spot_id = entry["spot_id"]
@@ -2794,6 +2854,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="RADAA Timbuktu Kenya accommodation discovery & enrichment seeder")
     parser.add_argument("--mode", choices=("dry-run", "discover", "enrich", "extract"), default="dry-run")
     parser.add_argument("--input", dest="input_file", default="", help="Path to manually supplied JSON candidate file")
+    parser.add_argument("--timbuktu-refs", dest="timbuktu_refs_file", default="", help="Optional JSON file of supplied Timbuktu property & image metadata references (marked awaiting_permission while gates are closed)")
     parser.add_argument("--manual-urls", nargs="*", default=[], help="Manually supplied property reference URLs")
     parser.add_argument("--region", choices=sorted(VALID_REGIONS), default=None)
     parser.add_argument("--csv", dest="csv_path", default=None, help="Optional path override for institutions.csv")
@@ -2871,6 +2932,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         if env.r2_account_id and env.r2_access_key_id and env.r2_secret_access_key and env.r2_public_base:
             s3_client = _create_r2_client(env)
 
+    timbuktu_refs: list[dict] = []
+    if args.timbuktu_refs_file:
+        timbuktu_refs = _load_candidates_file(args.timbuktu_refs_file)
+
     report = run_pipeline(
         mode=args.mode,
         candidates=candidates,
@@ -2886,6 +2951,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         image_search_limit=max(0, args.image_search_limit),
         checkpoint=checkpoint,
         tiles_per_axis=max(1, min(3, args.tiles_per_axis)),
+        timbuktu_references=timbuktu_refs,
     )
     payload = report.to_dict()
 
